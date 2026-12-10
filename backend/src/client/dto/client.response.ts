@@ -1,0 +1,74 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type {
+  BusinessStatus,
+  Notification,
+  RedemptionStatus,
+  TransactionType,
+} from '../../generated/prisma/client.js';
+
+export class ClientWalletResponse {
+  @ApiProperty() businessId!: string;
+  @ApiProperty() businessName!: string;
+  @ApiProperty({ example: 30 }) balance!: number;
+  @ApiProperty() joinedAt!: string;
+}
+
+export class ClientServiceResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() name!: string;
+  @ApiPropertyOptional({ nullable: true }) description!: string | null;
+  @ApiProperty() priceCoins!: number;
+  @ApiPropertyOptional({ nullable: true }) stock!: number | null;
+  @ApiPropertyOptional({ nullable: true }) imageUrl!: string | null;
+}
+
+export class ClientRedemptionResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() businessName!: string;
+  @ApiProperty() serviceId!: string;
+  @ApiProperty() serviceName!: string;
+  @ApiProperty() code!: string;
+  @ApiProperty({ enum: ['PENDING', 'USED', 'EXPIRED', 'CANCELLED'] }) status!: RedemptionStatus;
+  @ApiProperty() priceCoins!: number;
+  @ApiProperty() expiresAt!: string;
+  @ApiPropertyOptional({ nullable: true }) usedAt!: string | null;
+  @ApiProperty() createdAt!: string;
+}
+
+export class ClientTransactionResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty({ enum: ['EARN', 'REDEEM', 'ADJUST', 'EXPIRE'] }) type!: TransactionType;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() businessName!: string;
+  @ApiProperty({ example: 20 }) coins!: number;
+  @ApiPropertyOptional({ nullable: true }) amountEtb!: string | null;
+  @ApiProperty() createdAt!: string;
+}
+
+export class NotificationResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() body!: string;
+  @ApiProperty() read!: boolean;
+  @ApiProperty() createdAt!: string;
+}
+
+export function toNotificationResponse(notification: Notification): NotificationResponse {
+  return {
+    id: notification.id,
+    title: notification.title,
+    body: notification.body,
+    read: notification.read,
+    createdAt: notification.createdAt.toISOString(),
+  };
+}
+
+export class JoinedBusinessResponse {
+  @ApiProperty() businessId!: string;
+  @ApiProperty() businessName!: string;
+  @ApiProperty({ enum: ['PENDING', 'ACTIVE', 'SUSPENDED'] }) businessStatus!: BusinessStatus;
+  @ApiProperty() balance!: number;
+  @ApiProperty() joinedAt!: string;
+}

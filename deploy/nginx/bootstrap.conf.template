@@ -1,0 +1,17 @@
+# HTTP-only config used only for the very first certificate request
+# (nginx cannot start with an ssl server block whose certificate is missing).
+# See "Deploy the pilot" in README.md.
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        default_type text/plain;
+        return 200 "Loyalty pilot is being set up. HTTPS comes online in a minute.\n";
+    }
+}

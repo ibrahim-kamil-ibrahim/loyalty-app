@@ -1,0 +1,98 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:loyalty/app.dart';
+import 'package:loyalty/core/session/token_storage.dart';
+import 'package:loyalty/core/storage/prefs.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/in_memory_token_storage.dart';
+
+Future<void> pumpApp(
+  WidgetTester tester, {
+  Map<String, Object> prefsValues = const {},
+}) async {
+  SharedPreferences.setMockInitialValues(prefsValues);
+  final prefs = await SharedPreferences.getInstance();
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        tokenStorageProvider.overrideWithValue(InMemoryTokenStorage()),
+      ],
+      child: const LoyaltyApp(),
+    ),
+  );
+}
+
+void main() {
+  testWidgets('first launch shows the language picker', (tester) async {
+    await pumpApp(tester);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choose your language'), findsOneWidget);
+    expect(find.text('English'), findsWidgets);
+    expect(find.text('አማርኛ'), findsOneWidget);
+    expect(find.text('Afaan Oromoo'), findsOneWidget);
+  });
+
+  testWidgets('choosing Afaan Oromoo translates the next screen', (tester) async {
+    await pumpApp(tester);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Afaan Oromoo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Utuu hin jalqabnu dura'), findsOneWidget);
+  });
+
+  testWidgets('consent is required before the phone login', (tester) async {
+    await pumpApp(tester, prefsValues: {'app.locale': 'en'});
+    await tester.pumpAndSettle();
+
+    expect(find.text('Before we start'), findsOneWidget);
+
+    final button = find.widgetWithText(FilledButton, 'Agree and continue');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.tap(find.byType(Checkbox).last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome to Loyalty Coin'), findsOneWidget);
+  });
+
+  testWidgets('a saved language and consent go straight to the phone login', (tester) async {
+    await pumpApp(
+      tester,
+      prefsValues: {'app.locale': 'en', 'consent.accepted': true},
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome to Loyalty Coin'), findsOneWidget);
+    expect(find.text('Choose your language'), findsNothing);
+  });
+
+  testWidgets('an invalid phone number shows a validation message', (tester) async {
+    await pumpApp(
+      tester,
+      prefsValues: {'app.locale': 'en', 'consent.accepted': true},
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '12345');
+    await tester.tap(find.text('Send code'));
+    await tester.pump();
+
+    expect(
+      find.text('Use a valid Ethiopian number, e.g. +251911123456.'),
+      findsOneWidget,
+    );
+  });
+}

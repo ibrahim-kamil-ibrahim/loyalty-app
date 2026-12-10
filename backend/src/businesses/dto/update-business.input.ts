@@ -1,0 +1,40 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, IsUrl, Length, MaxLength } from 'class-validator';
+
+/** PATCH /businesses/:businessId — owner edits their own profile. */
+export class UpdateBusinessInput {
+  @ApiPropertyOptional({ example: 'History Hotel' })
+  @IsOptional()
+  @IsString()
+  @Length(2, 160)
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'https://cdn.example.com/logo.png' })
+  @IsOptional()
+  @IsUrl()
+  logoUrl?: string;
+
+  @ApiPropertyOptional({ example: 'Hotel' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  category?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(2_000)
+  description?: string;
+
+  @ApiPropertyOptional({ example: 'Bole Road, near Edna Mall' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  address?: string;
+
+  @ApiPropertyOptional({ example: 'Addis Ababa' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  city?: string;
+}

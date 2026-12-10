@@ -1,0 +1,43 @@
+import { backend, setAccessToken, unwrap, withReauth } from './client';
+import type { Me } from './types';
+
+export type LoginResult = {
+  accessToken: string;
+  refreshToken: string;
+  role: Me['role'];
+};
+
+/**
+ * Email + password sign-in (OWNER or SUPER_ADMIN on the backend). The refresh
+ * token is immediately parked in the httpOnly cookie; the access token stays
+ * in memory.
+ */
+export async function login(email: string, password: string): Promise<LoginResult> {
+  const response = await backend.POST('/api/v1/auth/login', { body: { email, password } });
+  const data = unwrap<{
+    accessToken: string;
+    refreshToken: string;
+    user: { role: Me['role'] };
+  }>(response);
+
+  const session = await fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken: data.refreshToken }),
+  });
+  if (!session.ok) throw new Error('Could not start a session.');
+
+  setAccessToken(data.accessToken);
+  return { accessToken: data.accessToken, refreshToken: data.refreshToken, role: data.user.role };
+}
+
+/** Clears the refresh cookie and the in-memory access token. */
+export async function logout(): Promise<void> {
+  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+  setAccessToken(null);
+}
+
+/** GET /me for the signed-in user. */
+export function getMe(): Promise<Me> {
+  return withReauth(async () => unwrap<Me>(await backend.GET('/api/v1/me')));
+}

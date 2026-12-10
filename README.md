@@ -1,0 +1,578 @@
+# Loyalty Coin Platform
+
+Multi-business loyalty system for Ethiopia. Each business issues its own coins
+(e.g. **History Coins**); customers collect coins at a business and redeem them
+for that business's services. Coins are **not cash** and **cannot move between
+businesses**.
+
+> **Status: pilot-ready.** Backend, web consoles, and the mobile app are built
+> and covered by unit, integration and e2e tests. The History Hotel pilot
+> rehearses the full owner → staff → client → reports loop
+> (`backend/test/pilot.e2e-spec.ts`). See [docs/pilot-checklist.md](./docs/pilot-checklist.md)
+> for launch, monitoring and weekly metrics.
+
+## What's in the repo
+
+```
+backend/   NestJS 12 + Prisma 7 + PostgreSQL REST API (Swagger, health check)
+web/       Next.js 16 App Router + Tailwind 4 (owner & super admin consoles)
+mobile/    Flutter 3.47 single app (client + staff modes), en/am/om
+docs/      role guides, Android release, pilot checklist
+docker-compose.yml        PostgreSQL 17 for local development
+docker-compose.prod.yml   PostgreSQL + API + web + Nginx (TLS) + Certbot
+deploy/nginx/             reverse-proxy templates (HTTP bootstrap + HTTPS app)
+CLAUDE.md                 Roles, rules, stack, conventions
+```
+
+- API: `http://localhost:3001/api/v1`
+- Swagger UI: `http://localhost:3001/docs`
+- Web: `http://localhost:3000` → redirects to `/en` (also `/am`, `/om`)
+- PostgreSQL: `localhost:5432` (user `loyalty`, db `loyalty`)
+
+The web landing page is localized; the admin and owner portals are fully built
+(see the portal sections below), and the mobile app is the client/staff
+experience. All three share one API and one PostgreSQL database.
+
+## Prerequisites
+
+| Tool | Version |
+| --- | --- |
+| Node.js | 22+ (24 recommended) |
+| npm | 10+ |
+| Docker Desktop (or Docker Engine + Compose) | current |
+| Flutter | 3.47+ (Dart 3.13+) |
+| Android Studio / Xcode | for running the mobile app |
+
+## Setup
+
+### 1. Install dependencies
+
+From the repo root:
+
+```bash
+npm run setup
+```
+
+This installs the root tooling plus `backend/` and `web/` dependencies.
+
+### 2. Configure environment
+
+```bash
+# Windows PowerShell
+Copy-Item .env.example .env
+Copy-Item backend/.env.example backend/.env
+
+# macOS / Linux
+cp .env.example .env
+cp backend/.env.example backend/.env
+```
+
+`.env` (root) only overrides Docker Compose defaults and is optional. The
+backend `.env` contains the `DATABASE_URL`, API port, CORS origins, and
+placeholder JWT secrets. Generate real secrets with `openssl rand -hex 32`
+before deploying anywhere.
+
+### 3. Start PostgreSQL
+
+```bash
+npm run db:up      # docker compose up -d postgres
+npm run db:logs    # optional: follow logs
+```
+
+The container has a healthcheck; `docker compose ps` should show `healthy`.
+
+### 4. Create the schema
+
+```bash
+npm run prisma:generate
+npm run prisma:migrate -- --name init
+```
+
+`prisma:generate` creates the client in `backend/src/generated/prisma`
+(git-ignored). Rerun it after pulling any schema change.
+
+### 4b. Seed dev data (optional)
+
+```bash
+npm run prisma:seed
+```
+
+Creates a super admin, the **History Hotel** business with its owner, 2 staff,
+5 services, and 3 clients with EARN/REDEEM/EXPIRE/ADJUST transactions, plus an
+active multiplier campaign, an active subscription, sample notifications and one
+open fraud flag (so the admin pages have data to show). Every seeded user shares
+the password `Dev12345!` (override with `SEED_PASSWORD` for a real pilot). The
+script wipes the tables it fills first, so it is safe to re-run — but only on a
+development or fresh pilot database.
+
+### 5. Run API + web
+
+```bash
+npm run dev        # API on :3001, web on :3000
+```
+
+Open:
+
+- `http://localhost:3001/api/v1/health` → `{ "status": "ok", ... }`
+- `http://localhost:3001/docs` → Swagger UI
+- `http://localhost:3000` → `/en`; switch language in the header
+
+### 6. Run the mobile app
+
+```bash
+cd mobile
+flutter pub get
+flutter gen-l10n
+flutter run
+```
+
+The app is the client experience: language picker → phone + OTP sign-in →
+client shell (wallets, Discover, business detail, QR code, redeem flow, History,
+Notifications, Profile). Roles are read from `/me`: a STAFF account lands in
+staff mode instead (scan client QR → amount → award, with an offline queue;
+verify redemption; shift history).
+
+The API base URL is chosen per platform (`10.0.2.2` on Android emulators,
+`localhost` on iOS simulators). Override for a real device:
+
+```bash
+flutter run --dart-define=API_BASE_URL=http://192.168.1.10:3001
+```
+
+## Common commands
+
+| Task | Command |
+| --- | --- |
+| API + web dev servers | `npm run dev` |
+| API only | `npm run dev:api` |
+| Web only | `npm run dev:web` |
+| Build API + web | `npm run build` |
+| Lint API + web | `npm run lint` |
+| API unit tests | `npm test` |
+| API e2e tests | `npm --prefix backend run test:e2e` (platform flows need `TEST_DATABASE_URL`) |
+| API integration tests (races, real DB) | `npm --prefix backend run test:int` |
+| Reset database (destroys data) | `npm run db:reset` |
+| Load/refresh dev seed data | `npm run prisma:seed` |
+| Prisma Studio | `npm run prisma:studio` |
+| Web build check | `npm --prefix web run build` |
+| Flutter checks | `cd mobile && flutter analyze && flutter test` |
+| Database backup | `npm run db:backup` |
+
+After `db:reset`, rerun steps 4 and 4b (migrate, then seed) to rebuild the
+schema and dev data.
+
+## Environment variables
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` / `POSTGRES_PORT` | root `.env` (optional) | Docker Compose database |
+| `PORT` | `backend/.env` | API port (default 3001) |
+| `DATABASE_URL` | `backend/.env` | Prisma/PostgreSQL connection string |
+| `CORS_ORIGINS` | `backend/.env` | Comma-separated allowed origins |
+| `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | `backend/.env` | JWT signing secrets — replace the placeholders (`openssl rand -hex 32`) |
+| `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | `backend/.env` | Access (15m) and refresh (30d) lifetimes |
+| `OTP_TTL_SECONDS` | `backend/.env` | Phone OTP lifetime (default 300) |
+| `SMS_ENABLED` | `backend/.env` | `true` enables real SMS (OTP + notification events); `false` skips safely |
+| `SMS_PROVIDER` | `backend/.env` | `console` (dev: logs a masked number + code) or `geezsms` |
+| `GEEZSMS_TOKEN` | `backend/.env` / secret manager | GeezSMS API token — never commit or log it |
+| `GEEZSMS_SENDER` | `backend/.env` | Approved GeezSMS sender name (e.g. `OneCo`) |
+| `GEEZSMS_SHORTCODE_ID` | `backend/.env` | Optional approved numeric shortcode (e.g. `1525`) |
+| `CLIENT_QR_SECRET` | `backend/.env` | Signs the 2-minute client identity QR (falls back to `JWT_ACCESS_SECRET`) |
+| `COIN_EXPIRY_CRON` | `backend/.env` | Expiry job schedule (default daily 03:00 Addis) |
+| `FRAUD_EARN_VELOCITY_COUNT` / `..._WINDOW_MINUTES` / `FRAUD_HIGH_EARN_ETB` | `backend/.env` | Advisory fraud thresholds |
+| `TEST_DATABASE_URL` | `backend/.env` | Dedicated DB for `test:int` — never the dev DB (tests truncate) |
+| `FCM_SERVICE_ACCOUNT_JSON` / `GOOGLE_APPLICATION_CREDENTIALS` / `FCM_PROJECT_ID` | `backend/.env` | Push notifications; without any of them the console provider is used |
+| `BACKUP_DIR` / `BACKUP_KEEP_DAYS` / `PG_DUMP` | environment | Backup folder (default `backups/`), retention (14 days), pg_dump path |
+| `TZ` | `backend/.env` | `Africa/Addis_Ababa` |
+| `SEED_PASSWORD` | seed command | Overrides the shared dev password for `npm run prisma:seed` (default `Dev12345!`) |
+
+## Deploy the pilot (Docker + HTTPS)
+
+`docker-compose.prod.yml` runs PostgreSQL, the API, the Next.js web app, Nginx,
+and a Certbot renewer. The API image applies Prisma migrations on boot
+(`backend/docker-entrypoint.sh`), and Nginx terminates TLS for both the web app
+(`/`) and the API (`/api`, `/uploads`).
+
+### 1. Server and DNS
+
+- Linux host (2 vCPU / 4 GB RAM / 40 GB SSD is enough for the pilot) with
+  Docker Engine + Compose.
+- A DNS `A` record for the pilot domain (for example
+  `pilot.historyhotel.et`) pointing at the host.
+- Firewall open on 22, 80 and 443. PostgreSQL is **not** published to the host;
+  only Compose services can reach it.
+
+### 2. Environment file
+
+```bash
+cp .env.prod.example .env.prod
+# then edit .env.prod
+openssl rand -hex 32   # run once per secret: POSTGRES_PASSWORD, JWT_*, CLIENT_QR_SECRET
+```
+
+Set `DOMAIN`, strong passwords/secrets, and a real SMS provider before real
+users sign in (`SMS_PROVIDER=console` only prints OTPs to the API log; use
+`SMS_PROVIDER=geezsms` with `SMS_ENABLED=true` and the GeezSMS token/sender —
+see "SMS (GeezSMS)").
+
+### 3. First TLS certificate (once per host)
+
+Nginx cannot start with an SSL block whose certificate does not exist yet, so
+issue the first certificate with a temporary HTTP-only responder:
+
+```bash
+mkdir -p deploy/certbot/www deploy/certbot/conf
+
+# Load DOMAIN from .env.prod (or export it by hand).
+set -a; . ./.env.prod; set +a
+
+docker run --rm -d --name loyalty-acme -p 80:80 \
+  -e DOMAIN="$DOMAIN" \
+  -v "$PWD/deploy/nginx/bootstrap.conf.template:/etc/nginx/templates/bootstrap.conf.template:ro" \
+  -v "$PWD/deploy/certbot/www:/var/www/certbot" \
+  nginx:1.27-alpine
+
+docker run --rm \
+  -v "$PWD/deploy/certbot/conf:/etc/letsencrypt" \
+  -v "$PWD/deploy/certbot/www:/var/www/certbot" \
+  certbot/certbot certonly --webroot -w /var/www/certbot \
+  -d "$DOMAIN" --email ops@example.com --agree-tos --no-eff-email
+
+docker stop loyalty-acme
+```
+
+### 4. Start the stack
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+docker compose -f docker-compose.prod.yml ps          # all services Up/healthy
+curl -fsS "https://$DOMAIN/api/v1/health"            # {"status":"ok","db":"up"}
+```
+
+Open `https://$DOMAIN/en` (admin: `/en/admin/login`, owner: `/en/owner/login`).
+
+### 5. Seed the pilot demo (fresh database only)
+
+The seed script **wipes the tables it fills**, so run it only on an empty
+database. Override the shared dev password for anything beyond a demo:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec backend \
+  sh -c "SEED_PASSWORD='choose-a-strong-pilot-password' npx tsx prisma/seed.ts"
+```
+
+It creates the Super Admin (`admin@loyalty.et`), the History Hotel owner
+(`owner@historyhotel.et`), 2 staff, 3 clients, services, a coin rule, an active
+campaign, and demo transactions/notifications. Staff and clients sign in with
+phone OTP; owner and Super Admin use email + password.
+
+### 6. Backups
+
+PostgreSQL is only on the Compose network, so dump from inside the container:
+
+```bash
+mkdir -p backups
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+  pg_dump -U loyalty -d loyalty -Fc > "backups/loyalty-$(date +%F).dump"
+```
+
+Schedule it daily (for example 02:00 in the host crontab), keep copies off the
+machine, and **rehearse a restore** with `pg_restore` before launch. See
+"Database backups" above for the local script.
+
+### 7. Updates and routine operations
+
+```bash
+git pull
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+docker compose -f docker-compose.prod.yml logs -f backend web nginx
+```
+
+- Migrations run automatically when the API container starts.
+- Certbot renews in the background. Nginx keeps the old certificate until you
+  reload it after a renewal: `docker compose ... exec nginx nginx -s reload`.
+- Uploaded service images live in the `uploads` volume; keep it in backups.
+- Swagger is disabled in production (`NODE_ENV=production`).
+- Follow [`docs/pilot-checklist.md`](./docs/pilot-checklist.md) for monitoring,
+  Sentry and the weekly metrics.
+
+## Troubleshooting
+
+- **`docker: command not found`** — install Docker Desktop, or point
+  `DATABASE_URL` at an existing PostgreSQL 17/18 instance and skip `db:up`
+  (the role still needs `CREATEDB` for Prisma's shadow database — see below).
+- **Port 5432 already in use** — set `POSTGRES_PORT=5433` in the root `.env`
+  and update `DATABASE_URL` in `backend/.env`.
+- **`Cannot find module .../generated/prisma`** — run
+  `npm run prisma:generate` (after any schema change).
+- **`prisma migrate` asks for a name / hangs** — pass one:
+  `npm run prisma:migrate -- --name init`.
+- **Prisma error `P3014` (shadow database)** — `prisma migrate dev` needs a user
+  that can create databases. The Docker user (`POSTGRES_USER`) is a superuser, so
+  this only appears when pointing `DATABASE_URL` at an existing PostgreSQL:
+  `ALTER ROLE loyalty CREATEDB;` (or set `shadowDatabaseUrl` in
+  `backend/prisma.config.ts`).
+- **Web root shows 404 or no locale** — `proxy.ts` redirects `/` to `/en`;
+  make sure you are running the Next dev server from `web/`.
+- **Amharic glyphs look wrong** — install a system font with Ethiopic support
+  (e.g. Noto Sans Ethiopic). The UI uses the system font stack.
+- **Flutter Oromo warnings** — Flutter has no Material translations for `om`;
+  fallback delegates keep framework chrome in English while app strings are Oromo.
+
+## Documentation
+
+- [`docs/guides/`](./docs/guides/) — short per-role guides (Super Admin, owner,
+  staff, client), each with an Afaan Oromoo summary.
+- [`docs/android-release.md`](./docs/android-release.md) — signed APK/AAB and the
+  Google Play checklist.
+- [`docs/pilot-checklist.md`](./docs/pilot-checklist.md) — launch, monitoring,
+  Sentry and weekly metrics.
+- [CLAUDE.md](./CLAUDE.md) — roles, non-negotiable rules (ledger, tenancy,
+  redemption), stack, API/DB/frontend conventions, quality gates.
+- [`backend/prisma/schema.prisma`](./backend/prisma/schema.prisma) — data model
+  with invariants in comments.
+
+## Authentication
+
+| Who | How | Endpoint |
+| --- | --- | --- |
+| Client / Staff (mobile) | phone + 6-digit OTP | `POST /api/v1/auth/otp/request` → `POST /api/v1/auth/otp/verify` |
+| Owner / Super Admin (web) | email + password | `POST /api/v1/auth/login` |
+| Anyone | — | `POST /api/v1/auth/register` (creates a CLIENT), `POST /api/v1/auth/refresh`, `GET /api/v1/me` |
+
+Send `Authorization: Bearer <accessToken>`; refresh tokens are rotated on every
+`/auth/refresh`. In development the OTP is printed to the API log as
+`[dev SMS] to +2519****03 :: ...`. With `SMS_ENABLED=true` and
+`SMS_PROVIDER=geezsms` the code is delivered through GeezSMS instead (see
+"SMS (GeezSMS)"). Auth endpoints are rate limited (OTP request: 5/min, verify
+and login: 10/min).
+
+## Coin engine
+
+| Who | Action | Endpoint |
+| --- | --- | --- |
+| Client | Get a 2-minute identity QR token | `GET /api/v1/client/qr` |
+| Client | Ask for a service, get a 5-minute PENDING code | `POST /api/v1/client/redemptions` |
+| Staff | Award coins for an ETB amount | `POST /api/v1/staff/earn` |
+| Staff | Turn a code into a real deduction | `POST /api/v1/staff/redemptions/confirm` |
+
+EARN and REDEEM bodies take an `idempotencyKey` (a UUID per user action): retrying
+the same request over a bad network returns the original result instead of moving
+coins twice. A redemption code is single-use and expires after 5 minutes; coins
+are only deducted when staff confirms.
+
+## Management APIs
+
+Everything is `/api/v1` + `Authorization: Bearer <token>`, JSON bodies, cursor
+pagination (`?cursor=&limit=`) on every list.
+
+| Who | Capabilities |
+| --- | --- |
+| Owner (`OWNER`) | `GET/PATCH /businesses/:id`; CRUD `/businesses/:id/coin-rules`, `/services` (+ `POST .../services/:id/image` multipart PNG/JPEG/WebP ≤5 MB), `/campaigns`; staff onboarding `GET/POST /businesses/:id/staff`, `PATCH .../staff/:staffId`, `POST .../staff/:staffId/reset-password`; `GET /customers`, `GET /transactions?from=&to=&type=&staffId=&customerId=&format=csv`, `GET /reports?period=daily|weekly|monthly&format=csv`, `GET /businesses/:id/subscriptions` |
+| Super Admin (`SUPER_ADMIN`) | `POST/GET /admin/businesses`, `POST /admin/businesses/:id/approve|suspend`, `/admin/stats`, `/admin/customers`, `/admin/audit-logs`, subscriptions (`/admin/businesses/:id/subscriptions`, `PATCH /admin/subscriptions/:id`), `/admin/fraud-flags` + `PATCH /:id/resolve`, `POST /admin/notifications/broadcast` |
+| Client (`CLIENT`) | `GET /client/businesses` (search/city), `POST /client/businesses/:id/join`, `GET /client/businesses/:id/services`, `/client/wallets`, `/client/redemptions`, `/client/transactions`, `/client/notifications`, `PATCH /client/profile` |
+
+Joining a business creates the client's wallet (balance 0); balances are always
+per business. Swagger lists every endpoint at `http://localhost:3001/docs`.
+
+## Super Admin portal (web)
+
+The Next.js app now includes the Super Admin portal at `/{locale}/admin`:
+
+| Route | Page |
+| --- | --- |
+| `/admin/login` | email + password sign-in (Super Admin only) |
+| `/admin` | dashboard: stat cards + coins issued vs redeemed chart |
+| `/admin/businesses` | list/filter, register, approve/suspend, detail drawer |
+| `/admin/customers` | search clients, detail drawer |
+| `/admin/subscriptions` | assign/cancel plans per business |
+| `/admin/fraud` | fraud flags, mark resolved with a note |
+| `/admin/broadcast` | send notifications to all or one role |
+| `/admin/reports` | daily/weekly/monthly report + CSV export |
+| `/admin/audit-logs` | audit trail with filters, metadata drawer |
+| `/admin/settings` | account, language, sign out, runtime info |
+
+Sessions: the access token stays in memory; the refresh token is an httpOnly
+cookie set by `app/api/auth/*` route handlers (never readable by JS). Protected
+routes bootstrap from that cookie and require the `SUPER_ADMIN` role; the API
+enforces the role again on every request.
+
+The typed API client is generated from the live Swagger spec:
+
+```bash
+# with the API running on :3001
+curl http://localhost:3001/docs-json -o web/openapi/loyalty-api.json
+npm --prefix web run api:types    # openapi-typescript -> web/lib/api/schema.d.ts
+```
+
+`NEXT_PUBLIC_API_URL` (default `http://localhost:3001`) points the portal at the API.
+
+## Business Owner portal (web)
+
+The owner portal lives at `/{locale}/owner`:
+
+| Route | Page |
+| --- | --- |
+| `/owner/login` | email + password sign-in (Owner only) |
+| `/owner` | dashboard: customers, coins issued/redeemed, revenue influenced, chart, top services, recent transactions |
+| `/owner/profile` | business profile (name, category, city, address, description, logo) |
+| `/owner/coin-rules` | ETB per coin, base multiplier, expiry, daily limit + live example calculator |
+| `/owner/services` | service catalog CRUD with image upload |
+| `/owner/staff` | create staff, deactivate/reactivate, reset password |
+| `/owner/customers` | balances + per-customer transaction history |
+| `/owner/transactions` | filters (type, date range) + CSV export |
+| `/owner/campaigns` | multipliers with presets (double coins, birthday bonus), date range |
+| `/owner/reports` | daily/weekly/monthly report + CSV export |
+| `/owner/subscription` | current plan and history |
+
+An owner only ever sees their own businesses: the ids come from `/me`, and the
+API re-checks ownership on every request (TenantGuard). Owners with several
+businesses get a switcher in the top bar.
+
+## Push notifications (FCM)
+
+The API stores one row per device in `device_tokens` and sends Firebase Cloud
+Messaging pushes for: coins earned, redemption successful, coins about to
+expire (daily job, warns 7 days ahead), a new active campaign, and Super Admin
+broadcasts. Sending is best-effort: a push failure never breaks the underlying
+action.
+
+Backend configuration (`backend/.env`), one of:
+
+```bash
+FCM_SERVICE_ACCOUNT_JSON='{"project_id":"…","client_email":"…","private_key":"…"}'
+# or
+GOOGLE_APPLICATION_CREDENTIALS=./secrets/fcm-service-account.json
+```
+
+Without credentials the console provider only logs the message count.
+
+Mobile: register a device after login via `POST /api/v1/notifications/devices`
+and remove it on logout (`DELETE`). The Flutter app registers automatically
+when built with the Firebase dart-defines:
+
+```bash
+flutter run --dart-define=FCM_PROJECT_ID=… --dart-define=FCM_API_KEY=… \
+  --dart-define=FCM_APP_ID=… --dart-define=FCM_SENDER_ID=…
+```
+
+Without them, push stays disabled and the app behaves exactly the same.
+
+## SMS (GeezSMS)
+
+SMS is delivered through [GeezSMS](https://api.geezsms.com/api/v1/sms/send)
+when `SMS_ENABLED=true` and `SMS_PROVIDER=geezsms`:
+
+```bash
+SMS_ENABLED=true
+SMS_PROVIDER=geezsms
+GEEZSMS_TOKEN=…            # secret: env/secret manager only, never committed
+GEEZSMS_SENDER=OneCo       # must be an approved sender name
+GEEZSMS_SHORTCODE_ID=1525  # optional, only if approved for Ethio Telecom
+```
+
+The same `SmsService` powers two paths:
+
+- **OTP sign-in** (`SmsProvider` bound to `GeezSmsProvider`) — the code message
+  is chunked if needed.
+- **Notification events** — every push (`coins earned`, `redemption successful`,
+  expiry warning, new campaign, admin broadcast) is mirrored over SMS to the
+  same recipients. Delivery is fire-and-forget and never fails the underlying
+  action; users who are not `ACTIVE` or have no phone are skipped.
+
+Phone handling: separators are stripped, a leading `+` is removed, a 10-digit
+local number (`0912345678`) becomes `251912345678`, and anything that does not
+end as `/^251\d{9}$/` or looks like a placeholder (`0900000000`, `09700000000`,
+`251700000000`, `251970000000`, all-repeated digits) is rejected. Messages over
+160 characters are split into 153-character chunks and sent sequentially.
+
+Operations:
+
+- Each attempt logs a **masked** phone, chunk number, HTTP status, a redacted
+  request URL (token and message body are `***`) and the provider response. The
+  token is never printed.
+- If the gateway is disabled, the token/sender is missing, or tests are running
+  (`NODE_ENV=test` / `VITEST`), sending is a safe no-op.
+- `POST /api/v1/sms/test` (Super Admin bearer token) sends one test message:
+
+  ```bash
+  curl -X POST https://<domain>/api/v1/sms/test \
+    -H "Authorization: Bearer <super-admin-access-token>" \
+    -H "Content-Type: application/json" \
+    -d '{"phone":"+251911000011","message":"Loyalty SMS test"}'
+  ```
+
+  The response reports `status` (`sent` / `skipped` / `failed`), the number of
+  `chunks`, and the provider error when it failed (a GeezSMS 422 means the phone
+  format was rejected).
+- GeezSMS only accepts requests from whitelisted IPs. A local development
+  machine can receive `403 Unauthorized IP address`; verify delivery from the
+  production host whose IP is whitelisted. Never change the GeezSMS IP whitelist
+  yourself; ask the account owner if the provider reports an unauthorized IP.
+
+## Privacy
+
+- Consent (Terms + Privacy Policy) is required at registration and recorded in
+  `users.consented_at` / `consent_version`; the mobile app shows the consent
+  screen during onboarding.
+- `POST /api/v1/me/delete { "confirmation": "DELETE" }` deletes an account:
+  personal data is erased, sessions and device tokens are revoked, and the
+  pseudonymous coin ledger is retained for accounting integrity (explained on
+  the Coin Policy page). Password accounts must also send their password;
+  business owners must transfer their business first.
+- Policy pages (placeholder text): `/en/legal/terms`, `/en/legal/privacy`,
+  `/en/legal/coin-policy` (also `am` / `om`).
+
+## Database backups
+
+```bash
+npm run db:backup     # node scripts/backup-db.mjs
+```
+
+Writes a compressed custom-format dump to `backups/loyalty-<timestamp>.dump`
+and prunes dumps older than `BACKUP_KEEP_DAYS` (default 14). It reads
+`DATABASE_URL` from the environment or `backend/.env`; `PG_DUMP` can point at
+the PostgreSQL bin folder on Windows.
+
+Schedule it daily and keep copies off the machine:
+
+```bash
+# Linux (crontab -e), 02:00 every day
+0 2 * * * cd /srv/loyalty && /usr/bin/node scripts/backup-db.mjs >> /var/log/loyalty-backup.log 2>&1
+```
+
+```powershell
+# Windows Task Scheduler: daily 02:00
+schtasks /Create /SC DAILY /ST 02:00 /TN "Loyalty DB backup" /TR "node C:\Users\Administrator\Desktop\Loyalty\scripts\backup-db.mjs"
+```
+
+Restore (destructive — into an empty or disposable database):
+
+```bash
+pg_restore --clean --if-exists --no-owner --dbname "$DATABASE_URL" backups/loyalty-<timestamp>.dump
+```
+
+Test a restore regularly; an untested backup is not a backup.
+
+## Security
+
+Hardening applied to the API: helmet security headers, HSTS + HTTPS redirect in
+production, explicit CORS whitelist, global input validation, per-route rate
+limits, OTP attempt limits and per-phone request caps, Argon2id password hashing,
+hashed refresh tokens with rotation, pinned JWT algorithms, upload signature
+checks, tenant guards on every business-scoped route, and no secrets or
+sensitive values in logs. Swagger is disabled when `NODE_ENV=production`.
+
+## Known limitations
+
+- The Flutter app has not been run on a physical device in this environment, so
+  the camera scanner, haptics, screen brightness and the offline sync queue are
+  verified by unit tests and `flutter analyze` but not by a field run.
+- The production Compose stack and Nginx TLS flow are documented and their YAML
+  validates, but have not been executed here (no Docker on this machine).
+- Amharic (`am`) and Afaan Oromoo (`om`) translations are drafts pending review
+  by native speakers.
+- SMS OTP uses the console provider until a real gateway is configured; push is
+  optional and needs Firebase credentials.
+- Staff invite links and customer-facing web pages are not built; owner fraud
+  review happens in the Super Admin console.

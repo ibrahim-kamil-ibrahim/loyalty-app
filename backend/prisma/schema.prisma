@@ -1,0 +1,433 @@
+// Loyalty Coin Platform — full data model.
+//
+// INVARIANTS (do not break these):
+//   * Coins are business-specific: every coin row carries a business_id, they
+//     never transfer between businesses and never convert to cash.
+//   * `transactions` is append-only. Corrections are new ADJUST entries,
+//     never UPDATE/DELETE. balance on coin_wallets is a CACHE whose only
+//     authority is SUM(transactions.coins) for the same (customer, business).
+//   * ETB values use numeric(12,2) (`amount_etb`, `etb_per_coin`) — exact
+//     decimals, never floats. Coin amounts are integers, signed in
+//     `transactions.coins` (earn > 0, redeem/expire < 0).
+//   * Every business-scoped query must filter by business_id (tenant isolation).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  CLIENT
+  STAFF
+  OWNER
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum Language {
+  EN
+  AM
+  OM
+}
+
+enum BusinessStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum StaffStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ServiceStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TransactionType {
+  EARN
+  REDEEM
+  ADJUST
+  EXPIRE
+}
+
+enum RedemptionStatus {
+  PENDING
+  USED
+  EXPIRED
+  CANCELLED
+}
+
+enum CampaignType {
+  MULTIPLIER
+  BONUS_COINS
+}
+
+enum FraudFlagType {
+  EARN_VELOCITY
+  HIGH_EARN_AMOUNT
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  ENDED
+}
+
+enum Plan {
+  FREE
+  STANDARD
+  PREMIUM
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+// ---------------------------------------------------------------------------
+// Identity
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  phone        String     @unique @db.VarChar(64) // E.164, e.g. +251911234567
+  email        String?    @unique @db.VarChar(254)
+  // Null for OTP-only accounts (clients, staff). Set only when a password
+  // exists (owner / super admin). Argon2id hash, never the plaintext.
+  passwordHash String?    @map("password_hash")
+  role         Role
+  status       UserStatus @default(ACTIVE)
+  language     Language   @default(EN)
+  // Privacy: terms acceptance is recorded at registration; deletion
+  // anonymizes the row instead of removing it (the ledger must stay intact).
+  consentedAt    DateTime? @map("consented_at")
+  consentVersion String?   @map("consent_version") @db.VarChar(20)
+  deletedAt      DateTime? @map("deleted_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  ownedBusinesses  Business[]     @relation("BusinessOwner")
+  staffProfiles    Staff[]
+  wallets          CoinWallet[]   @relation("WalletCustomer")
+  customerTx       Transaction[]  @relation("TxCustomer")
+  staffTx          Transaction[]  @relation("TxStaff")
+  customerRedemptions Redemption[] @relation("RedemptionCustomer")
+  staffRedemptions    Redemption[] @relation("RedemptionStaff")
+  notifications    Notification[]
+  refreshTokens    RefreshToken[]
+  deviceTokens     DeviceToken[]
+  fraudFlagsAsCustomer FraudFlag[] @relation("FraudCustomer")
+  fraudFlagsAsStaff    FraudFlag[] @relation("FraudStaff")
+
+  @@index([status, role])
+  @@map("users")
+}
+
+// Rotating refresh tokens: only the SHA-256 hash of the token is stored, never
+// the raw token. One row per issued token; rotation revokes the presented row.
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique @map("token_hash") @db.VarChar(64) // sha256 hex
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Business {
+  id          String         @id @default(uuid()) @db.Uuid
+  ownerId     String         @map("owner_id") @db.Uuid
+  owner       User           @relation("BusinessOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  name        String         @db.VarChar(160)
+  logoUrl     String?        @map("logo_url")
+  category    String?        @db.VarChar(80)
+  description String?
+  address     String?
+  city        String?        @db.VarChar(80)
+  status      BusinessStatus @default(PENDING)
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  staff         Staff[]
+  coinRule      CoinRule?
+  wallets       CoinWallet[]
+  services      Service[]
+  transactions  Transaction[]
+  redemptions   Redemption[]
+  campaigns     Campaign[]
+  subscriptions Subscription[]
+  fraudFlags    FraudFlag[]
+
+  @@index([ownerId])
+  @@index([status])
+  @@map("businesses")
+}
+
+model Staff {
+  id         String      @id @default(uuid()) @db.Uuid
+  userId     String      @map("user_id") @db.Uuid
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessId String      @map("business_id") @db.Uuid
+  business   Business    @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  status     StaffStatus @default(ACTIVE)
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  // One user works for exactly one business (CLAUDE.md: staff are single-tenant).
+  @@unique([userId])
+  @@index([businessId])
+  @@map("staff")
+}
+
+// ---------------------------------------------------------------------------
+// Loyalty configuration and balances
+// ---------------------------------------------------------------------------
+
+model CoinRule {
+  id                    String   @id @default(uuid()) @db.Uuid
+  businessId            String   @map("business_id") @db.Uuid
+  business              Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  etbPerCoin            Decimal  @map("etb_per_coin") @db.Decimal(12, 2) // 100.00 ETB = 1 coin
+  bonusMultiplier       Decimal  @default(1) @map("bonus_multiplier") @db.Decimal(4, 2)
+  coinExpiryDays        Int      @default(0) @map("coin_expiry_days") // 0 = coins never expire
+  dailyLimitPerCustomer Int      @default(0) @map("daily_limit_per_customer") // 0 = no limit
+  active                Boolean  @default(true)
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  // One rule row per business; edit it in place (versioning comes later).
+  @@unique([businessId])
+  @@map("coin_rules")
+}
+
+model CoinWallet {
+  customerId String   @map("customer_id") @db.Uuid
+  customer   User     @relation("WalletCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  businessId String   @map("business_id") @db.Uuid
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  // CACHE ONLY. Authoritative balance = SUM(transactions.coins) for this pair.
+  // Update it in the same DB transaction that inserts the transaction row.
+  balance    Int      @default(0)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@id([customerId, businessId])
+  @@index([businessId])
+  @@map("coin_wallets")
+}
+
+model Service {
+  id          String        @id @default(uuid()) @db.Uuid
+  businessId  String        @map("business_id") @db.Uuid
+  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name        String        @db.VarChar(160)
+  description String?
+  priceCoins  Int           @map("price_coins")
+  stock       Int? // null = unlimited stock
+  imageUrl    String?       @map("image_url")
+  status      ServiceStatus @default(ACTIVE)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  redemptions Redemption[]
+
+  @@index([businessId, status])
+  @@map("services")
+}
+
+// ---------------------------------------------------------------------------
+// Append-only ledger
+// ---------------------------------------------------------------------------
+
+model Transaction {
+  id          String          @id @default(uuid()) @db.Uuid
+  type        TransactionType
+  customerId  String          @map("customer_id") @db.Uuid
+  customer    User            @relation("TxCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  businessId  String          @map("business_id") @db.Uuid
+  business    Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  staffId     String?         @map("staff_id") @db.Uuid
+  staff       User?           @relation("TxStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  amountEtb   Decimal?        @map("amount_etb") @db.Decimal(12, 2) // ETB spent; set on EARN only
+  coins       Int // signed: EARN > 0, REDEEM/EXPIRE < 0, ADJUST either
+  referenceId String?         @map("reference_id") @db.VarChar(80) // polymorphic (e.g. redemption id)
+  // Client-supplied retry key. A duplicate submission returns the original
+  // row instead of moving coins twice (bad mobile networks retry blindly).
+  idempotencyKey String?      @map("idempotency_key") @db.VarChar(80)
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, createdAt])
+  @@index([businessId, customerId, createdAt])
+  @@index([customerId, createdAt])
+  @@index([staffId])
+  @@index([referenceId])
+  @@map("transactions")
+}
+
+model Redemption {
+  id         String           @id @default(uuid()) @db.Uuid
+  customerId String           @map("customer_id") @db.Uuid
+  customer   User             @relation("RedemptionCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  serviceId  String           @map("service_id") @db.Uuid
+  service    Service          @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  businessId String           @map("business_id") @db.Uuid
+  business   Business         @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  code       String           @unique @db.VarChar(32) // single-use, 5-minute TTL
+  status     RedemptionStatus @default(PENDING)
+  // Price snapshot at request time: a later service edit must not change
+  // what an in-flight code costs.
+  priceCoins Int              @map("price_coins")
+  expiresAt  DateTime         @map("expires_at")
+  usedAt     DateTime?        @map("used_at")
+  staffId    String?          @map("staff_id") @db.Uuid
+  staff      User?            @relation("RedemptionStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  idempotencyKey String?      @map("idempotency_key") @db.VarChar(80)
+  createdAt  DateTime         @default(now()) @map("created_at")
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, status])
+  @@index([customerId, createdAt])
+  @@index([expiresAt])
+  @@map("redemptions")
+}
+
+// ---------------------------------------------------------------------------
+// Growth & engagement
+// ---------------------------------------------------------------------------
+
+model Campaign {
+  id         String         @id @default(uuid()) @db.Uuid
+  businessId String         @map("business_id") @db.Uuid
+  business   Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  type       CampaignType
+  multiplier Decimal        @db.Decimal(4, 2) // 1.50 = +50% coins; use 1.00 for BONUS_COINS
+  startsAt   DateTime       @map("starts_at")
+  endsAt     DateTime       @map("ends_at")
+  status     CampaignStatus @default(DRAFT)
+  createdAt  DateTime       @default(now()) @map("created_at")
+
+  @@index([businessId, status])
+  @@index([status, startsAt, endsAt])
+  @@map("campaigns")
+}
+
+// Fraud signals are advisory: they never block a transaction, they queue it
+// for human review. Writes must never fail the earning that triggered them.
+model FraudFlag {
+  id            String        @id @default(uuid()) @db.Uuid
+  businessId    String        @map("business_id") @db.Uuid
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customerId    String        @map("customer_id") @db.Uuid
+  customer      User          @relation("FraudCustomer", fields: [customerId], references: [id], onDelete: Cascade)
+  staffId       String?       @map("staff_id") @db.Uuid
+  staff         User?         @relation("FraudStaff", fields: [staffId], references: [id], onDelete: SetNull)
+  transactionId String?       @map("transaction_id") @db.Uuid
+  type          FraudFlagType
+  metadata      Json          @default("{}")
+  resolvedAt    DateTime?     @map("resolved_at")
+  resolvedBy    String?       @map("resolved_by") @db.Uuid
+  resolution    String?
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  @@index([businessId, type, createdAt])
+  @@index([customerId, createdAt])
+  @@index([resolvedAt])
+  @@map("fraud_flags")
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String   @db.VarChar(160)
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, read, createdAt])
+  @@map("notifications")
+}
+
+model Subscription {
+  id         String               @id @default(uuid()) @db.Uuid
+  businessId String               @map("business_id") @db.Uuid
+  business   Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan       Plan
+  startsAt   DateTime             @map("starts_at")
+  endsAt     DateTime             @map("ends_at")
+  status     SubscriptionStatus   @default(ACTIVE)
+  createdAt  DateTime             @default(now()) @map("created_at")
+
+  @@index([businessId, status])
+  @@index([endsAt])
+  @@map("subscriptions")
+}
+
+// ---------------------------------------------------------------------------
+// Security, audit, OTP
+// ---------------------------------------------------------------------------
+
+// Append-only. actor_id is deliberately NOT a foreign key: audit rows must
+// outlive the actors they describe.
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  action    String   @db.VarChar(80) // e.g. "business.approved", "redemption.used"
+  entity    String   @db.VarChar(60)
+  entityId  String?  @map("entity_id") @db.VarChar(80)
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// Append-only. code_hash is a hash of the OTP, never the OTP itself.
+model OtpCode {
+  id        String   @id @default(uuid()) @db.Uuid
+  phone     String   @db.VarChar(20)
+  codeHash  String   @map("code_hash") @db.VarChar(128)
+  expiresAt DateTime @map("expires_at")
+  used      Boolean  @default(false)
+  // Wrong guesses against this code; the code dies after a few.
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([phone, createdAt])
+  @@index([expiresAt])
+  @@map("otp_codes")
+}
+
+// One row per push-capable device. Tokens are opaque, not personal data, and
+// are removed on logout / account deletion.
+model DeviceToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique @db.VarChar(512)
+  platform  String   @db.VarChar(20) // android | ios
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("device_tokens")
+}

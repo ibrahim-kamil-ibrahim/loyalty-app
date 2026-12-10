@@ -1,0 +1,138 @@
+# Android release build (APK / AAB)
+
+This guide turns the Flutter app in `mobile/` into a signed Android package for
+the pilot and for Google Play.
+
+> The release build signs with `android/key.properties` when that file exists.
+> Without it, Gradle falls back to the debug key so `flutter run --release`
+> still works — **never upload a debug-signed build to Play.**
+
+## 1. One-time: create an upload keystore
+
+Install a JDK 17+ (`java -version`). Then, from `mobile/android/`:
+
+```bash
+keytool -genkey -v \
+  -keystore upload-keystore.jks \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -alias upload
+```
+
+- Keep `upload-keystore.jks` **out of git** (the repo already ignores `*.jks`
+  and `*.keystore`).
+- Store the passwords in a password manager. Losing this keystore means you
+  cannot publish updates under the same app id.
+
+## 2. One-time: point Gradle at the keystore
+
+Create `mobile/android/key.properties` (git-ignored):
+
+```properties
+storePassword=YOUR_STORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=upload
+storeFile=/absolute/path/to/mobile/android/upload-keystore.jks
+```
+
+`storeFile` may be absolute, or relative to `mobile/android/app/` (for example
+`../upload-keystore.jks`).
+
+Do not commit this file. On a CI runner, write it from a secret before building.
+
+## 3. Set the app version
+
+Edit `mobile/pubspec.yaml`:
+
+```yaml
+version: 0.1.0+1   # <versionName>+<versionCode>
+```
+
+Increase `versionCode` for **every** upload; Play rejects a re-used code.
+
+## 4. Build
+
+From `mobile/`:
+
+```bash
+flutter pub get
+flutter gen-l10n
+
+# Universal APK (easy for pilot phones / direct install)
+flutter build apk --release \
+  --dart-define=API_BASE_URL=https://pilot.historyhotel.et
+
+# App Bundle (required by Google Play)
+flutter build appbundle --release \
+  --dart-define=API_BASE_URL=https://pilot.historyhotel.et
+```
+
+Outputs:
+
+| Artifact | Path |
+| --- | --- |
+| APK | `mobile/build/app/outputs/flutter-apk/app-release.apk` |
+| AAB | `mobile/build/app/outputs/bundle/release/app-release.aab` |
+
+Optional smaller per-ABI APKs:
+`flutter build apk --release --split-per-abi`.
+
+### Push notifications
+
+Push is optional and stays disabled without Firebase values. To enable it, add
+the Firebase dart-defines to the build command (see the README section
+"Push notifications"):
+
+```bash
+flutter build appbundle --release \
+  --dart-define=API_BASE_URL=https://pilot.historyhotel.et \
+  --dart-define=FCM_PROJECT_ID=… --dart-define=FCM_API_KEY=… \
+  --dart-define=FCM_APP_ID=… --dart-define=FCM_SENDER_ID=…
+```
+
+Also download `google-services.json` from Firebase into `mobile/android/app/`
+and follow the FlutterFire setup for `firebase_core` / `firebase_messaging`.
+
+## 5. Smoke-test the signed build
+
+On a real phone, before handing it out:
+
+- [ ] Install the APK and sign in with a pilot staff number.
+- [ ] Award coins with the camera scan and with phone-number entry.
+- [ ] Turn on airplane mode, award coins, confirm the **pending sync** badge,
+      turn the network back on and confirm the badge clears.
+- [ ] Redeem a service with internet on; confirm the offline explanation appears
+      with internet off.
+- [ ] Check Amharic and Afaan Oromoo rendering.
+- [ ] Confirm the version name/code under Android Settings → App info.
+
+## 6. Google Play checklist
+
+Store listing and policy:
+
+- [ ] Google Play Developer account (one-time fee) and app created.
+- [ ] App name, short + full description (English; Amharic/Oromo optional).
+- [ ] App icon (512×512 PNG), feature graphic (1024×500), phone screenshots.
+- [ ] Privacy policy URL: `https://<domain>/en/legal/privacy`.
+- [ ] Data safety form: account data (phone), app activity, device tokens;
+      state that data is encrypted in transit and deletion is available in-app.
+- [ ] Content rating questionnaire.
+- [ ] Target audience and ads declaration (no ads).
+- [ ] Confirm the target API level matches the current Play requirement.
+
+Release:
+
+- [ ] Upload the **signed AAB** to an internal/test track first.
+- [ ] Opt in to **Play App Signing** (recommended) and keep the upload key safe.
+- [ ] Provide release notes and a staged rollout (for example 20% → 100%).
+- [ ] Test the Play-installed build on a device that had no prior install.
+- [ ] Verify the privacy consent screen and in-app account deletion work.
+
+## Common problems
+
+| Symptom | Fix |
+| --- | --- |
+| `Keystore was tampered with, or password was incorrect` | Wrong password in `key.properties`. |
+| `App bundle contains native code ... 16 KB` warning | Upgrade Flutter/plugins; re-check Play's 16 KB page-size requirement. |
+| `versionCode ... already used` | Bump `+N` in `pubspec.yaml`. |
+| `google-services.json` not found | Add it to `mobile/android/app/` or build without the FCM dart-defines. |
+| Release install crashes but debug works | Check `key.properties`, shrinker rules, and plugin ProGuard requirements; run `flutter build apk --release` and read `adb logcat`. |

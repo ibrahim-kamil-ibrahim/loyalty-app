@@ -1,0 +1,79 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/auth_events.dart';
+import '../../../core/session/session_manager.dart';
+import '../../push/push_service.dart';
+import '../data/auth_repository.dart';
+import '../domain/app_user.dart';
+
+/// Global session state: null = signed out, a user = signed in.
+///
+/// After login the role decides the shell (CLIENT vs STAFF).
+class AuthController extends AsyncNotifier<AppUser?> {
+  @override
+  Future<AppUser?> build() async {
+    final events = ref.read(authEventsProvider);
+    final subscription = events.sessionLost.listen((_) {
+      state = const AsyncData(null);
+    });
+    ref.onDispose(subscription.cancel);
+
+    final session = ref.read(sessionManagerProvider);
+    await session.restore();
+    if (!session.hasSession) return null;
+
+    try {
+      if (session.accessToken == null && !await session.refreshAccessToken()) {
+        await session.clear();
+        return null;
+      }
+      final user = await ref.read(authRepositoryProvider).me();
+      unawaited(PushService.register(ref));
+      return user;
+    } on ApiException catch (error) {
+      if (error.isNetworkError) {
+        // Offline start: keep the cached identity so cached data is reachable.
+        return ref.read(authRepositoryProvider).cachedUser();
+      }
+      await session.clear();
+      return null;
+    }
+  }
+
+  Future<void> requestOtp(String phone) =>
+      ref.read(authRepositoryProvider).requestOtp(phone);
+
+  Future<AppUser> verifyOtp(String phone, String code) async {
+    state = const AsyncLoading();
+    try {
+      final session = await ref.read(authRepositoryProvider).verifyOtp(phone, code);
+      await ref
+          .read(sessionManagerProvider)
+          .save(access: session.accessToken, refresh: session.refreshToken);
+      state = AsyncData(session.user);
+      unawaited(PushService.register(ref));
+      return session.user;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      rethrow;
+    }
+  }
+
+  Future<void> reload() async {
+    final user = await ref.read(authRepositoryProvider).me();
+    state = AsyncData(user);
+  }
+
+  Future<void> logout() async {
+    await PushService.unregister(ref);
+    await ref.read(sessionManagerProvider).clear();
+    state = const AsyncData(null);
+  }
+}
+
+final authControllerProvider = AsyncNotifierProvider<AuthController, AppUser?>(
+  AuthController.new,
+);

@@ -1,0 +1,176 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/brand.dart';
+import '../../../l10n/generated/app_localizations.dart';
+import '../../auth/application/auth_controller.dart';
+import '../../auth/application/locale_controller.dart';
+
+/// Account, language and sign-out.
+class ProfileScreen extends ConsumerWidget {
+  const ProfileScreen({super.key});
+
+  Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.logoutTitle),
+        content: Text(l10n.logoutBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.commonCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.commonConfirm),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await ref.read(authControllerProvider.notifier).logout();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final user = ref.watch(authControllerProvider).value;
+    final locale = ref.watch(localeControllerProvider) ?? Localizations.localeOf(context);
+
+    final languages = [
+      (code: 'en', label: 'English'),
+      (code: 'am', label: 'አማርኛ'),
+      (code: 'om', label: 'Afaan Oromoo'),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.profileTitle)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+        children: [
+          AppCard(
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: AppColors.navy,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    (user?.phone ?? '?').substring(1, 2).toUpperCase(),
+                    style: const TextStyle(
+                      color: AppColors.gold,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.phone ?? '—',
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        user?.role == null ? '' : _roleLabel(l10n, user!.role),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.ink.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          _SectionTitle(title: l10n.profileLanguage),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (final language in languages)
+                  ListTile(
+                    title: Text(language.label),
+                    trailing: locale.languageCode == language.code
+                        ? const Icon(Icons.check_circle_rounded, color: AppColors.success)
+                        : Icon(
+                            Icons.circle_outlined,
+                            color: AppColors.navy.withValues(alpha: 0.25),
+                          ),
+                    onTap: () => ref
+                        .read(localeControllerProvider.notifier)
+                        .setLocale(Locale(language.code)),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          _SectionTitle(title: l10n.profileSettings),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: Text(l10n.appTitle),
+                  subtitle: const Text('v0.1.0'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.logout_rounded, color: AppColors.danger),
+                  title: Text(
+                    l10n.profileLogout,
+                    style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () => _confirmLogout(context, ref),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _roleLabel(AppLocalizations l10n, Object role) {
+    final name = role.toString().split('.').last;
+    return switch (name) {
+      'staff' => l10n.profileRoleStaff,
+      _ => l10n.profileRoleClient,
+    };
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, left: 4),
+      child: Text(
+        title.toUpperCase(),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink.withValues(alpha: 0.45),
+            ),
+      ),
+    );
+  }
+}

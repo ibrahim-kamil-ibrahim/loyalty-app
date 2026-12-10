@@ -1,0 +1,279 @@
+{
+  "@@locale": "en",
+  "appTitle": "Loyalty Coin",
+  "languageLabel": "Language",
+  "navHome": "Home",
+  "navDiscover": "Discover",
+  "navHistory": "History",
+  "navNotifications": "Notifications",
+  "navProfile": "Profile",
+  "languageTitle": "Choose your language",
+  "languageSubtitle": "You can change it later in Profile.",
+  "languageContinue": "Continue",
+  "loginTitle": "Welcome to Loyalty Coin",
+  "loginSubtitle": "Enter your phone number and we will text you a sign-in code.",
+  "phoneLabel": "Phone number",
+  "phonePlaceholder": "+251 911 123 456",
+  "phoneInvalid": "Use a valid Ethiopian number, e.g. +251911123456.",
+  "sendOtp": "Send code",
+  "sendingOtp": "Sending…",
+  "otpTitle": "Enter the code",
+  "otpSubtitle": "We sent a 6-digit code by SMS.",
+  "otpSentTo": "Sent to {phone}",
+  "@otpSentTo": {
+    "placeholders": {
+      "phone": {
+        "type": "String"
+      }
+    }
+  },
+  "otpLabel": "6-digit code",
+  "otpHint": "The code expires in 5 minutes.",
+  "otpInvalid": "That code is not valid. Check it and try again.",
+  "verifyOtp": "Verify",
+  "verifyingOtp": "Verifying…",
+  "resendOtp": "Resend code",
+  "changePhone": "Change number",
+  "homeGreeting": "Hello",
+  "homeTitle": "My coins",
+  "walletEmpty": "No wallets yet",
+  "walletEmptyBody": "Join a business to start collecting its coins.",
+  "walletOffline": "Showing saved balances — you are offline.",
+  "walletCoins": "coins",
+  "walletJoined": "Joined {date}",
+  "@walletJoined": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverBusinessesCta": "Discover businesses",
+  "discoverTitle": "Discover",
+  "discoverSearchHint": "Search businesses",
+  "discoverEmpty": "No businesses found",
+  "discoverEmptyBody": "Try another search or category.",
+  "categoryAll": "All",
+  "categoryHotel": "Hotels",
+  "categoryRestaurant": "Restaurants",
+  "categoryCafe": "Cafés",
+  "categoryShop": "Shops",
+  "categoryOther": "Other",
+  "joinedBadge": "Joined",
+  "businessAbout": "About",
+  "businessServices": "Services",
+  "businessNoServices": "This business has no services yet.",
+  "businessMyCoins": "My coins here",
+  "businessJoin": "Join business",
+  "businessJoining": "Joining…",
+  "businessJoined": "You joined this business.",
+  "serviceCoins": "{coins} coins",
+  "@serviceCoins": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "serviceUnlimited": "Unlimited",
+  "serviceOutOfStock": "Out of stock",
+  "redeemService": "Redeem",
+  "qrTitle": "My QR code",
+  "qrHint": "Show this to staff to earn coins. It refreshes automatically.",
+  "qrExpiresIn": "Refreshes in {seconds}s",
+  "@qrExpiresIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "qrRefreshError": "Could not refresh your QR code.",
+  "qrRetry": "Try again",
+  "redeemTitle": "Redeem",
+  "redeemConfirmTitle": "Redeem this service?",
+  "redeemConfirmBody": "{service} costs {coins} coins.",
+  "@redeemConfirmBody": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      },
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "redeemYourBalance": "Your balance",
+  "redeemBalanceAfter": "Balance after",
+  "redeemConfirm": "Get redemption code",
+  "redeemRequesting": "Creating code…",
+  "redeemCodeTitle": "Your redemption code",
+  "redeemCodeHint": "Show this code to staff. It works once and expires quickly.",
+  "redeemCodeExpires": "Expires in {time}",
+  "@redeemCodeExpires": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "redeemWaiting": "Waiting for staff to confirm…",
+  "redeemExpiredTitle": "Code expired",
+  "redeemExpiredBody": "Nothing was deducted. Generate a new code to try again.",
+  "redeemNewCode": "Generate new code",
+  "redeemSuccessTitle": "Redeemed!",
+  "redeemSuccessBody": "Enjoy {service}.",
+  "@redeemSuccessBody": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      }
+    }
+  },
+  "redeemDone": "Done",
+  "historyTitle": "History",
+  "historyEmpty": "No history yet",
+  "historyEmptyBody": "Your earned and spent coins will appear here.",
+  "historyEarned": "Earned",
+  "historySpent": "Spent",
+  "historyAdjusted": "Adjusted",
+  "historyExpired": "Expired",
+  "notificationsTitle": "Notifications",
+  "notificationsEmpty": "No notifications",
+  "notificationsEmptyBody": "Offers and updates from businesses will appear here.",
+  "profileTitle": "Profile",
+  "profileLanguage": "Language",
+  "profileAccount": "Account",
+  "profilePhone": "Phone",
+  "profileRole": "Role",
+  "profileRoleClient": "Client",
+  "profileRoleStaff": "Staff",
+  "profileLogout": "Sign out",
+  "logoutTitle": "Sign out?",
+  "logoutBody": "You will need to sign in again to see your coins.",
+  "profileSettings": "Settings",
+  "staffTitle": "Staff mode",
+  "staffBody": "The staff shell (scan QR, award coins, confirm redemptions) arrives in the next milestone.",
+  "commonRetry": "Retry",
+  "commonCancel": "Cancel",
+  "commonConfirm": "Confirm",
+  "commonClose": "Close",
+  "commonSearch": "Search",
+  "commonLoading": "Loading…",
+  "commonError": "Something went wrong",
+  "commonOffline": "No internet connection",
+  "commonRequired": "This field is required",
+  "commonSomethingWrong": "Please try again in a moment.",
+  "errorNetwork": "Could not reach the server. Check your connection.",
+  "errorSessionExpired": "Your session expired. Please sign in again.",
+  "errorUnexpected": "Something unexpected happened. Please try again.",
+  "staffHomeTitle": "Staff home",
+  "staffTodayEarned": "Coins awarded today",
+  "staffTodayRedeemed": "Coins redeemed today",
+  "staffTodayCount": "{count} transactions today",
+  "@staffTodayCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "staffScanClient": "Scan client QR",
+  "staffScanClientHint": "Point the camera at the customer's QR code.",
+  "staffVerifyRedemption": "Verify redemption",
+  "staffVerifyHint": "Confirm a customer's redemption code.",
+  "staffShiftHistory": "Shift history",
+  "staffPendingSync": "{count} pending sync",
+  "@staffPendingSync": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "staffPendingSyncHint": "Saved on this phone. They sync automatically when you are back online.",
+  "staffOfflineBanner": "You are offline. Earns are saved and synced later.",
+  "staffOnline": "Online",
+  "staffAmountTitle": "Enter amount",
+  "staffAmountLabel": "Amount spent (ETB)",
+  "staffCoinPreview": "≈ {coins} coins",
+  "@staffCoinPreview": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "staffPreviewHint": "Final coins are calculated by the server.",
+  "staffAwardCoins": "Award coins",
+  "staffQuickAmount": "Quick amounts",
+  "staffAmountInvalid": "Enter an amount greater than zero.",
+  "staffClient": "Client",
+  "staffEarnSuccessTitle": "Coins awarded!",
+  "staffEarnSuccessBody": "{coins} coins for {amount} ETB.",
+  "@staffEarnSuccessBody": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "staffEarnQueuedTitle": "Saved for later",
+  "staffEarnQueuedBody": "No internet. This earn will sync automatically.",
+  "staffEarnPendingBadge": "Pending sync",
+  "staffDone": "Done",
+  "staffVerifyTitle": "Verify redemption",
+  "staffCodeLabel": "Redemption code",
+  "staffCodeHint": "Scan the customer's code or type it.",
+  "staffCodeInvalid": "Enter a valid code (6–32 characters).",
+  "staffVerifyButton": "Verify code",
+  "staffScanAgain": "Scan again",
+  "staffRedeemTitle": "Confirm redemption",
+  "staffRedeemService": "Service",
+  "staffRedeemCustomer": "Customer",
+  "staffRedeemPrice": "Price",
+  "staffRedeemExpires": "Code expires",
+  "staffRedeemStatus": "Status",
+  "staffRedeemConfirm": "Confirm redemption",
+  "staffRedeemConfirming": "Confirming…",
+  "staffRedeemOfflineTitle": "Internet required",
+  "staffRedeemOfflineBody": "Redemptions must be confirmed online so coins can never be deducted twice. Earns still work offline.",
+  "staffRedeemSuccessTitle": "Redeemed!",
+  "staffRedeemSuccessBody": "{service} redeemed for {coins} coins.",
+  "@staffRedeemSuccessBody": {
+    "placeholders": {
+      "service": {
+        "type": "String"
+      },
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "staffHistoryTitle": "Shift history",
+  "staffHistoryEmpty": "No transactions today",
+  "staffHistoryEmptyBody": "Awards and redemptions you make today appear here.",
+  "staffHistoryToday": "Today",
+  "staffCameraError": "Camera unavailable",
+  "staffCameraErrorBody": "Allow camera access in your device settings, or type the code instead.",
+  "staffScanHint": "Align the QR code inside the frame",
+  "staffTorch": "Flashlight",
+  "staffUseCode": "Use code instead",
+  "consentTitle": "Before we start",
+  "consentSubtitle": "Please review and accept how Loyalty Coin uses your data.",
+  "consentTerms": "I agree to the Terms of Use",
+  "consentPrivacy": "I have read the Privacy Policy",
+  "consentContinue": "Agree and continue",
+  "consentRequired": "Accept both to continue.",
+  "policyTermsTitle": "Terms of Use",
+  "policyPrivacyTitle": "Privacy Policy",
+  "policyCoinTitle": "Coin Policy",
+  "policyTermsBody": "Placeholder: the Terms of Use will describe eligibility, account responsibilities and acceptable use of the loyalty programme.",
+  "policyPrivacyBody": "Placeholder: the Privacy Policy explains what data is collected (phone number, email, transactions), why, and how long it is kept. You can delete your account from Profile.",
+  "policyCoinBody": "Placeholder: coins are loyalty points issued by each business, not money. They cannot be transferred between businesses or exchanged for cash. When an account is deleted the ledger stays pseudonymous for accounting integrity.",
+  "policyUpdated": "Last updated: 10 December 2026",
+  "policyBack": "Back"
+}

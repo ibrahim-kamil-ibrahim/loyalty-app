@@ -1,0 +1,239 @@
+import { Injectable } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
+import { apiError } from '../common/api-error.js';
+import type { AuthUser } from '../common/auth.types.js';
+import { pageSize, toPage, decodeCursor, cursorWhere, type Page } from '../common/pagination.js';
+import { toBusinessResponse, type BusinessResponse } from '../businesses/dto/business.response.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { toUserResponse, type UserProfile } from '../auth/dto/user.response.js';
+import type {
+  ClientBusinessQuery,
+  ClientCatalogQuery,
+  UpdateProfileInput,
+} from './dto/client.input.js';
+import type {
+  ClientRedemptionResponse,
+  ClientServiceResponse,
+  ClientTransactionResponse,
+  ClientWalletResponse,
+  JoinedBusinessResponse,
+  NotificationResponse,
+} from './dto/client.response.js';
+import { toNotificationResponse } from './dto/client.response.js';
+
+/**
+ * Everything a CLIENT can do with their own data. The user always comes from
+ * the access token (`user.sub`) — never from a path or body parameter.
+ */
+@Injectable()
+export class ClientService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async listBusinesses(query: ClientBusinessQuery): Promise<Page<BusinessResponse>> {
+    const limit = pageSize(query.limit);
+    const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
+
+    const rows = await this.prisma.business.findMany({
+      where: {
+        status: 'ACTIVE',
+        ...(query.city ? { city: { equals: query.city, mode: 'insensitive' } } : {}),
+        ...(query.search
+          ? {
+              OR: [
+                { name: { contains: query.search, mode: 'insensitive' } },
+                { description: { contains: query.search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+        ...cursorWhere(cursor),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    return toPage(rows, limit, toBusinessResponse) as Page<BusinessResponse>;
+  }
+
+  async joinBusiness(user: AuthUser, businessId: string): Promise<JoinedBusinessResponse> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, name: true, status: true },
+    });
+    if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
+    if (business.status !== 'ACTIVE') {
+      throw apiError(422, 'BUSINESS_NOT_ACTIVE', 'This business is not accepting members.');
+    }
+
+    // Joining = owning a wallet row for that business (balance starts at 0).
+    const wallet = await this.prisma.coinWallet.upsert({
+      where: {
+        customerId_businessId: { customerId: user.sub, businessId },
+      },
+      create: { customerId: user.sub, businessId, balance: 0 },
+      update: {},
+    });
+
+    this.audit.record({
+      actorId: user.sub,
+      action: 'client.joined_business',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { walletCreatedAt: wallet.createdAt.toISOString() },
+    });
+
+    return {
+      businessId,
+      businessName: business.name,
+      businessStatus: business.status,
+      balance: wallet.balance,
+      joinedAt: wallet.createdAt.toISOString(),
+    };
+  }
+
+  async wallets(user: AuthUser): Promise<ClientWalletResponse[]> {
+    const rows = await this.prisma.coinWallet.findMany({
+      where: { customerId: user.sub },
+      orderBy: [{ createdAt: 'desc' }],
+      include: { business: { select: { id: true, name: true } } },
+    });
+
+    return rows.map((row) => ({
+      businessId: row.businessId,
+      businessName: row.business.name,
+      balance: row.balance,
+      joinedAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  async catalog(
+    businessId: string,
+    query: ClientCatalogQuery,
+  ): Promise<Page<ClientServiceResponse>> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { status: true },
+    });
+    if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
+    if (business.status !== 'ACTIVE') {
+      throw apiError(422, 'BUSINESS_NOT_ACTIVE', 'This business is not active.');
+    }
+
+    const limit = pageSize(query.limit);
+    const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
+
+    const rows = await this.prisma.service.findMany({
+      where: {
+        businessId,
+        status: 'ACTIVE',
+        ...(query.search ? { name: { contains: query.search, mode: 'insensitive' } } : {}),
+        ...cursorWhere(cursor),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    return toPage(rows, limit, (row) => ({
+      id: row.id,
+      businessId: row.businessId,
+      name: row.name,
+      description: row.description,
+      priceCoins: row.priceCoins,
+      stock: row.stock,
+      imageUrl: row.imageUrl,
+    })) as Page<ClientServiceResponse>;
+  }
+
+  async redemptions(user: AuthUser, cursor?: string, limit?: number): Promise<Page<ClientRedemptionResponse>> {
+    const take = pageSize(limit);
+    const position = cursor ? decodeCursor(cursor) : undefined;
+
+    const rows = await this.prisma.redemption.findMany({
+      where: { customerId: user.sub, ...cursorWhere(position) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: take + 1,
+      include: {
+        service: { select: { name: true } },
+        business: { select: { name: true } },
+      },
+    });
+
+    return toPage(rows, take, (row) => ({
+      id: row.id,
+      businessId: row.businessId,
+      businessName: row.business.name,
+      serviceId: row.serviceId,
+      serviceName: row.service.name,
+      code: row.code,
+      status: row.status,
+      priceCoins: row.priceCoins,
+      expiresAt: row.expiresAt.toISOString(),
+      usedAt: row.usedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    })) as Page<ClientRedemptionResponse>;
+  }
+
+  async transactions(user: AuthUser, cursor?: string, limit?: number): Promise<Page<ClientTransactionResponse>> {
+    const take = pageSize(limit);
+    const position = cursor ? decodeCursor(cursor) : undefined;
+
+    const rows = await this.prisma.transaction.findMany({
+      where: { customerId: user.sub, ...cursorWhere(position) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: take + 1,
+      include: { business: { select: { name: true } } },
+    });
+
+    return toPage(rows, take, (row) => ({
+      id: row.id,
+      type: row.type,
+      businessId: row.businessId,
+      businessName: row.business.name,
+      coins: row.coins,
+      amountEtb: row.amountEtb?.toString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    })) as Page<ClientTransactionResponse>;
+  }
+
+  async notifications(user: AuthUser, cursor?: string, limit?: number): Promise<Page<NotificationResponse>> {
+    const take = pageSize(limit);
+    const position = cursor ? decodeCursor(cursor) : undefined;
+
+    const rows = await this.prisma.notification.findMany({
+      where: { userId: user.sub, ...cursorWhere(position) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: take + 1,
+    });
+
+    return toPage(rows, take, toNotificationResponse) as Page<NotificationResponse>;
+  }
+
+  async updateProfile(user: AuthUser, input: UpdateProfileInput): Promise<UserProfile> {
+    try {
+      const updated = await this.prisma.user.update({
+        where: { id: user.sub },
+        data: {
+          ...(input.language ? { language: input.language } : {}),
+          ...(input.email ? { email: input.email } : {}),
+        },
+      });
+
+      this.audit.record({
+        actorId: user.sub,
+        action: 'user.profile_updated',
+        entity: 'user',
+        entityId: user.sub,
+        metadata: { fields: Object.keys(input) },
+      });
+
+      return toUserResponse(updated);
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && (error as { code?: string }).code === 'P2002') {
+        throw apiError(409, 'EMAIL_ALREADY_REGISTERED', 'This email is already in use.');
+      }
+      throw error;
+    }
+  }
+}

@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/brand.dart';
+import '../../../l10n/generated/app_localizations.dart';
+import '../application/locale_controller.dart';
+
+/// First launch: three language cards. The choice persists in shared prefs.
+class LanguageScreen extends ConsumerStatefulWidget {
+  const LanguageScreen({super.key});
+
+  @override
+  ConsumerState<LanguageScreen> createState() => _LanguageScreenState();
+}
+
+class _LanguageScreenState extends ConsumerState<LanguageScreen> {
+  Locale _selected = const Locale('en');
+
+  static const _options = [
+    (locale: Locale('en'), native: 'English', latin: 'English'),
+    (locale: Locale('am'), native: 'አማርኛ', latin: 'Amharic'),
+    (locale: Locale('om'), native: 'Afaan Oromoo', latin: 'Oromo'),
+  ];
+
+  Future<void> _continue() async {
+    await ref.read(localeControllerProvider.notifier).setLocale(_selected);
+    if (mounted) context.go('/login');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+
+    return Scaffold(
+      body: WarmBackground(
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const BrandMark(size: 56),
+                const Spacer(),
+                Text(
+                  l10n.languageTitle,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: AppColors.navy,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l10n.languageSubtitle,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: AppColors.ink.withValues(alpha: 0.65),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                for (final option in _options) ...[
+                  _LanguageCard(
+                    native: option.native,
+                    latin: option.latin,
+                    selected: _selected.languageCode == option.locale.languageCode,
+                    onTap: () => setState(() => _selected = option.locale),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                const Spacer(),
+                FilledButton(onPressed: _continue, child: Text(l10n.languageContinue)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LanguageCard extends StatelessWidget {
+  const _LanguageCard({
+    required this.native,
+    required this.latin,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String native;
+  final String latin;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      decoration: BoxDecoration(
+        color: selected ? AppColors.navy : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: selected ? AppColors.navy : AppColors.navy.withValues(alpha: 0.1),
+          width: 1.4,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.navy.withValues(alpha: selected ? 0.18 : 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        native,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: selected ? Colors.white : AppColors.navy,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        latin,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: selected
+                              ? Colors.white.withValues(alpha: 0.65)
+                              : AppColors.ink.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                  color: selected ? AppColors.gold : AppColors.navy.withValues(alpha: 0.3),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,266 @@
+import type { AuthUser } from '../common/auth.types.js';
+import { expectApiError } from '../common/testing/expect-api-error.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import type { ClientQrService } from './client-qr.service.js';
+import { EarnService } from './earn.service.js';
+import type { FraudService } from './fraud.service.js';
+import type { PushService } from '../push/push.service.js';
+
+const staffFindFirst = vi.fn();
+const userFindUnique = vi.fn();
+const txFindUnique = vi.fn();
+const walletFindUnique = vi.fn();
+const transactionRunner = vi.fn();
+
+const coinRuleFindUnique = vi.fn();
+const campaignFindFirst = vi.fn();
+const txCreate = vi.fn();
+const txAggregate = vi.fn();
+const walletUpsert = vi.fn();
+const auditCreate = vi.fn();
+
+const verify = vi.fn();
+const evaluateEarn = vi.fn();
+const pushNotify = vi.fn();
+
+const txMock = {
+  coinRule: { findUnique: coinRuleFindUnique },
+  campaign: { findFirst: campaignFindFirst },
+  transaction: { create: txCreate, aggregate: txAggregate },
+  coinWallet: { upsert: walletUpsert },
+  auditLog: { create: auditCreate },
+};
+
+const prisma = {
+  staff: { findFirst: staffFindFirst },
+  user: { findUnique: userFindUnique },
+  transaction: { findUnique: txFindUnique },
+  coinWallet: { findUnique: walletFindUnique },
+  $transaction: transactionRunner,
+} as unknown as PrismaService;
+
+const service = new EarnService(
+  prisma,
+  { verify } as unknown as ClientQrService,
+  { evaluateEarn } as unknown as FraudService,
+  { notifyUser: pushNotify } as unknown as PushService,
+);
+
+const staff: AuthUser = { sub: 'staff-user-1', role: 'STAFF', phone: '+251911000003' };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+
+  staffFindFirst.mockResolvedValue({ businessId: 'business-1' });
+  verify.mockReturnValue({ clientId: 'client-1' });
+  userFindUnique.mockResolvedValue({ role: 'CLIENT', status: 'ACTIVE' });
+  txFindUnique.mockResolvedValue(null);
+  walletFindUnique.mockResolvedValue({ balance: 20 });
+
+  coinRuleFindUnique.mockResolvedValue({
+    active: true,
+    etbPerCoin: '100.00',
+    bonusMultiplier: '1.00',
+    dailyLimitPerCustomer: 0,
+  });
+  campaignFindFirst.mockResolvedValue(null);
+  txAggregate.mockResolvedValue({ _sum: { coins: 0 } });
+  walletUpsert.mockResolvedValue({ balance: 20 });
+  txCreate.mockResolvedValue({ id: 'tx-1' });
+  auditCreate.mockResolvedValue({});
+  evaluateEarn.mockResolvedValue([]);
+
+  transactionRunner.mockImplementation(async (arg: unknown) =>
+    typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(txMock) : arg,
+  );
+});
+
+const input = {
+  clientToken: 'client.qr.token',
+  amountEtb: '2000.00',
+  idempotencyKey: 'earn-key-1',
+};
+
+describe('EarnService', () => {
+  it('awards coins, updates the wallet cache and writes the ledger + audit in one transaction', async () => {
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({
+      transactionId: 'tx-1',
+      coins: 20,
+      amountEtb: '2000.00',
+      multiplier: '1.00',
+      balanceAfter: 20,
+      fraudFlags: [],
+    });
+
+    expect(walletUpsert).toHaveBeenCalledWith({
+      where: { customerId_businessId: { customerId: 'client-1', businessId: 'business-1' } },
+      create: { customerId: 'client-1', businessId: 'business-1', balance: 20 },
+      update: { balance: { increment: 20 } },
+    });
+    expect(txCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'EARN',
+        customerId: 'client-1',
+        businessId: 'business-1',
+        staffId: 'staff-user-1',
+        amountEtb: '2000.00',
+        coins: 20,
+        idempotencyKey: 'earn-key-1',
+      }),
+    });
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'coins.earned', entity: 'transaction', entityId: 'tx-1' }),
+    });
+    expect(transactionRunner).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: 'Serializable',
+    });
+  });
+
+  it('applies the active campaign multiplier', async () => {
+    campaignFindFirst.mockResolvedValue({ multiplier: '1.50' });
+
+    const result = await service.earn(staff, { ...input, amountEtb: '250.00' });
+
+    expect(result.coins).toBe(3); // 2.5 coins x 1.5 = 3.75 -> 3
+    expect(result.multiplier).toBe('1.50');
+  });
+
+  it('caps the award at the remaining daily limit', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 100,
+    });
+    txAggregate.mockResolvedValue({ _sum: { coins: 95 } });
+
+    const result = await service.earn(staff, input);
+
+    expect(result.coins).toBe(5);
+    expect(txAggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ customerId: 'client-1', type: 'EARN' }),
+      }),
+    );
+  });
+
+  it('rejects with DAILY_LIMIT_REACHED when nothing is left', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 100,
+    });
+    txAggregate.mockResolvedValue({ _sum: { coins: 100 } });
+
+    await expectApiError(() => service.earn(staff, input), 422, 'DAILY_LIMIT_REACHED');
+    expect(walletUpsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects amounts that earn zero coins', async () => {
+    await expectApiError(
+      () => service.earn(staff, { ...input, amountEtb: '0.50' }),
+      422,
+      'AMOUNT_TOO_SMALL',
+    );
+  });
+
+  it('rejects when the business has no active coin rule', async () => {
+    coinRuleFindUnique.mockResolvedValue(null);
+
+    await expectApiError(() => service.earn(staff, input), 422, 'COIN_RULE_NOT_CONFIGURED');
+  });
+
+  it('rejects a staff account with no active business binding', async () => {
+    staffFindFirst.mockResolvedValue(null);
+
+    await expectApiError(() => service.earn(staff, input), 403, 'STAFF_NOT_BOUND');
+    expect(transactionRunner).not.toHaveBeenCalled();
+  });
+
+  it('rejects a suspended client', async () => {
+    userFindUnique.mockResolvedValue({ role: 'CLIENT', status: 'SUSPENDED' });
+
+    await expectApiError(() => service.earn(staff, input), 403, 'ACCOUNT_SUSPENDED');
+    expect(transactionRunner).not.toHaveBeenCalled();
+  });
+
+  it('replays the original result for a retried idempotency key', async () => {
+    txFindUnique.mockResolvedValue({
+      id: 'tx-0',
+      type: 'EARN',
+      coins: 20,
+      customerId: 'client-1',
+      amountEtb: '2000.00',
+    });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({
+      transactionId: 'tx-0',
+      coins: 20,
+      multiplier: 'replayed',
+      balanceAfter: 20,
+    });
+    expect(transactionRunner).not.toHaveBeenCalled();
+    expect(walletUpsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a key reused for a different client', async () => {
+    txFindUnique.mockResolvedValue({
+      id: 'tx-0',
+      type: 'EARN',
+      coins: 20,
+      customerId: 'somebody-else',
+      amountEtb: '2000.00',
+    });
+
+    await expectApiError(() => service.earn(staff, input), 409, 'IDEMPOTENCY_KEY_CONFLICT');
+  });
+
+  it('returns the winner when two identical submissions race on the unique key', async () => {
+    txFindUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'tx-winner',
+        type: 'EARN',
+        coins: 20,
+        customerId: 'client-1',
+        amountEtb: '2000.00',
+      });
+    transactionRunner.mockRejectedValue({ code: 'P2002' });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({ transactionId: 'tx-winner', multiplier: 'replayed' });
+  });
+
+  it('retries once on a serialization failure (concurrent earns, same day limit)', async () => {
+    transactionRunner
+      .mockRejectedValueOnce({ code: 'P2034' })
+      .mockImplementationOnce(async (arg: unknown) =>
+        (arg as (tx: unknown) => unknown)(txMock),
+      );
+
+    await expect(service.earn(staff, input)).resolves.toMatchObject({ coins: 20 });
+    expect(transactionRunner).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after three serialization failures', async () => {
+    transactionRunner.mockRejectedValue({ code: 'P2034' });
+
+    await expect(service.earn(staff, input)).rejects.toMatchObject({ code: 'P2034' });
+    expect(transactionRunner).toHaveBeenCalledTimes(3);
+  });
+
+  it('still returns the earn when the advisory fraud check fails', async () => {
+    evaluateEarn.mockRejectedValue(new Error('fraud db down'));
+
+    await expect(service.earn(staff, input)).resolves.toMatchObject({
+      coins: 20,
+      fraudFlags: [],
+    });
+  });
+});

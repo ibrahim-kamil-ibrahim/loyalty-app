@@ -1,0 +1,52 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../core/network/api_exception.dart';
+import '../../../core/network/dio_provider.dart';
+import '../../../core/storage/prefs.dart';
+import '../domain/app_user.dart';
+import 'auth_api.dart';
+
+/// Wraps the API and caches the signed-in user (non-sensitive) so the app can
+/// still show something useful when the network is gone.
+class AuthRepository {
+  AuthRepository(this._api, this._prefs);
+
+  final AuthApi _api;
+  final SharedPreferences _prefs;
+
+  Future<void> requestOtp(String phone) => mapDioErrors(() => _api.requestOtp(phone));
+
+  Future<AuthSession> verifyOtp(String phone, String code) async {
+    final session = await mapDioErrors(() => _api.verifyOtp(phone, code));
+    await _cacheUser(session.user);
+    return session;
+  }
+
+  Future<AppUser> me() async {
+    final user = await mapDioErrors(() => _api.me());
+    await _cacheUser(user);
+    return user;
+  }
+
+  AppUser? cachedUser() {
+    final raw = _prefs.getString(PrefKeys.cachedUser);
+    if (raw == null) return null;
+    try {
+      return AppUser.fromCache(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _cacheUser(AppUser user) =>
+      _prefs.setString(PrefKeys.cachedUser, jsonEncode(user.toJson()));
+}
+
+final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.read(dioProvider)));
+
+final authRepositoryProvider = Provider<AuthRepository>(
+  (ref) => AuthRepository(ref.read(authApiProvider), ref.read(sharedPreferencesProvider)),
+);

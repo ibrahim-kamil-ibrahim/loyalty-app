@@ -1,0 +1,17 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Local, non-sensitive storage. Tokens never live here (CLAUDE.md §Mobile).
+final sharedPreferencesProvider = Provider<SharedPreferences>(
+  (ref) => throw UnimplementedError('sharedPreferencesProvider must be overridden in main()'),
+);
+
+abstract final class PrefKeys {
+  static const locale = 'app.locale';
+  static const cachedUser = 'cache.user';
+  static const cachedWallets = 'cache.wallets';
+  static const staffShiftCache = 'cache.staff_shift';
+  static const pendingEarns = 'staff.pending_earns';
+  static const consentAccepted = 'consent.accepted';
+  static const consentVersion = 'consent.version';
+}

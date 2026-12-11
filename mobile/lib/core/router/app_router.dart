@@ -7,7 +7,7 @@ import '../../features/auth/application/locale_controller.dart';
 import '../../features/auth/domain/app_user.dart';
 import '../../features/auth/presentation/language_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
-import '../../features/auth/presentation/otp_screen.dart';
+import '../../features/auth/presentation/signup_screen.dart';
 import '../../features/auth/presentation/splash_screen.dart';
 import '../../features/consent/application/consent_controller.dart';
 import '../../features/consent/presentation/consent_screen.dart';
@@ -74,7 +74,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       if (user == null) {
-        if (location == '/login' || location == '/otp' || location.startsWith('/policy')) {
+        if (location == '/login' ||
+            location == '/signup' ||
+            location.startsWith('/policy')) {
           return null;
         }
         return '/login';
@@ -83,7 +85,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (user.role == UserRole.staff) return location.startsWith('/staff') ? null : '/staff';
 
       // A client never sees staff mode or the login screens.
-      if (location == '/login' || location == '/otp' || location.startsWith('/staff')) {
+      if (location == '/login' ||
+          location == '/signup' ||
+          location.startsWith('/staff')) {
         return '/home';
       }
       return null;
@@ -97,14 +101,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => PolicyScreen(doc: state.pathParameters['doc'] ?? 'terms'),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
-      GoRoute(
-        path: '/otp',
-        builder: (context, state) {
-          final phone = state.extra;
-          if (phone is! String) return const LoginScreen();
-          return OtpScreen(phone: phone);
-        },
-      ),
+      GoRoute(path: '/signup', builder: (context, state) => const SignupScreen()),
       GoRoute(path: '/staff', builder: (context, state) => const StaffHomeScreen()),
       GoRoute(path: '/staff/scan', builder: (context, state) => const ClientScanScreen()),
       GoRoute(

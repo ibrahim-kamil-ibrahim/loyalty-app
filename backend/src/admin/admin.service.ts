@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { hash } from '@node-rs/argon2';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../common/auth.types.js';
+import { apiError } from '../common/api-error.js';
+import { isForeignKeyViolation, isUniqueViolation } from '../coin-engine/prisma-errors.js';
 import {
   cursorWhere,
   decodeCursor,
@@ -14,13 +18,17 @@ import type {
   AdminCustomerQuery,
   AuditLogQuery,
   BroadcastNotificationInput,
+  RegisterOwnerInput,
+  UpdateOwnerInput,
 } from './dto/admin.input.js';
 import type {
   AdminCustomerResponse,
   AdminStatsResponse,
   AuditLogResponse,
   BroadcastResponse,
+  OwnerCreatedResponse,
 } from './dto/admin.response.js';
+import { toUserResponse, type UserResponse } from '../auth/dto/user.response.js';
 
 @Injectable()
 export class AdminService {
@@ -105,7 +113,7 @@ export class AdminService {
 
     const users = await this.prisma.user.findMany({
       where: {
-        role: 'CLIENT',
+        role: query.role ?? 'CLIENT',
         ...(query.search
           ? {
               OR: [
@@ -122,6 +130,8 @@ export class AdminService {
         id: true,
         phone: true,
         email: true,
+        fullName: true,
+        role: true,
         language: true,
         status: true,
         createdAt: true,
@@ -141,12 +151,172 @@ export class AdminService {
       id: user.id,
       phone: user.phone,
       email: user.email,
+      fullName: user.fullName,
+      role: user.role,
       language: user.language,
       status: user.status,
       createdAt: user.createdAt.toISOString(),
       wallets: byCustomer.get(user.id)?._count._all ?? 0,
       totalCoins: byCustomer.get(user.id)?._sum.balance ?? 0,
     })) as Page<AdminCustomerResponse>;
+  }
+
+  /**
+   * Creates an OWNER account (web portal sign-in with email + password).
+   *
+   * When the admin does not supply a password one is generated and returned
+   * **once** so it can be handed to the owner; only its hash is stored. The
+   * admin can set a new password later with `updateOwner`.
+   */
+  async registerOwner(
+    admin: AuthUser,
+    input: RegisterOwnerInput,
+  ): Promise<OwnerCreatedResponse> {
+    const generated = input.password ? null : randomBytes(9).toString('base64url');
+
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          phone: input.phone,
+          email: input.email,
+          fullName: input.fullName,
+          role: 'OWNER',
+          status: 'ACTIVE',
+          passwordHash: await hash(input.password ?? generated!),
+        },
+      });
+
+      this.audit.record({
+        actorId: admin.sub,
+        action: 'user.owner_created',
+        entity: 'user',
+        entityId: user.id,
+        metadata: { role: user.role, generatedPassword: generated !== null },
+      });
+
+      return {
+        ...toUserResponse(user),
+        ...(generated ? { temporaryPassword: generated } : {}),
+      };
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw apiError(
+          409,
+          'ACCOUNT_ALREADY_EXISTS',
+          'An account with this phone number or email already exists.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Edits an OWNER account; `password` re-hashes only when provided. */
+  async updateOwner(
+    admin: AuthUser,
+    ownerId: string,
+    input: UpdateOwnerInput,
+  ): Promise<UserResponse> {
+    await this.assertOwner(ownerId);
+
+    try {
+      const user = await this.prisma.user.update({
+        where: { id: ownerId },
+        data: {
+          ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.password !== undefined ? { passwordHash: await hash(input.password) } : {}),
+        },
+      });
+
+      this.audit.record({
+        actorId: admin.sub,
+        action: 'user.owner_updated',
+        entity: 'user',
+        entityId: ownerId,
+        metadata: { fields: Object.keys(input).filter((field) => field !== 'password') },
+      });
+
+      return toUserResponse(user);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw apiError(
+          409,
+          'ACCOUNT_ALREADY_EXISTS',
+          'An account with this phone number or email already exists.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Deletes an OWNER that no longer owns a business. */
+  async removeOwner(admin: AuthUser, ownerId: string): Promise<void> {
+    await this.assertOwner(ownerId);
+
+    const owned = await this.prisma.business.count({ where: { ownerId } });
+    if (owned > 0) {
+      throw apiError(
+        409,
+        'TRANSFER_BUSINESS_FIRST',
+        'This owner still owns a business. Delete or transfer it first.',
+      );
+    }
+
+    try {
+      await this.prisma.user.delete({ where: { id: ownerId } });
+    } catch (error) {
+      if (isForeignKeyViolation(error)) {
+        throw apiError(
+          409,
+          'OWNER_HAS_HISTORY',
+          'This owner has linked records and cannot be deleted. Suspend them instead.',
+        );
+      }
+      throw error;
+    }
+
+    this.audit.record({
+      actorId: admin.sub,
+      action: 'user.owner_deleted',
+      entity: 'user',
+      entityId: ownerId,
+      metadata: {},
+    });
+  }
+
+  /** Generates a new password for an OWNER and returns it once. */
+  async resetOwnerPassword(
+    admin: AuthUser,
+    ownerId: string,
+  ): Promise<{ temporaryPassword: string }> {
+    await this.assertOwner(ownerId);
+
+    const temporaryPassword = randomBytes(9).toString('base64url');
+    await this.prisma.user.update({
+      where: { id: ownerId },
+      data: { passwordHash: await hash(temporaryPassword) },
+    });
+
+    this.audit.record({
+      actorId: admin.sub,
+      action: 'user.owner_password_reset',
+      entity: 'user',
+      entityId: ownerId,
+      metadata: {},
+    });
+
+    return { temporaryPassword };
+  }
+
+  private async assertOwner(ownerId: string): Promise<void> {
+    const target = await this.prisma.user.findUnique({
+      where: { id: ownerId },
+      select: { role: true, status: true },
+    });
+    if (!target || target.role !== 'OWNER' || target.status === 'DELETED') {
+      throw apiError(404, 'OWNER_NOT_FOUND', 'Owner not found.');
+    }
   }
 
   /** Creates one notification per recipient. Returns how many were sent. */

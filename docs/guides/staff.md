@@ -6,12 +6,13 @@ Who this is for: front-desk staff who award coins and redeem services.
 
 1. Open the **Loyalty** app.
 2. Enter your phone number (the one your owner registered for you), for example
-   `+251911000003`.
-3. Tap **Send code**, then type the 6-digit code you receive.
+   `+251911000003`, and your password.
+3. Tap **Sign in**.
 4. The app opens in **Staff mode** automatically because your account is STAFF.
 
-The pilot seed staff numbers are `+251911000003` and `+251911000004`. In local
-development the code is printed in the API log as `[dev SMS]`.
+The pilot seed staff numbers are `+251911000003` and `+251911000004`; every
+seed account uses the seed password (`Dev12345!` by default). Your owner can
+reset your password from the Staff page if you forget it.
 
 ## Award coins (EARN) — target: under 10 seconds
 
@@ -61,7 +62,7 @@ items still waiting to sync. This is your end-of-shift record.
 
 ## Afaan Oromoo gabaabaa
 
-Lakkoofsa bilbilaatiin seeni, ergaa OTP fudhadhu, appiin ofumaan gara
+Lakkoofsa bilbila fi jecha darbii keetiin seeni; appiin ofumaan gara
 haala hojjettootti si galcha. Maamila QR iskaanii yookaan lakkoofsa bilbilaa
 galchiitii, maallaqa ETB galchi, booda **Award** tuqi. Yeroo interneetii
 dhaabbatu, kooyiniin bilbila irratti taa'a; yeroo interneetii deebitu

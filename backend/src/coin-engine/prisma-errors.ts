@@ -13,6 +13,11 @@ export function isUniqueViolation(error: unknown): boolean {
   return prismaErrorCode(error) === 'P2002';
 }
 
+/** P2003: foreign-key constraint violated. */
+export function isForeignKeyViolation(error: unknown): boolean {
+  return prismaErrorCode(error) === 'P2003';
+}
+
 /** Which unique constraint failed, e.g. ['business_id', 'idempotency_key']. */
 export function uniqueViolationTarget(error: unknown): string[] {
   if (typeof error !== 'object' || error === null || !('meta' in error)) return [];

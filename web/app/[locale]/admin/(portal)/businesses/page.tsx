@@ -1,14 +1,17 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   approveBusiness,
+  deleteBusiness,
   listBusinesses,
+  listCustomers,
   registerBusiness,
   suspendBusiness,
+  updateBusiness,
 } from '@/lib/api/admin';
-import type { Business } from '@/lib/api/types';
+import type { AdminCustomer, Business } from '@/lib/api/types';
 import { useAction, usePaged } from '@/lib/hooks/use-api';
 import { formatDate } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
@@ -20,7 +23,7 @@ import { PaginationBar } from '@/components/admin/pagination-bar';
 import { Alert, Button, Field, Input, Select } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
 
-type ConfirmState = { kind: 'approve' | 'suspend'; business: Business };
+type ConfirmState = { kind: 'approve' | 'suspend' | 'delete'; business: Business };
 
 export default function Page() {
   return (
@@ -52,20 +55,56 @@ function BusinessesPage() {
   const [selected, setSelected] = useState<Business | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [editing, setEditing] = useState<Business | null>(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    city: '',
+    category: '',
+    address: '',
+    description: '',
+  });
   const [form, setForm] = useState({ ownerId: '', name: '', city: '', category: '' });
+  const [owners, setOwners] = useState<AdminCustomer[]>([]);
+  const [ownersError, setOwnersError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const action = useAction();
+
+  // Load the OWNER accounts to pick from when the register dialog opens.
+  useEffect(() => {
+    if (!registerOpen) return;
+    let cancelled = false;
+    listCustomers({ role: 'OWNER', limit: 50 })
+      .then((page) => {
+        if (cancelled) return;
+        setOwnersError(null);
+        setOwners(page.data);
+        setForm((current) =>
+          current.ownerId || page.data.length === 0
+            ? current
+            : { ...current, ownerId: page.data[0].id },
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setOwnersError(t('ownerLoadError'));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [registerOpen, t]);
 
   async function runConfirm(): Promise<void> {
     if (!confirm) return;
     const { kind, business } = confirm;
     const ok = await action.run(async () => {
       if (kind === 'approve') await approveBusiness(business.id);
-      else await suspendBusiness(business.id);
+      else if (kind === 'suspend') await suspendBusiness(business.id);
+      else await deleteBusiness(business.id);
     });
     if (!ok) return;
 
-    setNotice(kind === 'approve' ? t('approved') : t('suspended'));
+    setNotice(
+      kind === 'approve' ? t('approved') : kind === 'suspend' ? t('suspended') : t('deleted'),
+    );
     setConfirm(null);
     setSelected(null);
     paged.reload();
@@ -88,9 +127,41 @@ function BusinessesPage() {
     paged.reload();
   }
 
+  async function runEdit(): Promise<void> {
+    if (!editing) return;
+    const ok = await action.run(async () => {
+      await updateBusiness(editing.id, {
+        name: editForm.name,
+        city: editForm.city || undefined,
+        category: editForm.category || undefined,
+        address: editForm.address || undefined,
+        description: editForm.description || undefined,
+      });
+    });
+    if (!ok) return;
+
+    setNotice(t('updated'));
+    setEditing(null);
+    setSelected(null);
+    paged.reload();
+  }
+
   function openRegister(): void {
     action.reset();
+    setOwnersError(null);
     setRegisterOpen(true);
+  }
+
+  function openEdit(business: Business): void {
+    action.reset();
+    setEditForm({
+      name: business.name,
+      city: business.city ?? '',
+      category: business.category ?? '',
+      address: business.address ?? '',
+      description: business.description ?? '',
+    });
+    setEditing(business);
   }
 
   function openConfirm(kind: ConfirmState['kind'], business: Business): void {
@@ -154,12 +225,37 @@ function BusinessesPage() {
     },
   ];
 
+  const confirmCopy = confirm
+    ? confirm.kind === 'approve'
+      ? {
+          title: t('approveTitle'),
+          body: t('approveBody', { name: confirm.business.name }),
+          label: t('approve'),
+          tone: 'primary' as const,
+        }
+      : confirm.kind === 'suspend'
+        ? {
+            title: t('suspendTitle'),
+            body: t('suspendBody', { name: confirm.business.name }),
+            label: t('suspend'),
+            tone: 'danger' as const,
+          }
+        : {
+            title: t('deleteTitle'),
+            body: t('deleteBody', { name: confirm.business.name }),
+            label: t('delete'),
+            tone: 'danger' as const,
+          }
+    : null;
+
   return (
     <div>
       <PageHeader
         title={t('title')}
         subtitle={t('subtitle')}
-        actions={<Button onClick={openRegister}>{t('register')}</Button>}
+        actions={
+          <Button onClick={openRegister}>{t('register')}</Button>
+        }
       />
 
       {notice ? (
@@ -220,7 +316,10 @@ function BusinessesPage() {
         onClose={() => setSelected(null)}
         footer={
           selected ? (
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={() => openEdit(selected)}>
+                {t('edit')}
+              </Button>
               {selected.status !== 'ACTIVE' ? (
                 <Button onClick={() => openConfirm('approve', selected)}>{t('approve')}</Button>
               ) : null}
@@ -229,6 +328,9 @@ function BusinessesPage() {
                   {t('suspend')}
                 </Button>
               ) : null}
+              <Button variant="ghost" className="text-red-600 hover:bg-red-50 hover:text-red-700" onClick={() => openConfirm('delete', selected)}>
+                {t('delete')}
+              </Button>
             </div>
           ) : null
         }
@@ -256,19 +358,66 @@ function BusinessesPage() {
 
       <ConfirmDialog
         open={confirm !== null}
-        title={confirm?.kind === 'approve' ? t('approveTitle') : t('suspendTitle')}
-        description={
-          confirm
-            ? (confirm.kind === 'approve' ? t('approveBody', { name: confirm.business.name }) : t('suspendBody', { name: confirm.business.name }))
-            : undefined
-        }
-        confirmLabel={confirm?.kind === 'approve' ? t('approve') : t('suspend')}
-        tone={confirm?.kind === 'approve' ? 'primary' : 'danger'}
+        title={confirmCopy?.title ?? ''}
+        description={confirmCopy?.body}
+        confirmLabel={confirmCopy?.label ?? ''}
+        tone={confirmCopy?.tone ?? 'primary'}
         busy={action.busy}
         error={action.error}
         onCancel={() => setConfirm(null)}
         onConfirm={() => void runConfirm()}
       />
+
+      <ConfirmDialog
+        open={editing !== null}
+        title={t('editTitle')}
+        confirmLabel={tCommon('save')}
+        tone="primary"
+        busy={action.busy}
+        error={action.error}
+        onCancel={() => setEditing(null)}
+        onConfirm={() => void runEdit()}
+      >
+        <div className="flex flex-col gap-3">
+          <Field label={t('name')} htmlFor="editName">
+            <Input
+              id="editName"
+              value={editForm.name}
+              onChange={(event) => setEditForm({ ...editForm, name: event.target.value })}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={t('city')} htmlFor="editCity">
+              <Input
+                id="editCity"
+                value={editForm.city}
+                onChange={(event) => setEditForm({ ...editForm, city: event.target.value })}
+              />
+            </Field>
+            <Field label={t('category')} htmlFor="editCategory">
+              <Input
+                id="editCategory"
+                value={editForm.category}
+                onChange={(event) => setEditForm({ ...editForm, category: event.target.value })}
+              />
+            </Field>
+          </div>
+          <Field label={t('address')} htmlFor="editAddress">
+            <Input
+              id="editAddress"
+              value={editForm.address}
+              onChange={(event) => setEditForm({ ...editForm, address: event.target.value })}
+            />
+          </Field>
+          <Field label={t('description')} htmlFor="editDescription">
+            <Input
+              id="editDescription"
+              value={editForm.description}
+              onChange={(event) => setEditForm({ ...editForm, description: event.target.value })}
+            />
+          </Field>
+        </div>
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={registerOpen}
@@ -281,12 +430,23 @@ function BusinessesPage() {
         onConfirm={() => void runRegister()}
       >
         <div className="flex flex-col gap-3">
-          <Field label={t('ownerId')} hint={t('ownerHint')} htmlFor="ownerId">
-            <Input
+          <Field
+            label={t('owner')}
+            hint={ownersError ?? (owners.length === 0 ? t('ownerNone') : t('ownerHint'))}
+            error={ownersError ?? undefined}
+            htmlFor="ownerId"
+          >
+            <Select
               id="ownerId"
               value={form.ownerId}
               onChange={(event) => setForm({ ...form, ownerId: event.target.value })}
-            />
+            >
+              {owners.map((owner) => (
+                <option key={owner.id} value={owner.id}>
+                  {owner.email ?? owner.phone} · {owner.phone}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Field label={t('name')} htmlFor="name">
             <Input

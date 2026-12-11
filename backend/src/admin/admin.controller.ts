@@ -1,5 +1,18 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
@@ -9,11 +22,16 @@ import {
   AdminCustomerQuery,
   AuditLogQuery,
   BroadcastNotificationInput,
+  RegisterOwnerInput,
+  UpdateOwnerInput,
 } from './dto/admin.input.js';
 import {
   AdminStatsResponse,
   BroadcastResponse,
+  OwnerCreatedResponse,
+  TemporaryPasswordResponse,
 } from './dto/admin.response.js';
+import { UserResponse } from '../auth/dto/user.response.js';
 
 /** Super admin: platform-wide views. */
 @ApiTags('admin')
@@ -40,6 +58,56 @@ export class AdminController {
   @ApiOkResponse({ description: 'Cursor-paginated audit trail (newest first).' })
   auditLogs(@Query() query: AuditLogQuery) {
     return this.admin.auditLogs(query);
+  }
+
+  @Post('owners')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({
+    type: OwnerCreatedResponse,
+    description: 'Owner account created; the generated password is returned once.',
+  })
+  registerOwner(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: RegisterOwnerInput,
+  ): Promise<OwnerCreatedResponse> {
+    return this.admin.registerOwner(requireUser(request), input);
+  }
+
+  @Patch('owners/:ownerId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: UserResponse, description: 'Owner profile updated.' })
+  updateOwner(
+    @Req() request: AuthenticatedRequest,
+    @Param('ownerId', ParseUUIDPipe) ownerId: string,
+    @Body() input: UpdateOwnerInput,
+  ): Promise<UserResponse> {
+    return this.admin.updateOwner(requireUser(request), ownerId, input);
+  }
+
+  @Post('owners/:ownerId/reset-password')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    type: TemporaryPasswordResponse,
+    description: 'New password generated and returned once.',
+  })
+  resetOwnerPassword(
+    @Req() request: AuthenticatedRequest,
+    @Param('ownerId', ParseUUIDPipe) ownerId: string,
+  ): Promise<{ temporaryPassword: string }> {
+    return this.admin.resetOwnerPassword(requireUser(request), ownerId);
+  }
+
+  @Delete('owners/:ownerId')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({ description: 'Owner deleted (none of their businesses may remain).' })
+  removeOwner(
+    @Req() request: AuthenticatedRequest,
+    @Param('ownerId', ParseUUIDPipe) ownerId: string,
+  ): Promise<void> {
+    return this.admin.removeOwner(requireUser(request), ownerId);
   }
 
   @Post('notifications/broadcast')

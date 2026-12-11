@@ -327,9 +327,13 @@ PATCH      /client/profile                   # language / email
   a revoked token returns 401 `INVALID_REFRESH_TOKEN`.
 - `@Public()` opts a route out of the global `JwtAuthGuard`; everything else is
   authenticated by default. `@Roles(...)` restricts by role (`RolesGuard`).
-- Passwords: Argon2id (`@node-rs/argon2`). OTP-only accounts (clients, staff)
-  have `password_hash = null` and are rejected by `/auth/login`.
-- OTP: 6 digits, TTL `OTP_TTL_SECONDS` (default 300 s), stored as SHA-256 in
+- Passwords: Argon2id (`@node-rs/argon2`). `/auth/login` accepts `phone` or
+  `email` plus a password (6–128 chars) for every role: mobile clients/staff use
+  the phone, web owners/admins the email. Mobile sign-up (`/auth/register`)
+  requires a full name and a 6-digit password; the password is hashed, never
+  stored or returned in plain text.
+- OTP (legacy, still on the API but no longer used by the mobile app): 6 digits,
+  TTL `OTP_TTL_SECONDS` (default 300 s), stored as SHA-256 in
   `otp_codes`, single-use via a conditional update (replay → 422 `OTP_INVALID`).
   SMS goes through the `SmsProvider` interface: `SMS_PROVIDER=console` prints a
   masked phone number plus the code in development only; `SMS_PROVIDER=geezsms`

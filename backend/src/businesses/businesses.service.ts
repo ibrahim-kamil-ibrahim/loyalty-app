@@ -95,6 +95,71 @@ export class BusinessesService {
     return this.setStatus(admin, businessId, 'SUSPENDED', 'business.suspended');
   }
 
+  /** Super admin edits any business profile field (status has its own actions). */
+  async adminUpdate(
+    admin: AuthUser,
+    businessId: string,
+    input: UpdateBusinessInput,
+  ): Promise<BusinessResponse> {
+    const business = await this.prisma.business
+      .update({ where: { id: businessId }, data: input })
+      .catch(() => null);
+    if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
+
+    this.audit.record({
+      actorId: admin.sub,
+      action: 'business.admin_updated',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { fields: Object.keys(input) },
+    });
+
+    return toBusinessResponse(business);
+  }
+
+  /**
+   * Super admin deletes a business. Refused once coins or redemptions exist:
+   * the ledger is append-only, so such a business must be suspended instead.
+   */
+  async adminRemove(admin: AuthUser, businessId: string): Promise<void> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, name: true },
+    });
+    if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
+
+    const [wallets, transactions, redemptions] = await Promise.all([
+      this.prisma.coinWallet.count({ where: { businessId } }),
+      this.prisma.transaction.count({ where: { businessId } }),
+      this.prisma.redemption.count({ where: { businessId } }),
+    ]);
+    if (wallets + transactions + redemptions > 0) {
+      throw apiError(
+        409,
+        'BUSINESS_HAS_HISTORY',
+        'This business has coins or transactions. Suspend it instead.',
+      );
+    }
+
+    try {
+      await this.prisma.business.delete({ where: { id: businessId } });
+    } catch {
+      throw apiError(
+        409,
+        'BUSINESS_IN_USE',
+        'This business still has linked records and cannot be deleted. Suspend it instead.',
+      );
+    }
+
+    this.audit.record({
+      actorId: admin.sub,
+      action: 'business.deleted',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { name: business.name },
+    });
+  }
+
   async list(query: AdminBusinessQuery): Promise<Page<BusinessResponse>> {
     const limit = pageSize(query.limit);
     const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;

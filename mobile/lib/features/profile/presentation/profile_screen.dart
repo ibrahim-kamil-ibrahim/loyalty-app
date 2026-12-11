@@ -49,6 +49,13 @@ class ProfileScreen extends ConsumerWidget {
       (code: 'om', label: 'Afaan Oromoo'),
     ];
 
+    final fullName = user?.fullName?.trim();
+    final hasName = fullName != null && fullName.isNotEmpty;
+    final secondary = [
+      if (hasName) user!.phone,
+      if (user?.role != null) _roleLabel(l10n, user!.role),
+    ].join(' · ');
+
     return Scaffold(
       appBar: AppBar(title: Text(l10n.profileTitle)),
       body: ListView(
@@ -66,7 +73,7 @@ class ProfileScreen extends ConsumerWidget {
                     shape: BoxShape.circle,
                   ),
                   child: Text(
-                    (user?.phone ?? '?').substring(1, 2).toUpperCase(),
+                    (hasName ? fullName : (user?.phone ?? '?')).substring(0, 1).toUpperCase(),
                     style: const TextStyle(
                       color: AppColors.gold,
                       fontSize: 22,
@@ -80,12 +87,12 @@ class ProfileScreen extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        user?.phone ?? '—',
+                        hasName ? fullName : user?.phone ?? '—',
                         style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        user?.role == null ? '' : _roleLabel(l10n, user!.role),
+                        secondary,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: AppColors.ink.withValues(alpha: 0.5),
                         ),

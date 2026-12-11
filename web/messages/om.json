@@ -47,7 +47,8 @@
       "settings": "Qindaa'ina",
       "openMenu": "Baalcha ban",
       "closeMenu": "Baalcha cufi",
-      "signedInAs": "Akka seene"
+      "signedInAs": "Akka seene",
+      "owners": "Abbootii daldalaa"
     },
     "login": {
       "title": "Seensa Super Admin",
@@ -102,7 +103,17 @@
       "registerTitle": "Dhaabbata galmeessi",
       "registerSubmit": "Akka eegduutti galmeessi",
       "ownerId": "Eenyummeessaa abbaa",
-      "ownerHint": "UUID fayyadamaa OWNER jiru.",
+      "ownerHint": "Herrega OWNER kan daldala kanaa qabatu.",
+      "ownerNone": "Ammaaf herregni OWNER hin jiru. Dura abbaa daldalaa uumi.",
+      "ownerLoadError": "Herrega abbaa daldalaa fiduu hin dandeenye.",
+      "ownerRegister": "Abbaa daldalaa galmeessi",
+      "ownerRegisterTitle": "Abbaa daldalaa galmeessi",
+      "ownerRegisterSubmit": "Abbaa daldalaa uumi",
+      "ownerRegistered": "Herregni abbaa daldalaa uumame.",
+      "fullName": "Maqaa guutuu",
+      "phone": "Lakkoofsa bilbilaa",
+      "emailLabel": "Imeelii",
+      "passwordLabel": "Jecha darbii",
       "namePlaceholder": "History Hotel",
       "cityPlaceholder": "Finfinnee",
       "categoryPlaceholder": "Hoteela",
@@ -121,7 +132,14 @@
       "suspended": "Dhaabbati dhaabbate.",
       "statusFilter": "Haala",
       "searchPlaceholder": "Maqaa ykn magaalaan barbaadi",
-      "noOwner": "Abbaa hin qabu"
+      "noOwner": "Abbaa hin qabu",
+      "edit": "Sirreessi",
+      "editTitle": "Daldala sirreessi",
+      "updated": "Daldalli sirreeffame.",
+      "delete": "Haqi",
+      "deleteTitle": "Daldala kana haquu?",
+      "deleteBody": "{name} guutummaatti ni haqama. Daldalli koo'inii ykn daldala qabu haqamuu hin danda'u.",
+      "deleted": "Daldalli haqame."
     },
     "customers": {
       "title": "Maamiltoota",
@@ -252,6 +270,29 @@
       "phone": "Bilbila",
       "userId": "Eenyummeessaa fayyadamaa",
       "developer": "Pilaatfoormii Koo'inii Loyaaltii · Portal Super Admin"
+    },
+    "owners": {
+      "title": "Abbootii daldalaa",
+      "subtitle": "Herrega abbaa daldalaa uumi, sirreessi fi haqi.",
+      "register": "Abbaa daldalaa galmeessi",
+      "registerTitle": "Abbaa daldalaa galmeessi",
+      "registerSubmit": "Abbaa daldalaa uumi",
+      "registered": "Herregni abbaa daldalaa uumame.",
+      "fullName": "Maqaa guutuu",
+      "password": "Jecha darbii",
+      "edit": "Sirreessi",
+      "editTitle": "Abbaa daldalaa sirreessi",
+      "editPassword": "Jecha darbii haaraa (dirqama miti)",
+      "updated": "Abbaan daldalaa sirreeffame.",
+      "delete": "Haqi",
+      "deleteTitle": "Abbaa daldalaa kana haquu?",
+      "deleteBody": "{name} guutummaatti ni haqama. Abbootii daldala qaban amma haquu hin danda'an.",
+      "deleted": "Abbaan daldalaa haqame.",
+      "passwordAuto": "Jechi darbii ofumaan uumama; erga uumame booda al tokko mul'ata.",
+      "generatedFor": "Jecha darbii yeroo {phone}:",
+      "reset": "Jecha darbii jijjiiri",
+      "resetTitle": "Jecha darbii haaraa uumuu?",
+      "resetBody": "Jechi darbii ammaa {name} battalumatti hojii dhaaba. Inni haaraan al tokko mul'ata."
     }
   },
   "common": {

@@ -44,6 +44,14 @@ export const CustomersIcon = makeIcon(
   </>,
 );
 
+export const OwnersIcon = makeIcon(
+  <>
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <circle cx="9" cy="11" r="2.2" />
+    <path d="M5.8 16.5a3.6 3.6 0 0 1 6.4 0M14.5 10h4M14.5 13.5h3" />
+  </>,
+);
+
 export const SubscriptionsIcon = makeIcon(
   <>
     <rect x="2.5" y="5" width="19" height="14" rx="2.5" />

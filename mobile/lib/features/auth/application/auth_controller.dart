@@ -43,13 +43,23 @@ class AuthController extends AsyncNotifier<AppUser?> {
     }
   }
 
-  Future<void> requestOtp(String phone) =>
-      ref.read(authRepositoryProvider).requestOtp(phone);
+  Future<void> register({
+    required String fullName,
+    required String phone,
+    required String password,
+    String? language,
+  }) =>
+      ref.read(authRepositoryProvider).register(
+            fullName: fullName,
+            phone: phone,
+            password: password,
+            language: language,
+          );
 
-  Future<AppUser> verifyOtp(String phone, String code) async {
+  Future<AppUser> login(String phone, String password) async {
     state = const AsyncLoading();
     try {
-      final session = await ref.read(authRepositoryProvider).verifyOtp(phone, code);
+      final session = await ref.read(authRepositoryProvider).login(phone, password);
       await ref
           .read(sessionManagerProvider)
           .save(access: session.accessToken, refresh: session.refreshToken);

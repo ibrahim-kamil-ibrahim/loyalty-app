@@ -98,7 +98,7 @@ const SERVICES = [
 async function createUser(
   seed: Seed,
   role: 'SUPER_ADMIN' | 'OWNER' | 'STAFF' | 'CLIENT',
-  // Only web roles get a password; clients and staff sign in with a phone OTP.
+  // Every seed user shares SEED_PASSWORD so any role can sign in.
   passwordHash: string | null,
 ) {
   return prisma.user.create({
@@ -136,9 +136,9 @@ async function main(): Promise<void> {
   const superAdmin = await createUser(SUPER_ADMIN, 'SUPER_ADMIN', passwordHash);
   const owner = await createUser(OWNER, 'OWNER', passwordHash);
   const staffUsers = [];
-  for (const seed of STAFF) staffUsers.push(await createUser(seed, 'STAFF', null));
+  for (const seed of STAFF) staffUsers.push(await createUser(seed, 'STAFF', passwordHash));
   const clients = [];
-  for (const seed of CLIENTS) clients.push(await createUser(seed, 'CLIENT', null));
+  for (const seed of CLIENTS) clients.push(await createUser(seed, 'CLIENT', passwordHash));
 
   // --- business + coin rule ----------------------------------------------
   const business = await prisma.business.create({

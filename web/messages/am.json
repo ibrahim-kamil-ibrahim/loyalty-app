@@ -47,7 +47,8 @@
       "settings": "ቅንብሮች",
       "openMenu": "ምናሌ ክፈት",
       "closeMenu": "ምናሌ ዝጋ",
-      "signedInAs": "የገባው ተጠቃሚ"
+      "signedInAs": "የገባው ተጠቃሚ",
+      "owners": "ባለቤቶች"
     },
     "login": {
       "title": "የሱፐር አድሚን መግቢያ",
@@ -102,7 +103,17 @@
       "registerTitle": "ንግድ ቤት ይመዝግቡ",
       "registerSubmit": "በመጠባበቅ ሁኔታ መዝግብ",
       "ownerId": "የባለቤት ተጠቃሚ መለያ",
-      "ownerHint": "አሁን ያለው የOWNER ሚና ያለው ተጠቃሚ UUID።",
+      "ownerHint": "ይህን ንግድ የሚይዘው የOWNER መለያ።",
+      "ownerNone": "እስካሁን የOWNER መለያ የለም። መጀመሪያ ባለቤት ይፍጠሩ።",
+      "ownerLoadError": "የባለቤት መለያዎችን ማምጣት አልተቻለም።",
+      "ownerRegister": "ባለቤት መዝግብ",
+      "ownerRegisterTitle": "ባለቤት ይመዝገቡ",
+      "ownerRegisterSubmit": "ባለቤት ፍጠር",
+      "ownerRegistered": "የባለቤት መለያ ተፈጥሯል።",
+      "fullName": "ሙሉ ስም",
+      "phone": "የስልክ ቁጥር",
+      "emailLabel": "ኢሜይል",
+      "passwordLabel": "የይለፍ ቃል",
       "namePlaceholder": "History Hotel",
       "cityPlaceholder": "አዲስ አበባ",
       "categoryPlaceholder": "ሆቴል",
@@ -121,7 +132,14 @@
       "suspended": "ንግድ ቤቱ ተግዷል።",
       "statusFilter": "ሁኔታ",
       "searchPlaceholder": "በስም ወይም በከተማ ፈልግ",
-      "noOwner": "ባለቤት የለም"
+      "noOwner": "ባለቤት የለም",
+      "edit": "አስተካክል",
+      "editTitle": "ንግድ አስተካክል",
+      "updated": "ንግድ ተስተካክሏል።",
+      "delete": "አጥፋ",
+      "deleteTitle": "ይህን ንግድ ያጥፉ?",
+      "deleteBody": "{name} ለዘላቂነት ይወገዳል። ሳንቲም ወይም ግብይት ያላቸው ንግዶች ሊጠፉ አይችሉም።",
+      "deleted": "ንግድ ጠፍቷል።"
     },
     "customers": {
       "title": "ደንበኞች",
@@ -252,6 +270,29 @@
       "phone": "ስልክ",
       "userId": "የተጠቃሚ መለያ",
       "developer": "የሎያልቲ ኮይን መድረክ · የሱፐር አድሚን ፖርታል"
+    },
+    "owners": {
+      "title": "ባለቤቶች",
+      "subtitle": "የባለቤት መለያዎችን ይፍጠሩ፣ ያስተካክሉ እና ያስወግዱ።",
+      "register": "ባለቤት መዝግብ",
+      "registerTitle": "ባለቤት ይመዝገቡ",
+      "registerSubmit": "ባለቤት ፍጠር",
+      "registered": "የባለቤት መለያ ተፈጥሯል።",
+      "fullName": "ሙሉ ስም",
+      "password": "የይለፍ ቃል",
+      "edit": "አስተካክል",
+      "editTitle": "ባለቤት አስተካክል",
+      "editPassword": "አዲስ የይለፍ ቃል (አማራጭ)",
+      "updated": "ባለቤት ተስተካክሏል።",
+      "delete": "አጥፋ",
+      "deleteTitle": "ይህን ባለቤት ያጥፉ?",
+      "deleteBody": "{name} ለዘላቂነት ይወገዳል። አሁንም ንግድ ያላቸው ባለቤቶች ሊጠፉ አይችሉም።",
+      "deleted": "ባለቤት ጠፍቷል።",
+      "passwordAuto": "የይለፍ ቃል በራስ-ሰር ይፈጠራል፤ ከተፈጠረ በኋላ አንድ ጊዜ ይታያል።",
+      "generatedFor": "ለ{phone} ጊዜያዊ የይለፍ ቃል፦",
+      "reset": "የይለፍ ቃል ቀይር",
+      "resetTitle": "አዲስ የይለፍ ቃል ይፍጠር?",
+      "resetBody": "የ{name} አሁናዊ የይለፍ ቃል ወዲያውኑ ይሠራ ያቆማል። አዲሱ አንድ ጊዜ ይታያል።"
     }
   },
   "common": {

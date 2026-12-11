@@ -17,13 +17,26 @@ class AuthRepository {
   final AuthApi _api;
   final SharedPreferences _prefs;
 
-  Future<void> requestOtp(String phone) => mapDioErrors(() => _api.requestOtp(phone));
-
-  Future<AuthSession> verifyOtp(String phone, String code) async {
-    final session = await mapDioErrors(() => _api.verifyOtp(phone, code));
+  Future<AuthSession> login(String phone, String password) async {
+    final session = await mapDioErrors(() => _api.login(phone, password));
     await _cacheUser(session.user);
     return session;
   }
+
+  Future<void> register({
+    required String fullName,
+    required String phone,
+    required String password,
+    String? language,
+  }) =>
+      mapDioErrors(
+        () => _api.register(
+          fullName: fullName,
+          phone: phone,
+          password: password,
+          language: language,
+        ),
+      );
 
   Future<AppUser> me() async {
     final user = await mapDioErrors(() => _api.me());

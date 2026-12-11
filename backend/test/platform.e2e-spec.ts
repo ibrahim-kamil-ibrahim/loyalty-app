@@ -135,16 +135,38 @@ describeWithDb('platform flows (e2e)', () => {
     await prisma?.$disconnect();
   });
 
-  it('client: register -> OTP login -> browse -> join -> catalog -> profile', async () => {
+  it('client: register -> password + OTP login -> browse -> join -> catalog -> profile', async () => {
     await api()
       .post('/api/v1/auth/register')
-      .send({ phone: '+251911000099', language: 'AM', acceptedTerms: true })
+      .send({
+        fullName: 'New Client',
+        phone: '+251911000099',
+        password: '123456',
+        language: 'AM',
+        acceptedTerms: true,
+      })
       .expect(201);
 
     // Consent is recorded, not just validated.
     const registeredUser = await prisma.user.findUnique({ where: { phone: '+251911000099' } });
     expect(registeredUser?.consentedAt).toBeTruthy();
     expect(registeredUser?.consentVersion).toBeTruthy();
+    expect(registeredUser?.fullName).toBe('New Client');
+    expect(registeredUser?.passwordHash).toMatch(/^\$argon2id\$/);
+
+    // The password is never returned, only the profile.
+    const passwordLogin = await api()
+      .post('/api/v1/auth/login')
+      .send({ phone: '+251911000099', password: '123456' })
+      .expect(200);
+    expect(passwordLogin.body.user.role).toBe('CLIENT');
+    expect(passwordLogin.body.user.fullName).toBe('New Client');
+    expect(passwordLogin.body.user).not.toHaveProperty('passwordHash');
+
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ phone: '+251911000099', password: '654321' })
+      .expect(401);
 
     await api().post('/api/v1/auth/otp/request').send({ phone: '+251911000099' }).expect(202);
     const login = await api()
@@ -428,6 +450,26 @@ describeWithDb('platform flows (e2e)', () => {
     expect(stats.body.businesses.total).toBeGreaterThanOrEqual(3);
     expect(stats.body.coins).toMatchObject({ issued: 10, redeemed: 5 });
 
+    // Super admin edits the business profile.
+    const renamed = await api()
+      .patch(`/api/v1/admin/businesses/${registered.body.id}`)
+      .set(as(adminToken))
+      .send({ name: 'New Biz Renamed', city: 'Dire Dawa' })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ name: 'New Biz Renamed', city: 'Dire Dawa' });
+
+    // A business with no coin history can be deleted…
+    await api()
+      .delete(`/api/v1/admin/businesses/${registered.body.id}`)
+      .set(as(adminToken))
+      .expect(204);
+
+    // …but one with a ledger must be suspended instead.
+    await api()
+      .delete(`/api/v1/admin/businesses/${businessId}`)
+      .set(as(adminToken))
+      .expect(409);
+
     const customers = await api()
       .get('/api/v1/admin/customers')
       .set(as(adminToken))
@@ -500,6 +542,101 @@ describeWithDb('platform flows (e2e)', () => {
     expect(notifications.body.data.map((row: { title: string }) => row.title)).toContain('Hello');
   });
 
+  it('super admin: registers an owner account that can sign in', async () => {
+    const created = await api()
+      .post('/api/v1/admin/owners')
+      .set(as(adminToken))
+      .send({
+        fullName: 'New Owner',
+        phone: '+251900000077',
+        email: 'new-owner@e2e.et',
+      })
+      .expect(201);
+
+    expect(created.body).toMatchObject({
+      role: 'OWNER',
+      fullName: 'New Owner',
+      phone: '+251900000077',
+      email: 'new-owner@e2e.et',
+    });
+    expect(created.body).not.toHaveProperty('passwordHash');
+    // No password sent: one is generated and returned exactly once.
+    expect(created.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+
+    // It shows up in the owner list the admin business form reads.
+    const owners = await api()
+      .get('/api/v1/admin/customers?role=OWNER')
+      .set(as(adminToken))
+      .expect(200);
+    expect(owners.body.data.map((row: { id: string }) => row.id)).toContain(created.body.id);
+
+    // Owners sign in on the web with email + the generated password.
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ email: 'new-owner@e2e.et', password: created.body.temporaryPassword })
+      .expect(200);
+
+    // Update profile + password.
+    const updated = await api()
+      .patch(`/api/v1/admin/owners/${created.body.id}`)
+      .set(as(adminToken))
+      .send({ fullName: 'Renamed Owner', password: 'NewPass1!' })
+      .expect(200);
+    expect(updated.body).toMatchObject({ fullName: 'Renamed Owner' });
+
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ email: 'new-owner@e2e.et', password: created.body.temporaryPassword })
+      .expect(401);
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ email: 'new-owner@e2e.et', password: 'NewPass1!' })
+      .expect(200);
+
+    // Admin reset: a new password is generated and shown once.
+    const reset = await api()
+      .post(`/api/v1/admin/owners/${created.body.id}/reset-password`)
+      .set(as(adminToken))
+      .expect(200);
+    expect(reset.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ email: 'new-owner@e2e.et', password: 'NewPass1!' })
+      .expect(401);
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ email: 'new-owner@e2e.et', password: reset.body.temporaryPassword })
+      .expect(200);
+
+    // An owner who still has a business cannot be deleted.
+    await api().delete(`/api/v1/admin/owners/${ownerId}`).set(as(adminToken)).expect(409);
+
+    // Phone and email are unique.
+    await api()
+      .post('/api/v1/admin/owners')
+      .set(as(adminToken))
+      .send({
+        fullName: 'New Owner',
+        phone: '+251900000077',
+        email: 'other-owner@e2e.et',
+        password: 'OwnerPass1!',
+      })
+      .expect(409);
+
+    // Without a business the owner can be deleted.
+    await api()
+      .delete(`/api/v1/admin/owners/${created.body.id}`)
+      .set(as(adminToken))
+      .expect(204);
+
+    await api()
+      .patch(`/api/v1/admin/owners/${created.body.id}`)
+      .set(as(adminToken))
+      .send({ fullName: 'Gone' })
+      .expect(404);
+  });
+
   it('privacy: device registration and account deletion anonymize the user', async () => {
     const deviceToken = 'e2e-device-token-1234567890';
 
@@ -517,10 +654,17 @@ describeWithDb('platform flows (e2e)', () => {
       .send({ confirmation: 'NO' })
       .expect(400);
 
+    // A password account must re-prove ownership before deletion.
+    await api()
+      .post('/api/v1/me/delete')
+      .set(as(clientToken))
+      .send({ confirmation: 'DELETE', password: 'wrong1' })
+      .expect(401);
+
     const deleted = await api()
       .post('/api/v1/me/delete')
       .set(as(clientToken))
-      .send({ confirmation: 'DELETE' })
+      .send({ confirmation: 'DELETE', password: '123456' })
       .expect(200);
     expect(deleted.body).toEqual({ deleted: true });
 
@@ -539,9 +683,29 @@ describeWithDb('platform flows (e2e)', () => {
     await api().get('/api/v1/client/wallets').expect(401);
 
     await api()
+      .post('/api/v1/admin/owners')
+      .send({
+        fullName: 'No Token',
+        phone: '+251900000078',
+        email: 'no-token@e2e.et',
+        password: 'OwnerPass1!',
+      })
+      .expect(401);
+
+    await api()
       .post('/api/v1/auth/register')
       .send({ phone: '0911000099' })
       .expect(400);
+
+    await api()
+      .post('/api/v1/auth/register')
+      .send({
+        fullName: 'New Client',
+        phone: '+251911000099',
+        password: '12345',
+        acceptedTerms: true,
+      })
+      .expect(400); // password must be exactly 6 digits
 
     await api()
       .post('/api/v1/auth/register')

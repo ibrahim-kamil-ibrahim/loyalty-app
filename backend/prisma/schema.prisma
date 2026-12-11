@@ -110,8 +110,8 @@ model User {
   id           String     @id @default(uuid()) @db.Uuid
   phone        String     @unique @db.VarChar(64) // E.164, e.g. +251911234567
   email        String?    @unique @db.VarChar(254)
-  // Null for OTP-only accounts (clients, staff). Set only when a password
-  // exists (owner / super admin). Argon2id hash, never the plaintext.
+  fullName     String?    @map("full_name") @db.VarChar(120)
+  // Set for password sign-in (every role). Argon2id hash, never the plaintext.
   passwordHash String?    @map("password_hash")
   role         Role
   status       UserStatus @default(ACTIVE)

@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { Language, Role, UserStatus } from '../../generated/prisma/client.js';
+import { UserResponse } from '../../auth/dto/user.response.js';
 
 export class AdminStatsResponse {
   @ApiProperty({ example: { total: 3, pending: 1, active: 2, suspended: 0 } })
@@ -22,6 +23,8 @@ export class AdminCustomerResponse {
   @ApiProperty() id!: string;
   @ApiProperty() phone!: string;
   @ApiPropertyOptional({ nullable: true }) email!: string | null;
+  @ApiPropertyOptional({ nullable: true }) fullName!: string | null;
+  @ApiProperty({ enum: ['CLIENT', 'STAFF', 'OWNER', 'SUPER_ADMIN'] }) role!: Role;
   @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) status!: UserStatus;
   @ApiProperty() createdAt!: string;
@@ -32,6 +35,21 @@ export class AdminCustomerResponse {
 
 export class BroadcastResponse {
   @ApiProperty({ example: 12, description: 'Notification rows created.' }) sent!: number;
+}
+
+/** POST /admin/owners/:ownerId/reset-password */
+export class TemporaryPasswordResponse {
+  @ApiProperty({ example: 'Xk3m9Qz1pL', description: 'Shown once; only the hash is stored.' })
+  temporaryPassword!: string;
+}
+
+/** POST /admin/owners — the profile plus the generated password (shown once). */
+export class OwnerCreatedResponse extends UserResponse {
+  @ApiPropertyOptional({
+    example: 'Xk3m9Qz1pL',
+    description: 'Only present when the password was generated; it is never stored in plain text.',
+  })
+  temporaryPassword?: string;
 }
 
 export class AuditLogResponse {

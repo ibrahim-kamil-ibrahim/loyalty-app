@@ -30,6 +30,8 @@ export type AdminCustomer = {
   id: string;
   phone: string;
   email: string | null;
+  fullName: string | null;
+  role: 'CLIENT' | 'STAFF' | 'OWNER' | 'SUPER_ADMIN';
   language: Language;
   status: 'ACTIVE' | 'SUSPENDED';
   createdAt: string;

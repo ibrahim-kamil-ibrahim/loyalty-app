@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { verify } from '@node-rs/argon2';
+import { hash, verify } from '@node-rs/argon2';
 import type { Language, Role, UserStatus } from '../generated/prisma/client.js';
 import { apiError } from '../common/api-error.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -35,11 +35,12 @@ export class AuthService {
       const user = await this.prisma.user.create({
         data: {
           phone: input.phone,
+          fullName: input.fullName,
           email: input.email ?? null,
           language: input.language ?? 'EN',
           role: 'CLIENT',
           status: 'ACTIVE',
-          passwordHash: null,
+          passwordHash: await hash(input.password),
           // Consent is recorded, not just checked in the DTO.
           consentedAt: new Date(),
           consentVersion: CONSENT_VERSION,
@@ -97,9 +98,11 @@ export class AuthService {
     return this.issue(user);
   }
 
-  /** Email + password sign-in for OWNER / SUPER_ADMIN accounts. */
+  /** Phone (mobile) or email (web) + password sign-in, for every role. */
   async login(input: LoginInput): Promise<TokenResponse> {
-    const user = await this.prisma.user.findUnique({ where: { email: input.email } });
+    const user = await this.prisma.user.findFirst({
+      where: input.phone ? { phone: input.phone } : { email: input.email },
+    });
 
     let passwordOk = false;
     try {
@@ -119,7 +122,7 @@ export class AuthService {
       throw apiError(
         HttpStatus.UNAUTHORIZED,
         'INVALID_CREDENTIALS',
-        'Email or password is incorrect.',
+        'The phone number, email or password is incorrect.',
       );
     }
 
@@ -132,21 +135,6 @@ export class AuthService {
         metadata: { method: 'password', reason: 'ACCOUNT_SUSPENDED' },
       });
       throw apiError(HttpStatus.FORBIDDEN, 'ACCOUNT_SUSPENDED', 'This account is suspended.');
-    }
-
-    if (user.role !== 'OWNER' && user.role !== 'SUPER_ADMIN') {
-      this.audit.record({
-        actorId: user.id,
-        action: 'auth.login_failed',
-        entity: 'user',
-        entityId: user.id,
-        metadata: { method: 'password', reason: 'ROLE_NOT_ALLOWED' },
-      });
-      throw apiError(
-        HttpStatus.FORBIDDEN,
-        'ROLE_NOT_ALLOWED',
-        'This account signs in with a phone number and a one-time code.',
-      );
     }
 
     this.audit.record({

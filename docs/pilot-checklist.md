@@ -18,8 +18,11 @@ Related: [`docs/guides/`](./guides/) for role training and
       `JWT_REFRESH_SECRET`, `CLIENT_QR_SECRET` (`openssl rand -hex 32`).
 - [ ] SMS gateway configured (`SMS_PROVIDER=geezsms`, `SMS_ENABLED=true`,
       `GEEZSMS_TOKEN`/`GEEZSMS_SENDER=OneCo`/`GEEZSMS_SHORTCODE_ID=1525`) and one
-      live test sent from the production host — **OTP sign-in will not reach
-      real phones** without it. The GeezSMS account only accepts whitelisted IPs.
+      live test sent from the production host — coin and redemption
+      notifications (and the legacy OTP endpoints) need it. The GeezSMS account
+      only accepts whitelisted IPs.
+- [ ] Staff and client demo accounts have passwords (seed accounts share
+      `SEED_PASSWORD`); the mobile app signs in with phone + password.
 - [ ] Firebase project ready if push is in scope: `google-services.json`,
       `FCM_SERVICE_ACCOUNT_JSON`, APNs not needed for Android-only pilot.
 - [ ] Seed/demo data reviewed; demo accounts use non-production passwords.

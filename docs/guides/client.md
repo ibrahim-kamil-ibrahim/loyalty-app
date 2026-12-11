@@ -7,9 +7,9 @@ services.
 
 1. Open the **Loyalty** app and pick your language (English, አማርኛ, Afaan Oromoo).
 2. Accept the Terms, Privacy Policy and Coin Policy.
-3. Enter your phone number, tap **Send code**, and type the 6-digit code.
-
-You only need your phone number — no password.
+3. New here? Tap **Create account**, enter your full name, phone number and a
+   6-digit password, then confirm the password.
+4. Returning? Enter your phone number and password and tap **Sign in**.
 
 ## Collect coins
 
@@ -48,8 +48,10 @@ You only need your phone number — no password.
 
 ## Afaan Oromoo gabaabaa
 
-Lakkoofsa bilbilaatiin seeni; password hin barbaachisu. Yeroo daldala deemtu
-QR kee agarsiisi; hojjettoonni maallaqa galmeessanii kooyinii siif kennu.
+Lakkoofsa bilbila fi jecha darbii keetiin seeni. Herrega haaraa uumuuf
+**Create account** tuqiitii maqaa guutuu, lakkoofsa bilbila fi jecha darbii
+lakkoofsa 6 galchi. Yeroo daldala deemtu QR kee agarsiisi; hojjettoonni maallaqa
+galmeessanii kooyinii siif kennu.
 Tajaajila filachuuf **Redeem** tuqi; koodiin daqiiqaa shan qofa fayyada.
 Kooyiniin maallaqa hin ta'u, daldala tokkoo keessatti qofa fayyada, akkasumas
 yeroon isaa dhumuu danda'a. Discover keessatti daldala biraa barbaadi;

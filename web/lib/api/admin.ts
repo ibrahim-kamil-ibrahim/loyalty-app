@@ -41,6 +41,90 @@ export function registerBusiness(input: {
   );
 }
 
+export type OwnerCreated = {
+  id: string;
+  phone: string;
+  fullName: string | null;
+  temporaryPassword?: string;
+};
+
+export function registerOwner(input: {
+  fullName: string;
+  phone: string;
+  email: string;
+  password?: string;
+}): Promise<OwnerCreated> {
+  return withReauth(async () =>
+    unwrap<OwnerCreated>(await backend.POST('/api/v1/admin/owners', { body: input })),
+  );
+}
+
+export function updateOwner(
+  ownerId: string,
+  input: { fullName?: string; phone?: string; email?: string; password?: string },
+): Promise<{ id: string }> {
+  return withReauth(async () =>
+    unwrap<{ id: string }>(
+      await backend.PATCH('/api/v1/admin/owners/{ownerId}', {
+        params: { path: { ownerId } },
+        body: input,
+      }),
+    ),
+  );
+}
+
+export function deleteOwner(ownerId: string): Promise<void> {
+  return withReauth(async () =>
+    unwrap<void>(
+      await backend.DELETE('/api/v1/admin/owners/{ownerId}', {
+        params: { path: { ownerId } },
+      }),
+    ),
+  );
+}
+
+/** Generates a new password for an owner; it is returned once. */
+export function resetOwnerPassword(ownerId: string): Promise<{ temporaryPassword: string }> {
+  return withReauth(async () =>
+    unwrap<{ temporaryPassword: string }>(
+      await backend.POST('/api/v1/admin/owners/{ownerId}/reset-password', {
+        params: { path: { ownerId } },
+      }),
+    ),
+  );
+}
+
+export function updateBusiness(
+  businessId: string,
+  input: {
+    name?: string;
+    logoUrl?: string;
+    category?: string;
+    description?: string;
+    address?: string;
+    city?: string;
+  },
+): Promise<Business> {
+  return withReauth(async () =>
+    unwrap<Business>(
+      await backend.PATCH('/api/v1/admin/businesses/{businessId}', {
+        params: { path: { businessId } },
+        body: input,
+      }),
+    ),
+  );
+}
+
+export function deleteBusiness(businessId: string): Promise<void> {
+  return withReauth(async () =>
+    unwrap<void>(
+      await backend.DELETE('/api/v1/admin/businesses/{businessId}', {
+        params: { path: { businessId } },
+      }),
+    ),
+  );
+}
+
 export function approveBusiness(businessId: string): Promise<Business> {
   return withReauth(async () =>
     unwrap<Business>(
@@ -62,6 +146,7 @@ export function suspendBusiness(businessId: string): Promise<Business> {
 }
 
 export function listCustomers(query: {
+  role?: AdminCustomer['role'];
   search?: string;
   cursor?: string;
   limit?: number;

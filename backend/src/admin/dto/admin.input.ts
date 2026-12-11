@@ -1,10 +1,88 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
+import {
+  IsEmail,
+  IsEnum,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import { Role } from '../../generated/prisma/client.js';
 
+/** POST /admin/owners */
+export class RegisterOwnerInput {
+  @ApiProperty({ example: 'Ibrahim Kamil', maxLength: 120 })
+  @IsString()
+  @Length(2, 120)
+  fullName!: string;
+
+  @ApiProperty({ example: '+251911000002', description: 'E.164 Ethiopian number.' })
+  @Matches(/^\+251[1-9]\d{8}$/, {
+    message: 'phone must be an E.164 Ethiopian number, e.g. +251911123456',
+  })
+  phone!: string;
+
+  @ApiProperty({ example: 'owner@historyhotel.et', description: 'Used to sign in to the web portal.' })
+  @IsEmail()
+  email!: string;
+
+  @ApiPropertyOptional({
+    example: '********',
+    minLength: 6,
+    maxLength: 128,
+    description: 'Optional. When omitted a password is generated and returned once.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(128)
+  password?: string;
+}
+
+/** PATCH /admin/owners/:ownerId */
+export class UpdateOwnerInput {
+  @ApiPropertyOptional({ example: 'Ibrahim Kamil' })
+  @IsOptional()
+  @IsString()
+  @Length(2, 120)
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: '+251911000002' })
+  @IsOptional()
+  @Matches(/^\+251[1-9]\d{8}$/, {
+    message: 'phone must be an E.164 Ethiopian number, e.g. +251911123456',
+  })
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'owner@historyhotel.et' })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    example: '********',
+    minLength: 6,
+    maxLength: 128,
+    description: 'Sets a new password when provided.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  @MaxLength(128)
+  password?: string;
+}
+
 /** GET /admin/customers */
 export class AdminCustomerQuery extends PaginationQuery {
+  @ApiPropertyOptional({ enum: Role, description: 'Defaults to CLIENT.' })
+  @IsOptional()
+  @IsEnum(Role)
+  role?: Role;
+
   @ApiPropertyOptional({ description: 'Matches phone or email.' })
   @IsOptional()
   @IsString()

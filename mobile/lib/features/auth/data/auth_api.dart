@@ -19,14 +19,11 @@ class AuthApi {
 
   final Dio _dio;
 
-  Future<void> requestOtp(String phone) async {
-    await _dio.post<void>('/api/v1/auth/otp/request', data: {'phone': phone});
-  }
-
-  Future<AuthSession> verifyOtp(String phone, String code) async {
+  /// Phone + password sign-in used by the mobile app.
+  Future<AuthSession> login(String phone, String password) async {
     final response = await _dio.post<Map<String, dynamic>>(
-      '/api/v1/auth/otp/verify',
-      data: {'phone': phone, 'code': code},
+      '/api/v1/auth/login',
+      data: {'phone': phone, 'password': password},
     );
     final data = response.data!;
 
@@ -35,6 +32,22 @@ class AuthApi {
       refreshToken: data['refreshToken'] as String,
       user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
     );
+  }
+
+  /// Self-service client sign-up (the API always creates a CLIENT).
+  Future<void> register({
+    required String fullName,
+    required String phone,
+    required String password,
+    String? language,
+  }) async {
+    await _dio.post<void>('/api/v1/auth/register', data: {
+      'fullName': fullName,
+      'phone': phone,
+      'password': password,
+      'language': ?language,
+      'acceptedTerms': true,
+    });
   }
 
   Future<AppUser> me() async {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/phone.dart';
 import '../../../core/widgets/brand.dart';
@@ -9,7 +10,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../application/auth_controller.dart';
 import '../application/locale_controller.dart';
 
-/// Phone-first sign in: the code arrives by OTP.
+/// Phone-first sign in: the password is checked by the API.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -19,12 +20,15 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phone = TextEditingController();
+  final _password = TextEditingController();
+  bool _obscure = true;
   String? _error;
   bool _busy = false;
 
   @override
   void dispose() {
     _phone.dispose();
+    _password.dispose();
     super.dispose();
   }
 
@@ -36,6 +40,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(() => _error = l10n.phoneInvalid);
       return;
     }
+    if (_password.text.length < 6) {
+      setState(() => _error = l10n.passwordInvalid);
+      return;
+    }
 
     setState(() {
       _busy = true;
@@ -43,10 +51,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      await ref.read(authControllerProvider.notifier).requestOtp(phone);
-      if (mounted) context.push('/otp', extra: phone);
+      await ref.read(authControllerProvider.notifier).login(phone, _password.text);
+      // Navigation is handled by the router redirect on the new session.
+    } on ApiException catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error.isNetworkError
+              ? l10n.errorNetwork
+              : error.statusCode == 401 || error.statusCode == 403
+                  ? l10n.loginInvalid
+                  : error.message;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = l10n.errorNetwork);
+      if (mounted) setState(() => _error = l10n.errorUnexpected);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -112,14 +130,43 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 TextField(
                   controller: _phone,
                   keyboardType: TextInputType.phone,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submit(),
+                  textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     hintText: l10n.phonePlaceholder,
                     prefixIcon: const Icon(Icons.phone_iphone_rounded),
-                    errorText: _error,
                   ),
                 ),
+                const SizedBox(height: 18),
+                Text(
+                  l10n.passwordLabel,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: AppColors.navy,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _password,
+                  obscureText: _obscure,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.lock_outline_rounded),
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                      icon: Icon(
+                        _obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                      ),
+                    ),
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _error!,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
+                  ),
+                ],
                 const SizedBox(height: 22),
                 FilledButton(
                   onPressed: _busy ? null : _submit,
@@ -129,7 +176,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           height: 22,
                           child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
                         )
-                      : Text(l10n.sendOtp),
+                      : Text(l10n.loginButton),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: _busy ? null : () => context.push('/signup'),
+                  child: Text(l10n.signupCreate),
                 ),
               ],
             ),
@@ -141,10 +193,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 }
 
 class _LanguagePill extends StatelessWidget {
-  const _LanguagePill({required this.label, required this.onTap});
+  const _LanguagePill({required this.onTap, required this.label});
 
-  final String label;
   final VoidCallback onTap;
+  final String label;
 
   @override
   Widget build(BuildContext context) {

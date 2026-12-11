@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { hash } from '@node-rs/argon2';
+import { hash, verify } from '@node-rs/argon2';
 import { Role } from '../generated/prisma/client.js';
 import type { AuditService } from '../audit/audit.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -10,6 +10,7 @@ import type { TokenService } from './token.service.js';
 
 const userCreate = vi.fn();
 const userFindUnique = vi.fn();
+const userFindFirst = vi.fn();
 const refreshTokenCreate = vi.fn();
 const refreshTokenFindUnique = vi.fn();
 const refreshTokenUpdate = vi.fn();
@@ -21,7 +22,7 @@ const auditRecord = vi.fn();
 
 const service = new AuthService(
   {
-    user: { create: userCreate, findUnique: userFindUnique },
+    user: { create: userCreate, findUnique: userFindUnique, findFirst: userFindFirst },
     refreshToken: {
       create: refreshTokenCreate,
       findUnique: refreshTokenFindUnique,
@@ -40,6 +41,7 @@ const baseUser = {
   id: 'user-1',
   phone: '+251911123456',
   email: 'owner@historyhotel.et',
+  fullName: 'Ibrahim Kamil',
   role: Role.OWNER,
   status: 'ACTIVE' as const,
   language: 'EN' as const,
@@ -61,6 +63,7 @@ beforeEach(() => {
   for (const mock of [
     userCreate,
     userFindUnique,
+    userFindFirst,
     refreshTokenCreate,
     refreshTokenFindUnique,
     refreshTokenUpdate,
@@ -76,11 +79,17 @@ beforeEach(() => {
 });
 
 describe('AuthService.registerClient', () => {
-  it('always creates a CLIENT, whatever the caller sends', async () => {
-    userCreate.mockResolvedValue({ ...baseUser, role: Role.CLIENT, passwordHash: null });
+  it('always creates a CLIENT with a hashed password, whatever the caller sends', async () => {
+    userCreate.mockResolvedValue({
+      ...baseUser,
+      role: Role.CLIENT,
+      fullName: 'Selam Tesfaye',
+    });
 
     const result = await service.registerClient({
+      fullName: 'Selam Tesfaye',
       phone: '+251911123456',
+      password: '123456',
       language: 'OM',
       acceptedTerms: true,
     });
@@ -88,19 +97,24 @@ describe('AuthService.registerClient', () => {
     expect(userCreate).toHaveBeenCalledWith({
       data: {
         phone: '+251911123456',
+        fullName: 'Selam Tesfaye',
         email: null,
         language: 'OM',
         role: 'CLIENT',
         status: 'ACTIVE',
-        passwordHash: null,
+        passwordHash: expect.stringMatching(/^\$argon2id\$/),
         consentedAt: expect.any(Date),
         consentVersion: expect.any(String),
       },
     });
+    const storedHash = userCreate.mock.calls[0][0].data.passwordHash as string;
+    expect(storedHash).not.toContain('123456');
+    await expect(verify(storedHash, '123456')).resolves.toBe(true);
     expect(result).toMatchObject({
       id: 'user-1',
       role: Role.CLIENT,
       phone: '+251911123456',
+      fullName: 'Selam Tesfaye',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
     expect(result).not.toHaveProperty('passwordHash');
@@ -113,7 +127,13 @@ describe('AuthService.registerClient', () => {
     userCreate.mockRejectedValue({ code: 'P2002' });
 
     await expectApiError(
-      () => service.registerClient({ phone: '+251911123456', acceptedTerms: true }),
+      () =>
+        service.registerClient({
+          fullName: 'Selam Tesfaye',
+          phone: '+251911123456',
+          password: '123456',
+          acceptedTerms: true,
+        }),
       409,
       'PHONE_ALREADY_REGISTERED',
     );
@@ -122,18 +142,24 @@ describe('AuthService.registerClient', () => {
   it('re-throws unexpected database errors', async () => {
     userCreate.mockRejectedValue(new Error('connection reset'));
 
-    await expect(service.registerClient({ phone: '+251911123456', acceptedTerms: true })).rejects.toThrow(
-      'connection reset',
-    );
+    await expect(
+      service.registerClient({
+        fullName: 'Selam Tesfaye',
+        phone: '+251911123456',
+        password: '123456',
+        acceptedTerms: true,
+      }),
+    ).rejects.toThrow('connection reset');
   });
 });
 
-describe('AuthService.login (owner / super admin)', () => {
-  it('issues tokens for a correct password', async () => {
-    userFindUnique.mockResolvedValue({ ...baseUser, passwordHash });
+describe('AuthService.login (password)', () => {
+  it('issues tokens for a correct email password', async () => {
+    userFindFirst.mockResolvedValue({ ...baseUser, passwordHash });
 
     const result = await service.login({ email: baseUser.email!, password: PASSWORD });
 
+    expect(userFindFirst).toHaveBeenCalledWith({ where: { email: baseUser.email } });
     expect(result).toMatchObject({
       accessToken: 'access-token',
       refreshToken: 'refresh-token',
@@ -151,8 +177,25 @@ describe('AuthService.login (owner / super admin)', () => {
     );
   });
 
+  it('issues tokens for a staff phone and password', async () => {
+    userFindFirst.mockResolvedValue({
+      ...baseUser,
+      role: Role.STAFF,
+      email: 'staff@historyhotel.et',
+      passwordHash,
+    });
+
+    const result = await service.login({ phone: baseUser.phone, password: PASSWORD });
+
+    expect(userFindFirst).toHaveBeenCalledWith({ where: { phone: baseUser.phone } });
+    expect(result.user).toMatchObject({ role: Role.STAFF });
+    expect(issueTokens).toHaveBeenCalledWith(
+      expect.objectContaining({ role: Role.STAFF }),
+    );
+  });
+
   it('rejects a wrong password with 401 INVALID_CREDENTIALS', async () => {
-    userFindUnique.mockResolvedValue({ ...baseUser, passwordHash });
+    userFindFirst.mockResolvedValue({ ...baseUser, passwordHash });
 
     await expectApiError(
       () => service.login({ email: baseUser.email!, password: 'wrong-password' }),
@@ -168,8 +211,18 @@ describe('AuthService.login (owner / super admin)', () => {
     );
   });
 
+  it('answers 401 for an unknown phone (same code, no enumeration)', async () => {
+    userFindFirst.mockResolvedValue(null);
+
+    await expectApiError(
+      () => service.login({ phone: '+251911000099', password: PASSWORD }),
+      401,
+      'INVALID_CREDENTIALS',
+    );
+  });
+
   it('answers 401 for an unknown email (same code, no enumeration)', async () => {
-    userFindUnique.mockResolvedValue(null);
+    userFindFirst.mockResolvedValue(null);
 
     await expectApiError(
       () => service.login({ email: 'nobody@example.com', password: PASSWORD }),
@@ -178,34 +231,18 @@ describe('AuthService.login (owner / super admin)', () => {
     );
   });
 
-  it('rejects an OTP-only account (no password stored)', async () => {
-    userFindUnique.mockResolvedValue({ ...baseUser, role: Role.CLIENT, passwordHash: null });
+  it('rejects an account with no password stored', async () => {
+    userFindFirst.mockResolvedValue({ ...baseUser, role: Role.CLIENT, passwordHash: null });
 
     await expectApiError(
-      () => service.login({ email: baseUser.email!, password: PASSWORD }),
+      () => service.login({ phone: baseUser.phone, password: PASSWORD }),
       401,
       'INVALID_CREDENTIALS',
     );
   });
 
-  it('rejects a staff account with 403 ROLE_NOT_ALLOWED', async () => {
-    userFindUnique.mockResolvedValue({
-      ...baseUser,
-      role: Role.STAFF,
-      email: 'staff@historyhotel.et',
-      passwordHash,
-    });
-
-    await expectApiError(
-      () => service.login({ email: 'staff@historyhotel.et', password: PASSWORD }),
-      403,
-      'ROLE_NOT_ALLOWED',
-    );
-    expect(issueTokens).not.toHaveBeenCalled();
-  });
-
   it('rejects a suspended owner with 403 ACCOUNT_SUSPENDED', async () => {
-    userFindUnique.mockResolvedValue({ ...baseUser, status: 'SUSPENDED', passwordHash });
+    userFindFirst.mockResolvedValue({ ...baseUser, status: 'SUSPENDED', passwordHash });
 
     await expectApiError(
       () => service.login({ email: baseUser.email!, password: PASSWORD }),

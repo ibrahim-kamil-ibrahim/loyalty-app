@@ -6,6 +6,7 @@ export type UserProfile = {
   id: string;
   phone: string;
   email: string | null;
+  fullName: string | null;
   role: Role;
   status: UserStatus;
   language: Language;
@@ -17,6 +18,7 @@ export class UserResponse implements UserProfile {
   @ApiProperty() id!: string;
   @ApiProperty({ example: '+251911123456' }) phone!: string;
   @ApiPropertyOptional({ nullable: true }) email!: string | null;
+  @ApiPropertyOptional({ nullable: true, example: 'Selam Tesfaye' }) fullName!: string | null;
   @ApiProperty({ enum: ['CLIENT', 'STAFF', 'OWNER', 'SUPER_ADMIN'] }) role!: Role;
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) status!: UserStatus;
   @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
@@ -46,6 +48,7 @@ export function toUserResponse(user: {
   id: string;
   phone: string;
   email: string | null;
+  fullName?: string | null;
   role: Role;
   status: UserStatus;
   language: Language;
@@ -55,6 +58,7 @@ export function toUserResponse(user: {
     id: user.id,
     phone: user.phone,
     email: user.email,
+    fullName: user.fullName ?? null,
     role: user.role,
     status: user.status,
     language: user.language,

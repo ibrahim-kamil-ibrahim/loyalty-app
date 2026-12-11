@@ -8,9 +8,9 @@ export type LoginResult = {
 };
 
 /**
- * Email + password sign-in (OWNER or SUPER_ADMIN on the backend). The refresh
- * token is immediately parked in the httpOnly cookie; the access token stays
- * in memory.
+ * Email + password sign-in for the web portals (owner/admin). Mobile users use
+ * the phone number instead. The refresh token is immediately parked in the
+ * httpOnly cookie; the access token stays in memory.
  */
 export async function login(email: string, password: string): Promise<LoginResult> {
   const response = await backend.POST('/api/v1/auth/login', { body: { email, password } });

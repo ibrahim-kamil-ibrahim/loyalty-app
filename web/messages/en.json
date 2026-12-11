@@ -47,7 +47,8 @@
       "settings": "Settings",
       "openMenu": "Open menu",
       "closeMenu": "Close menu",
-      "signedInAs": "Signed in as"
+      "signedInAs": "Signed in as",
+      "owners": "Owners"
     },
     "login": {
       "title": "Super Admin sign in",
@@ -102,7 +103,17 @@
       "registerTitle": "Register a business",
       "registerSubmit": "Register as pending",
       "ownerId": "Owner user ID",
-      "ownerHint": "UUID of an existing user with role OWNER.",
+      "ownerHint": "The OWNER account that will own this business.",
+      "ownerNone": "No OWNER accounts exist yet. Create an owner first.",
+      "ownerLoadError": "Could not load owner accounts.",
+      "ownerRegister": "Register owner",
+      "ownerRegisterTitle": "Register an owner",
+      "ownerRegisterSubmit": "Create owner",
+      "ownerRegistered": "Owner account created.",
+      "fullName": "Full name",
+      "phone": "Phone number",
+      "emailLabel": "Email",
+      "passwordLabel": "Password",
       "namePlaceholder": "History Hotel",
       "cityPlaceholder": "Addis Ababa",
       "categoryPlaceholder": "Hotel",
@@ -121,7 +132,14 @@
       "suspended": "Business suspended.",
       "statusFilter": "Status",
       "searchPlaceholder": "Search by name or city",
-      "noOwner": "No owner"
+      "noOwner": "No owner",
+      "edit": "Edit",
+      "editTitle": "Edit business",
+      "updated": "Business updated.",
+      "delete": "Delete",
+      "deleteTitle": "Delete this business?",
+      "deleteBody": "{name} will be removed permanently. Businesses with coins or transactions cannot be deleted.",
+      "deleted": "Business deleted."
     },
     "customers": {
       "title": "Customers",
@@ -252,6 +270,29 @@
       "phone": "Phone",
       "userId": "User ID",
       "developer": "Loyalty Coin Platform · Super Admin portal"
+    },
+    "owners": {
+      "title": "Owners",
+      "subtitle": "Create, edit and remove owner accounts.",
+      "register": "Register owner",
+      "registerTitle": "Register an owner",
+      "registerSubmit": "Create owner",
+      "registered": "Owner account created.",
+      "fullName": "Full name",
+      "password": "Password",
+      "edit": "Edit",
+      "editTitle": "Edit owner",
+      "editPassword": "New password (optional)",
+      "updated": "Owner updated.",
+      "delete": "Delete",
+      "deleteTitle": "Delete this owner?",
+      "deleteBody": "{name} will be removed permanently. Owners who still have a business cannot be deleted.",
+      "deleted": "Owner deleted.",
+      "passwordAuto": "A password is generated automatically and shown once after creation.",
+      "generatedFor": "Temporary password for {phone}:",
+      "reset": "Reset password",
+      "resetTitle": "Generate a new password?",
+      "resetBody": "The current password of {name} stops working immediately. The new one is shown once."
     }
   },
   "common": {

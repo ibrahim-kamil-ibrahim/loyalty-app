@@ -228,6 +228,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/businesses/{businessId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["AdminBusinessesController_adminRemove"];
+        options?: never;
+        head?: never;
+        patch: operations["AdminBusinessesController_adminUpdate"];
+        trace?: never;
+    };
     "/api/v1/admin/businesses/{businessId}/approve": {
         parameters: {
             query?: never;
@@ -644,6 +660,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminController_registerOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/owners/{ownerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["AdminController_removeOwner"];
+        options?: never;
+        head?: never;
+        patch: operations["AdminController_updateOwner"];
+        trace?: never;
+    };
+    "/api/v1/admin/owners/{ownerId}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminController_resetOwnerPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/notifications/broadcast": {
         parameters: {
             query?: never;
@@ -838,10 +902,20 @@ export interface components {
         };
         RegisterClientInput: {
             /**
+             * @description Name shown in the app.
+             * @example Selam Tesfaye
+             */
+            fullName: string;
+            /**
              * @description E.164 Ethiopian mobile number.
              * @example +251911123456
              */
             phone: string;
+            /**
+             * @description Exactly six digits.
+             * @example 123456
+             */
+            password: string;
             /**
              * @description Defaults to EN.
              * @enum {string}
@@ -860,6 +934,8 @@ export interface components {
             /** @example +251911123456 */
             phone: string;
             email?: Record<string, never> | null;
+            /** @example Selam Tesfaye */
+            fullName?: Record<string, never> | null;
             /** @enum {string} */
             role: "CLIENT" | "STAFF" | "OWNER" | "SUPER_ADMIN";
             /** @enum {string} */
@@ -896,7 +972,12 @@ export interface components {
         };
         LoginInput: {
             /** @example owner@historyhotel.et */
-            email: string;
+            email?: string;
+            /**
+             * @description E.164 Ethiopian number.
+             * @example +251911000003
+             */
+            phone?: string;
             /** @example ******** */
             password: string;
         };
@@ -915,6 +996,8 @@ export interface components {
             /** @example +251911123456 */
             phone: string;
             email?: Record<string, never> | null;
+            /** @example Selam Tesfaye */
+            fullName?: Record<string, never> | null;
             /** @enum {string} */
             role: "CLIENT" | "STAFF" | "OWNER" | "SUPER_ADMIN";
             /** @enum {string} */
@@ -1441,6 +1524,65 @@ export interface components {
              */
             fraudFlags: Record<string, never>;
         };
+        RegisterOwnerInput: {
+            /** @example Ibrahim Kamil */
+            fullName: string;
+            /**
+             * @description E.164 Ethiopian number.
+             * @example +251911000002
+             */
+            phone: string;
+            /**
+             * @description Used to sign in to the web portal.
+             * @example owner@historyhotel.et
+             */
+            email: string;
+            /**
+             * @description Optional. When omitted a password is generated and returned once.
+             * @example ********
+             */
+            password?: string;
+        };
+        OwnerCreatedResponse: {
+            id: string;
+            /** @example +251911123456 */
+            phone: string;
+            email?: Record<string, never> | null;
+            /** @example Selam Tesfaye */
+            fullName?: Record<string, never> | null;
+            /** @enum {string} */
+            role: "CLIENT" | "STAFF" | "OWNER" | "SUPER_ADMIN";
+            /** @enum {string} */
+            status: "ACTIVE" | "SUSPENDED";
+            /** @enum {string} */
+            language: "EN" | "AM" | "OM";
+            createdAt: string;
+            /**
+             * @description Only present when the password was generated; it is never stored in plain text.
+             * @example Xk3m9Qz1pL
+             */
+            temporaryPassword?: string;
+        };
+        UpdateOwnerInput: {
+            /** @example Ibrahim Kamil */
+            fullName?: string;
+            /** @example +251911000002 */
+            phone?: string;
+            /** @example owner@historyhotel.et */
+            email?: string;
+            /**
+             * @description Sets a new password when provided.
+             * @example ********
+             */
+            password?: string;
+        };
+        TemporaryPasswordResponse: {
+            /**
+             * @description Shown once; only the hash is stored.
+             * @example Xk3m9Qz1pL
+             */
+            temporaryPassword: string;
+        };
         BroadcastNotificationInput: {
             /** @example Holiday bonus */
             title: string;
@@ -1904,6 +2046,51 @@ export interface operations {
         responses: {
             /** @description Business registered as PENDING. */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessResponse"];
+                };
+            };
+        };
+    };
+    AdminBusinessesController_adminRemove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Business deleted. Refused when coins or transactions exist. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminBusinessesController_adminUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBusinessInput"];
+            };
+        };
+        responses: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2705,6 +2892,8 @@ export interface operations {
                 /** @description Opaque cursor from the previous page. */
                 cursor?: string;
                 limit?: number;
+                /** @description Defaults to CLIENT. */
+                role?: "CLIENT" | "STAFF" | "OWNER" | "SUPER_ADMIN";
                 /** @description Matches phone or email. */
                 search?: string;
             };
@@ -2745,6 +2934,98 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    AdminController_registerOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterOwnerInput"];
+            };
+        };
+        responses: {
+            /** @description Owner account created; the generated password is returned once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerCreatedResponse"];
+                };
+            };
+        };
+    };
+    AdminController_removeOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Owner deleted (none of their businesses may remain). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_updateOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOwnerInput"];
+            };
+        };
+        responses: {
+            /** @description Owner profile updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+        };
+    };
+    AdminController_resetOwnerPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ownerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New password generated and returned once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemporaryPasswordResponse"];
+                };
             };
         };
     };

@@ -126,9 +126,10 @@ flutter gen-l10n
 flutter run
 ```
 
-The app is the client experience: language picker → phone + OTP sign-in →
+The app is the client experience: language picker → phone + password sign-in →
 client shell (wallets, Discover, business detail, QR code, redeem flow, History,
-Notifications, Profile). Roles are read from `/me`: a STAFF account lands in
+Notifications, Profile). New clients sign up with their full name, phone number
+and a 6-digit password. Roles are read from `/me`: a STAFF account lands in
 staff mode instead (scan client QR → amount → award, with an offline queue;
 verify redemption; shift history).
 
@@ -263,8 +264,9 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec backend \
 
 It creates the Super Admin (`admin@loyalty.et`), the History Hotel owner
 (`owner@historyhotel.et`), 2 staff, 3 clients, services, a coin rule, an active
-campaign, and demo transactions/notifications. Staff and clients sign in with
-phone OTP; owner and Super Admin use email + password.
+campaign, and demo transactions/notifications. Every seed user shares
+`SEED_PASSWORD`: mobile users sign in with their phone number + that password,
+owner and Super Admin with email + password.
 
 ### 6. Backups
 
@@ -336,16 +338,17 @@ docker compose -f docker-compose.prod.yml logs -f backend web nginx
 
 | Who | How | Endpoint |
 | --- | --- | --- |
-| Client / Staff (mobile) | phone + 6-digit OTP | `POST /api/v1/auth/otp/request` → `POST /api/v1/auth/otp/verify` |
+| Client / Staff (mobile) | phone + password | `POST /api/v1/auth/login` |
 | Owner / Super Admin (web) | email + password | `POST /api/v1/auth/login` |
-| Anyone | — | `POST /api/v1/auth/register` (creates a CLIENT), `POST /api/v1/auth/refresh`, `GET /api/v1/me` |
+| New client | full name + phone + 6-digit password | `POST /api/v1/auth/register` |
+| Anyone | — | `POST /api/v1/auth/refresh`, `GET /api/v1/me` |
 
 Send `Authorization: Bearer <accessToken>`; refresh tokens are rotated on every
-`/auth/refresh`. In development the OTP is printed to the API log as
-`[dev SMS] to +2519****03 :: ...`. With `SMS_ENABLED=true` and
-`SMS_PROVIDER=geezsms` the code is delivered through GeezSMS instead (see
-"SMS (GeezSMS)"). Auth endpoints are rate limited (OTP request: 5/min, verify
-and login: 10/min).
+`/auth/refresh`. Mobile sign-ups use a 6-digit password; owner/admin and staff
+temporary passwords are longer (the login accepts 6–128 characters). The
+legacy OTP endpoints (`/auth/otp/request`, `/auth/otp/verify`) still exist on
+the API but the mobile app signs in with a password. Auth endpoints are rate
+limited (login: 10/min, register: 5/min).
 
 ## Coin engine
 

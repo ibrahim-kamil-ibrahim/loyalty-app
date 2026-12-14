@@ -315,9 +315,10 @@ describeWithDb('platform flows (e2e)', () => {
     const staff = await api()
       .post(`/api/v1/businesses/${businessId}/staff`)
       .set(as(ownerToken))
-      .send({ phone: '+251911000088' })
+      .send({ phone: '0911000088' }) // local format: normalized to E.164
       .expect(201);
     expect(staff.body.temporaryPassword).toBeTruthy();
+    expect(staff.body.user.phone).toBe('+251911000088');
 
     const deactivated = await api()
       .patch(`/api/v1/businesses/${businessId}/staff/${staff.body.id}`)

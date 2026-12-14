@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
@@ -10,6 +11,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { normalizeEthiopianPhone } from '../../common/phone.js';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import { Role } from '../../generated/prisma/client.js';
 
@@ -21,8 +23,9 @@ export class RegisterOwnerInput {
   fullName!: string;
 
   @ApiProperty({ example: '+251911000002', description: 'E.164 Ethiopian number.' })
+  @Transform(({ value }) => normalizeEthiopianPhone(value))
   @Matches(/^\+251[1-9]\d{8}$/, {
-    message: 'phone must be an E.164 Ethiopian number, e.g. +251911123456',
+    message: 'phone must be an Ethiopian number, e.g. +251911123456 or 0911123456',
   })
   phone!: string;
 
@@ -53,8 +56,11 @@ export class UpdateOwnerInput {
 
   @ApiPropertyOptional({ example: '+251911000002' })
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.length > 0 ? normalizeEthiopianPhone(value) : value,
+  )
   @Matches(/^\+251[1-9]\d{8}$/, {
-    message: 'phone must be an E.164 Ethiopian number, e.g. +251911123456',
+    message: 'phone must be an Ethiopian number, e.g. +251911123456 or 0911123456',
   })
   phone?: string;
 

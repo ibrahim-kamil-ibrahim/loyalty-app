@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEmail, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { normalizeEthiopianPhone } from '../../common/phone.js';
 
 /**
  * POST /auth/login — password sign-in.
@@ -16,9 +18,12 @@ export class LoginInput {
   email?: string;
 
   @ApiPropertyOptional({ example: '+251911000003', description: 'E.164 Ethiopian number.' })
+  @Transform(({ value }) =>
+    typeof value === 'string' && value.length > 0 ? normalizeEthiopianPhone(value) : value,
+  )
   @ValidateIf((input: LoginInput) => !input.email)
   @Matches(/^\+251[1-9]\d{8}$/, {
-    message: 'phone must be an E.164 Ethiopian number, e.g. +251911123456',
+    message: 'phone must be an Ethiopian number, e.g. +251911123456 or 0911123456',
   })
   phone?: string;
 

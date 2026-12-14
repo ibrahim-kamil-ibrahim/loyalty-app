@@ -1294,7 +1294,10 @@ export interface components {
             status?: "DRAFT" | "ACTIVE" | "ENDED";
         };
         CreateStaffInput: {
-            /** @example +251911123456 */
+            /**
+             * @description E.164, or a local form such as 0911123456 / 911123456.
+             * @example +251911123456
+             */
             phone: string;
             /** @example selam@historyhotel.et */
             email?: string;

@@ -20,7 +20,7 @@ export class StaffResponse {
 export class CreatedStaffResponse extends StaffResponse {
   @ApiProperty({
     description:
-      'One-time temporary password (Argon2id-hashed at rest). Show it once; staff can also sign in by OTP.',
+      'One-time temporary password (Argon2id-hashed at rest). Show it once; staff sign in with phone + password.',
   })
   temporaryPassword!: string;
 }

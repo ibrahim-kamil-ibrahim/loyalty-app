@@ -648,7 +648,7 @@ describeWithDb('platform flows (e2e)', () => {
     expect(created.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
 
     // The generated password signs in by phone.
-    await api()
+    const session = await api()
       .post('/api/v1/auth/login')
       .send({ phone: '+251900000076', password: created.body.temporaryPassword })
       .expect(200);
@@ -665,6 +665,24 @@ describeWithDb('platform flows (e2e)', () => {
       .set(as(adminToken))
       .expect(200);
     expect(reset.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+
+    // Suspending blocks sign-in but keeps the account and its data.
+    const suspended = await api()
+      .patch(`/api/v1/admin/customers/${created.body.id}`)
+      .set(as(adminToken))
+      .send({ status: 'SUSPENDED' })
+      .expect(200);
+    expect(suspended.body.status).toBe('SUSPENDED');
+    // A suspended account can no longer refresh its session (login is throttled).
+    await api()
+      .post('/api/v1/auth/refresh')
+      .send({ refreshToken: session.body.refreshToken })
+      .expect(401);
+    await api()
+      .patch(`/api/v1/admin/customers/${created.body.id}`)
+      .set(as(adminToken))
+      .send({ status: 'ACTIVE' })
+      .expect(200);
 
     await api()
       .delete(`/api/v1/admin/customers/${created.body.id}`)

@@ -638,6 +638,46 @@ describeWithDb('platform flows (e2e)', () => {
       .expect(404);
   });
 
+  it('super admin: customer CRUD is guarded by the ledger', async () => {
+    const created = await api()
+      .post('/api/v1/admin/customers')
+      .set(as(adminToken))
+      .send({ fullName: 'Managed Client', phone: '+251900000076', email: 'managed-client@e2e.et' })
+      .expect(201);
+    expect(created.body.role).toBe('CLIENT');
+    expect(created.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+
+    // The generated password signs in by phone.
+    await api()
+      .post('/api/v1/auth/login')
+      .send({ phone: '+251900000076', password: created.body.temporaryPassword })
+      .expect(200);
+
+    const updated = await api()
+      .patch(`/api/v1/admin/customers/${created.body.id}`)
+      .set(as(adminToken))
+      .send({ fullName: 'Managed Client 2' })
+      .expect(200);
+    expect(updated.body.fullName).toBe('Managed Client 2');
+
+    const reset = await api()
+      .post(`/api/v1/admin/customers/${created.body.id}/reset-password`)
+      .set(as(adminToken))
+      .expect(200);
+    expect(reset.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+
+    await api()
+      .delete(`/api/v1/admin/customers/${created.body.id}`)
+      .set(as(adminToken))
+      .expect(204);
+
+    // A client with coin history cannot be deleted.
+    await api()
+      .delete(`/api/v1/admin/customers/${clientUserId}`)
+      .set(as(adminToken))
+      .expect(409);
+  });
+
   it('privacy: device registration and account deletion anonymize the user', async () => {
     const deviceToken = 'e2e-device-token-1234567890';
 

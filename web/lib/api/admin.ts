@@ -94,6 +94,53 @@ export function resetOwnerPassword(ownerId: string): Promise<{ temporaryPassword
   );
 }
 
+export function registerCustomer(input: {
+  fullName: string;
+  phone: string;
+  email: string;
+  password?: string;
+}): Promise<OwnerCreated> {
+  return withReauth(async () =>
+    unwrap<OwnerCreated>(await backend.POST('/api/v1/admin/customers', { body: input })),
+  );
+}
+
+export function updateCustomer(
+  customerId: string,
+  input: { fullName?: string; phone?: string; email?: string; password?: string },
+): Promise<{ id: string }> {
+  return withReauth(async () =>
+    unwrap<{ id: string }>(
+      await backend.PATCH('/api/v1/admin/customers/{customerId}', {
+        params: { path: { customerId } },
+        body: input,
+      }),
+    ),
+  );
+}
+
+export function resetCustomerPassword(
+  customerId: string,
+): Promise<{ temporaryPassword: string }> {
+  return withReauth(async () =>
+    unwrap<{ temporaryPassword: string }>(
+      await backend.POST('/api/v1/admin/customers/{customerId}/reset-password', {
+        params: { path: { customerId } },
+      }),
+    ),
+  );
+}
+
+export function deleteCustomer(customerId: string): Promise<void> {
+  return withReauth(async () =>
+    unwrap<void>(
+      await backend.DELETE('/api/v1/admin/customers/{customerId}', {
+        params: { path: { customerId } },
+      }),
+    ),
+  );
+}
+
 export function updateBusiness(
   businessId: string,
   input: {

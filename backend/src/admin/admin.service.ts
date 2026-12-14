@@ -162,14 +162,23 @@ export class AdminService {
   }
 
   /**
-   * Creates an OWNER account (web portal sign-in with email + password).
+   * Creates a managed account (OWNER or CLIENT).
    *
    * When the admin does not supply a password one is generated and returned
-   * **once** so it can be handed to the owner; only its hash is stored. The
-   * admin can set a new password later with `updateOwner`.
+   * **once** so it can be handed over; only its hash is stored. The admin can
+   * set a new password later with the update method or the reset endpoint.
    */
-  async registerOwner(
+  registerOwner(admin: AuthUser, input: RegisterOwnerInput): Promise<OwnerCreatedResponse> {
+    return this.registerManagedUser(admin, 'OWNER', input);
+  }
+
+  registerCustomer(admin: AuthUser, input: RegisterOwnerInput): Promise<OwnerCreatedResponse> {
+    return this.registerManagedUser(admin, 'CLIENT', input);
+  }
+
+  private async registerManagedUser(
     admin: AuthUser,
+    role: 'OWNER' | 'CLIENT',
     input: RegisterOwnerInput,
   ): Promise<OwnerCreatedResponse> {
     const generated = input.password ? null : randomBytes(9).toString('base64url');
@@ -180,7 +189,7 @@ export class AdminService {
           phone: input.phone,
           email: input.email,
           fullName: input.fullName,
-          role: 'OWNER',
+          role,
           status: 'ACTIVE',
           passwordHash: await hash(input.password ?? generated!),
         },
@@ -188,7 +197,7 @@ export class AdminService {
 
       this.audit.record({
         actorId: admin.sub,
-        action: 'user.owner_created',
+        action: role === 'OWNER' ? 'user.owner_created' : 'user.customer_created',
         entity: 'user',
         entityId: user.id,
         metadata: { role: user.role, generatedPassword: generated !== null },
@@ -211,16 +220,29 @@ export class AdminService {
   }
 
   /** Edits an OWNER account; `password` re-hashes only when provided. */
-  async updateOwner(
+  updateOwner(admin: AuthUser, ownerId: string, input: UpdateOwnerInput): Promise<UserResponse> {
+    return this.updateManagedUser(admin, ownerId, 'OWNER', input);
+  }
+
+  updateCustomer(
     admin: AuthUser,
-    ownerId: string,
+    customerId: string,
     input: UpdateOwnerInput,
   ): Promise<UserResponse> {
-    await this.assertOwner(ownerId);
+    return this.updateManagedUser(admin, customerId, 'CLIENT', input);
+  }
+
+  private async updateManagedUser(
+    admin: AuthUser,
+    userId: string,
+    role: 'OWNER' | 'CLIENT',
+    input: UpdateOwnerInput,
+  ): Promise<UserResponse> {
+    await this.assertRole(userId, role);
 
     try {
       const user = await this.prisma.user.update({
-        where: { id: ownerId },
+        where: { id: userId },
         data: {
           ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
@@ -231,9 +253,9 @@ export class AdminService {
 
       this.audit.record({
         actorId: admin.sub,
-        action: 'user.owner_updated',
+        action: role === 'OWNER' ? 'user.owner_updated' : 'user.customer_updated',
         entity: 'user',
-        entityId: ownerId,
+        entityId: userId,
         metadata: { fields: Object.keys(input).filter((field) => field !== 'password') },
       });
 
@@ -251,26 +273,55 @@ export class AdminService {
   }
 
   /** Deletes an OWNER that no longer owns a business. */
-  async removeOwner(admin: AuthUser, ownerId: string): Promise<void> {
-    await this.assertOwner(ownerId);
+  removeOwner(admin: AuthUser, ownerId: string): Promise<void> {
+    return this.removeManagedUser(admin, ownerId, 'OWNER');
+  }
 
-    const owned = await this.prisma.business.count({ where: { ownerId } });
-    if (owned > 0) {
-      throw apiError(
-        409,
-        'TRANSFER_BUSINESS_FIRST',
-        'This owner still owns a business. Delete or transfer it first.',
-      );
+  /** Deletes a CLIENT that has no coin history. */
+  removeCustomer(admin: AuthUser, customerId: string): Promise<void> {
+    return this.removeManagedUser(admin, customerId, 'CLIENT');
+  }
+
+  private async removeManagedUser(
+    admin: AuthUser,
+    userId: string,
+    role: 'OWNER' | 'CLIENT',
+  ): Promise<void> {
+    await this.assertRole(userId, role);
+
+    if (role === 'OWNER') {
+      const owned = await this.prisma.business.count({ where: { ownerId: userId } });
+      if (owned > 0) {
+        throw apiError(
+          409,
+          'TRANSFER_BUSINESS_FIRST',
+          'This owner still owns a business. Delete or transfer it first.',
+        );
+      }
+    } else {
+      // The coin ledger is append-only: a customer with history is never deleted.
+      const [wallets, transactions, redemptions] = await Promise.all([
+        this.prisma.coinWallet.count({ where: { customerId: userId } }),
+        this.prisma.transaction.count({ where: { customerId: userId } }),
+        this.prisma.redemption.count({ where: { customerId: userId } }),
+      ]);
+      if (wallets + transactions + redemptions > 0) {
+        throw apiError(
+          409,
+          'CUSTOMER_HAS_HISTORY',
+          'This customer has coin history and cannot be deleted.',
+        );
+      }
     }
 
     try {
-      await this.prisma.user.delete({ where: { id: ownerId } });
+      await this.prisma.user.delete({ where: { id: userId } });
     } catch (error) {
       if (isForeignKeyViolation(error)) {
         throw apiError(
           409,
-          'OWNER_HAS_HISTORY',
-          'This owner has linked records and cannot be deleted. Suspend them instead.',
+          role === 'OWNER' ? 'OWNER_HAS_HISTORY' : 'CUSTOMER_HAS_HISTORY',
+          'This account has linked records and cannot be deleted.',
         );
       }
       throw error;
@@ -278,44 +329,63 @@ export class AdminService {
 
     this.audit.record({
       actorId: admin.sub,
-      action: 'user.owner_deleted',
+      action: role === 'OWNER' ? 'user.owner_deleted' : 'user.customer_deleted',
       entity: 'user',
-      entityId: ownerId,
+      entityId: userId,
       metadata: {},
     });
   }
 
   /** Generates a new password for an OWNER and returns it once. */
-  async resetOwnerPassword(
+  resetOwnerPassword(
     admin: AuthUser,
     ownerId: string,
   ): Promise<{ temporaryPassword: string }> {
-    await this.assertOwner(ownerId);
+    return this.resetManagedUserPassword(admin, ownerId, 'OWNER');
+  }
+
+  resetCustomerPassword(
+    admin: AuthUser,
+    customerId: string,
+  ): Promise<{ temporaryPassword: string }> {
+    return this.resetManagedUserPassword(admin, customerId, 'CLIENT');
+  }
+
+  private async resetManagedUserPassword(
+    admin: AuthUser,
+    userId: string,
+    role: 'OWNER' | 'CLIENT',
+  ): Promise<{ temporaryPassword: string }> {
+    await this.assertRole(userId, role);
 
     const temporaryPassword = randomBytes(9).toString('base64url');
     await this.prisma.user.update({
-      where: { id: ownerId },
+      where: { id: userId },
       data: { passwordHash: await hash(temporaryPassword) },
     });
 
     this.audit.record({
       actorId: admin.sub,
-      action: 'user.owner_password_reset',
+      action: role === 'OWNER' ? 'user.owner_password_reset' : 'user.customer_password_reset',
       entity: 'user',
-      entityId: ownerId,
+      entityId: userId,
       metadata: {},
     });
 
     return { temporaryPassword };
   }
 
-  private async assertOwner(ownerId: string): Promise<void> {
+  private async assertRole(userId: string, role: 'OWNER' | 'CLIENT'): Promise<void> {
     const target = await this.prisma.user.findUnique({
-      where: { id: ownerId },
+      where: { id: userId },
       select: { role: true, status: true },
     });
-    if (!target || target.role !== 'OWNER' || target.status === 'DELETED') {
-      throw apiError(404, 'OWNER_NOT_FOUND', 'Owner not found.');
+    if (!target || target.role !== role || target.status === 'DELETED') {
+      throw apiError(
+        404,
+        role === 'OWNER' ? 'OWNER_NOT_FOUND' : 'CUSTOMER_NOT_FOUND',
+        role === 'OWNER' ? 'Owner not found.' : 'Customer not found.',
+      );
     }
   }
 

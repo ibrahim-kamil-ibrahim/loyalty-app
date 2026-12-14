@@ -637,7 +637,7 @@ export interface paths {
         };
         get: operations["AdminController_customers"];
         put?: never;
-        post?: never;
+        post: operations["AdminController_registerCustomer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -702,6 +702,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AdminController_resetOwnerPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["AdminController_removeCustomer"];
+        options?: never;
+        head?: never;
+        patch: operations["AdminController_updateCustomer"];
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customerId}/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AdminController_resetCustomerPassword"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1323,7 +1355,7 @@ export interface components {
             status: "ACTIVE" | "SUSPENDED";
             createdAt: string;
             user: components["schemas"]["StaffUserSummary"];
-            /** @description One-time temporary password (Argon2id-hashed at rest). Show it once; staff can also sign in by OTP. */
+            /** @description One-time temporary password (Argon2id-hashed at rest). Show it once; staff sign in with phone + password. */
             temporaryPassword: string;
         };
         UpdateStaffStatusInput: {
@@ -2915,6 +2947,30 @@ export interface operations {
             };
         };
     };
+    AdminController_registerCustomer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterOwnerInput"];
+            };
+        };
+        responses: {
+            /** @description Client account created; the generated password is returned once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerCreatedResponse"];
+                };
+            };
+        };
+    };
     AdminController_auditLogs: {
         parameters: {
             query?: {
@@ -3016,6 +3072,74 @@ export interface operations {
             header?: never;
             path: {
                 ownerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description New password generated and returned once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemporaryPasswordResponse"];
+                };
+            };
+        };
+    };
+    AdminController_removeCustomer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Client deleted (no coin history may remain). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    AdminController_updateCustomer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOwnerInput"];
+            };
+        };
+        responses: {
+            /** @description Client profile updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+        };
+    };
+    AdminController_resetCustomerPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customerId: string;
             };
             cookie?: never;
         };

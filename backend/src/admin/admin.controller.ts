@@ -110,6 +110,56 @@ export class AdminController {
     return this.admin.removeOwner(requireUser(request), ownerId);
   }
 
+  @Post('customers')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiCreatedResponse({
+    type: OwnerCreatedResponse,
+    description: 'Client account created; the generated password is returned once.',
+  })
+  registerCustomer(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: RegisterOwnerInput,
+  ): Promise<OwnerCreatedResponse> {
+    return this.admin.registerCustomer(requireUser(request), input);
+  }
+
+  @Patch('customers/:customerId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: UserResponse, description: 'Client profile updated.' })
+  updateCustomer(
+    @Req() request: AuthenticatedRequest,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() input: UpdateOwnerInput,
+  ): Promise<UserResponse> {
+    return this.admin.updateCustomer(requireUser(request), customerId, input);
+  }
+
+  @Post('customers/:customerId/reset-password')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    type: TemporaryPasswordResponse,
+    description: 'New password generated and returned once.',
+  })
+  resetCustomerPassword(
+    @Req() request: AuthenticatedRequest,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+  ): Promise<{ temporaryPassword: string }> {
+    return this.admin.resetCustomerPassword(requireUser(request), customerId);
+  }
+
+  @Delete('customers/:customerId')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiNoContentResponse({ description: 'Client deleted (no coin history may remain).' })
+  removeCustomer(
+    @Req() request: AuthenticatedRequest,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+  ): Promise<void> {
+    return this.admin.removeCustomer(requireUser(request), customerId);
+  }
+
   @Post('notifications/broadcast')
   @Roles(Role.SUPER_ADMIN)
   @HttpCode(HttpStatus.CREATED)

@@ -2,12 +2,15 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { Link } from '@/i18n/navigation';
 import { deleteOwner, listCustomers, registerOwner, resetOwnerPassword, updateOwner, type OwnerCreated } from '@/lib/api/admin';
 import type { AdminCustomer } from '@/lib/api/types';
 import { useAction, usePaged } from '@/lib/hooks/use-api';
+import { formatDate } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
+import { DetailRow, Drawer } from '@/components/admin/drawer';
 import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { Alert, Button, Field, Input } from '@/components/admin/ui';
@@ -31,6 +34,7 @@ function OwnersPage() {
   );
 
   const [registerOpen, setRegisterOpen] = useState(false);
+  const [selected, setSelected] = useState<AdminCustomer | null>(null);
   const [form, setForm] = useState({ fullName: '', phone: '', email: '' });
   const [generated, setGenerated] = useState<{ phone: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -112,6 +116,7 @@ function OwnersPage() {
 
     setNotice(t('updated'));
     setEditing(null);
+    setSelected(null);
     paged.reload();
   }
 
@@ -124,6 +129,7 @@ function OwnersPage() {
 
     setNotice(t('deleted'));
     setDeleting(null);
+    setSelected(null);
     paged.reload();
   }
 
@@ -140,6 +146,7 @@ function OwnersPage() {
     setCopied(false);
     setNotice(null);
     setResetting(null);
+    setSelected(null);
   }
 
   const columns: Column<AdminCustomer>[] = [
@@ -224,6 +231,7 @@ function OwnersPage() {
         loading={paged.loading}
         error={paged.error}
         onRetry={paged.reload}
+        onRowClick={setSelected}
       />
 
       <PaginationBar
@@ -234,6 +242,52 @@ function OwnersPage() {
         onNext={paged.next}
         count={paged.data?.data.length}
       />
+
+      <Drawer
+        open={selected !== null}
+        title={selected?.fullName ?? selected?.phone ?? ''}
+        subtitle={t('detail')}
+        onClose={() => setSelected(null)}
+        footer={
+          selected ? (
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={() => openEdit(selected)}>
+                {t('edit')}
+              </Button>
+              <Button variant="secondary" onClick={() => openReset(selected)}>
+                {t('reset')}
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-red-600 hover:bg-red-50 hover:text-red-700"
+                onClick={() => openDelete(selected)}
+              >
+                {t('delete')}
+              </Button>
+            </div>
+          ) : null
+        }
+      >
+        {selected ? (
+          <dl>
+            <DetailRow label={tCommon('id')}>
+              <code className="text-xs">{selected.id}</code>
+            </DetailRow>
+            <DetailRow label={t('portalEmail')}>{selected.email ?? '—'}</DetailRow>
+            <DetailRow label={tCommon('phone')}>{selected.phone}</DetailRow>
+            <DetailRow label={tCommon('status')}>
+              <StatusBadge status={selected.status} />
+            </DetailRow>
+            <DetailRow label={tCommon('created')}>{formatDate(selected.createdAt)}</DetailRow>
+            <DetailRow label={t('portal')}>
+              <Link href="/owner/login" className="text-brand underline underline-offset-2">
+                /owner/login
+              </Link>
+            </DetailRow>
+            <DetailRow label={t('passwordLabel2')}>{t('passwordHint')}</DetailRow>
+          </dl>
+        ) : null}
+      </Drawer>
 
       <ConfirmDialog
         open={registerOpen}

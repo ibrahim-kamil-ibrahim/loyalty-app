@@ -320,7 +320,12 @@
       "generatedFor": "Jecha darbii yeroo {phone}:",
       "reset": "Jecha darbii jijjiiri",
       "resetTitle": "Jecha darbii haaraa uumuu?",
-      "resetBody": "Jechi darbii ammaa {name} battalumatti hojii dhaaba. Inni haaraan al tokko mul'ata."
+      "resetBody": "Jechi darbii ammaa {name} battalumatti hojii dhaaba. Inni haaraan al tokko mul'ata.",
+      "detail": "Bal'oo abbaa daldalaa",
+      "portal": "Poortaalii abbaa daldalaa",
+      "portalEmail": "Imeelii seenaa",
+      "passwordLabel2": "Jecha darbii",
+      "passwordHint": "Jechoonni darbii haashii ta'aniitii kaa'aman; mul'achuu hin danda'an. Haraa baasuuf Jecha darbii jijjiiri fayyadami."
     }
   },
   "common": {

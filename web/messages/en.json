@@ -320,7 +320,12 @@
       "generatedFor": "Temporary password for {phone}:",
       "reset": "Reset password",
       "resetTitle": "Generate a new password?",
-      "resetBody": "The current password of {name} stops working immediately. The new one is shown once."
+      "resetBody": "The current password of {name} stops working immediately. The new one is shown once.",
+      "detail": "Owner detail",
+      "portal": "Owner portal",
+      "portalEmail": "Login email",
+      "passwordLabel2": "Password",
+      "passwordHint": "Passwords are stored hashed and cannot be shown. Use Reset password to issue a new one."
     }
   },
   "common": {

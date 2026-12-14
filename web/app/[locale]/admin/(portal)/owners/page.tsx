@@ -148,15 +148,35 @@ function OwnersPage() {
     const password = temporaryPassword;
     setGenerated({ phone: target.phone, password });
     // Keep the drawer open so the admin can read and copy it right there.
+    stashRevealed(target.id, password);
     setRevealed({ ownerId: target.id, password });
     setCopied(false);
     setNotice(null);
     setResetting(null);
   }
 
+  /** Survives reloads in this tab; cleared when the tab closes. */
+  function stashRevealed(ownerId: string, password: string): void {
+    try {
+      window.sessionStorage.setItem(`owner-pw:${ownerId}`, password);
+    } catch {
+      // Storage can be unavailable (private mode); the in-memory value still works.
+    }
+  }
+
+  function revealedFor(ownerId: string): string | null {
+    if (revealed?.ownerId === ownerId) return revealed.password;
+    try {
+      return window.sessionStorage.getItem(`owner-pw:${ownerId}`);
+    } catch {
+      return null;
+    }
+  }
+
   async function copyRevealed(): Promise<void> {
-    if (!revealed) return;
-    await navigator.clipboard.writeText(revealed.password);
+    const password = selected ? revealedFor(selected.id) : null;
+    if (!password) return;
+    await navigator.clipboard.writeText(password);
     setCopied(true);
   }
 
@@ -299,10 +319,10 @@ function OwnersPage() {
               </Link>
             </DetailRow>
             <DetailRow label={t('passwordLabel2')}>
-              {revealed && selected && revealed.ownerId === selected.id ? (
+              {selected && revealedFor(selected.id) ? (
                 <span className="flex flex-wrap items-center gap-2">
                   <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs">
-                    {revealed.password}
+                    {revealedFor(selected.id)}
                   </code>
                   <Button size="sm" variant="secondary" onClick={() => void copyRevealed()}>
                     {copied ? tCommon('copied') : tCommon('copy')}

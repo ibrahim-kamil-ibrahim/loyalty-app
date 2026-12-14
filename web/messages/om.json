@@ -169,7 +169,7 @@
       "resetBody": "Jechi darbii ammaa {name} battalumatti hojii dhaaba. Inni haaraan al tokko mul'ata.",
       "delete": "Haqi",
       "deleteTitle": "Maamila kana haquu?",
-      "deleteBody": "{name} guutummaatti ni haqama. Maamiltoonni seenaa koo'inii qaban haqamuu hin danda'an.",
+      "deleteBody": "{name} guutummaatti ni haqama. Kun herrega seenaa koo'inii hin qabneef qofa hojjeta.",
       "deleted": "Maamilli haqame.",
       "suspend": "Dhaabi",
       "activate": "Deebisii kakaasi",
@@ -178,7 +178,9 @@
       "activateTitle": "Maamila kana deebisii kakaasuu?",
       "activateBody": "{name} deebi'anii seenuu ni danda'u.",
       "suspended": "Maamilli dhaabame.",
-      "activated": "Maamilli deebi'ee kakaasame."
+      "activated": "Maamilli deebi'ee kakaasame.",
+      "deleteBlockedTitle": "Maamila kana haquu hin danda'u",
+      "deleteBlockedBody": "{name} seenaa koo'inii qabu, kanaaf galmeen herrega isaanii tursa. Bakka isaa dhaabuu dandeessa: ni ba'u; hanga deebi'anii kakaasamutti seenuu hin danda'an."
     },
     "subscriptions": {
       "title": "Miseensummaa",

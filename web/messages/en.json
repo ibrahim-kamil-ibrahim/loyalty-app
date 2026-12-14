@@ -169,7 +169,7 @@
       "resetBody": "The current password of {name} stops working immediately. The new one is shown once.",
       "delete": "Delete",
       "deleteTitle": "Delete this customer?",
-      "deleteBody": "{name} will be removed permanently. Customers with coin history cannot be deleted.",
+      "deleteBody": "{name} will be removed permanently. This only works for accounts without coin history.",
       "deleted": "Customer deleted.",
       "suspend": "Suspend",
       "activate": "Activate",
@@ -178,7 +178,9 @@
       "activateTitle": "Reactivate this customer?",
       "activateBody": "{name} will be able to sign in again.",
       "suspended": "Customer suspended.",
-      "activated": "Customer reactivated."
+      "activated": "Customer reactivated.",
+      "deleteBlockedTitle": "Cannot delete this customer",
+      "deleteBlockedBody": "{name} has coin history, so the ledger keeps their account. You can suspend them instead: they will be signed out and cannot sign in until reactivated."
     },
     "subscriptions": {
       "title": "Subscriptions",

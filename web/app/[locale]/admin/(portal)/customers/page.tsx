@@ -169,6 +169,14 @@ function CustomersPage() {
     paged.reload();
   }
 
+  /** A customer with any wallet row has ledger history and can never be deleted. */
+  function confirmBlocked(): void {
+    if (!deleting) return;
+    const customer = deleting;
+    setDeleting(null);
+    openStatus(customer);
+  }
+
   async function copyPassword(): Promise<void> {
     if (!generated) return;
     await navigator.clipboard.writeText(generated.password);
@@ -480,18 +488,26 @@ function CustomersPage() {
 
       <ConfirmDialog
         open={deleting !== null}
-        title={t('deleteTitle')}
+        title={
+          deleting && deleting.wallets > 0 ? t('deleteBlockedTitle') : t('deleteTitle')
+        }
         description={
           deleting
-            ? t('deleteBody', { name: deleting.fullName ?? deleting.phone })
+            ? deleting.wallets > 0
+              ? t('deleteBlockedBody', { name: deleting.fullName ?? deleting.phone })
+              : t('deleteBody', { name: deleting.fullName ?? deleting.phone })
             : undefined
         }
-        confirmLabel={tCommon('confirm')}
+        confirmLabel={
+          deleting && deleting.wallets > 0 ? t('suspend') : tCommon('confirm')
+        }
         tone="danger"
         busy={action.busy}
         error={action.error}
         onCancel={() => setDeleting(null)}
-        onConfirm={() => void runDelete()}
+        onConfirm={() =>
+          deleting && deleting.wallets > 0 ? confirmBlocked() : void runDelete()
+        }
       />
     </div>
   );

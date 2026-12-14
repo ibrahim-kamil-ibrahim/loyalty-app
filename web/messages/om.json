@@ -170,7 +170,15 @@
       "delete": "Haqi",
       "deleteTitle": "Maamila kana haquu?",
       "deleteBody": "{name} guutummaatti ni haqama. Maamiltoonni seenaa koo'inii qaban haqamuu hin danda'an.",
-      "deleted": "Maamilli haqame."
+      "deleted": "Maamilli haqame.",
+      "suspend": "Dhaabi",
+      "activate": "Deebisii kakaasi",
+      "suspendTitle": "Maamila kana dhaabuu?",
+      "suspendBody": "{name} ni ba'a; hanga deebi'anii kakaasamutti seenuu hin danda'an. Koo'iniin isaanii hin badu.",
+      "activateTitle": "Maamila kana deebisii kakaasuu?",
+      "activateBody": "{name} deebi'anii seenuu ni danda'u.",
+      "suspended": "Maamilli dhaabame.",
+      "activated": "Maamilli deebi'ee kakaasame."
     },
     "subscriptions": {
       "title": "Miseensummaa",

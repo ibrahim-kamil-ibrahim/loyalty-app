@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import {
   IsEmail,
   IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   IsUUID,
@@ -80,6 +81,14 @@ export class UpdateOwnerInput {
   @MinLength(6)
   @MaxLength(128)
   password?: string;
+
+  @ApiPropertyOptional({
+    enum: ['ACTIVE', 'SUSPENDED'],
+    description: 'Suspending blocks sign-in without touching the ledger.',
+  })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'SUSPENDED'])
+  status?: 'ACTIVE' | 'SUSPENDED';
 }
 
 /** GET /admin/customers */

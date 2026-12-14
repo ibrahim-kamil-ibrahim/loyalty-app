@@ -50,6 +50,7 @@ function CustomersPage() {
   const [editing, setEditing] = useState<AdminCustomer | null>(null);
   const [editForm, setEditForm] = useState({ fullName: '', phone: '', email: '', password: '' });
   const [resetting, setResetting] = useState<AdminCustomer | null>(null);
+  const [statusChanging, setStatusChanging] = useState<AdminCustomer | null>(null);
   const [deleting, setDeleting] = useState<AdminCustomer | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const action = useAction();
@@ -81,6 +82,25 @@ function CustomersPage() {
   function openDelete(customer: AdminCustomer): void {
     action.reset();
     setDeleting(customer);
+  }
+
+  function openStatus(customer: AdminCustomer): void {
+    action.reset();
+    setStatusChanging(customer);
+  }
+
+  async function runStatus(): Promise<void> {
+    if (!statusChanging) return;
+    const next = statusChanging.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    const ok = await action.run(async () => {
+      await updateCustomer(statusChanging.id, { status: next });
+    });
+    if (!ok) return;
+
+    setNotice(next === 'SUSPENDED' ? t('suspended') : t('activated'));
+    setStatusChanging(null);
+    setSelected(null);
+    paged.reload();
   }
 
   async function runRegister(): Promise<void> {
@@ -206,6 +226,9 @@ function CustomersPage() {
           <Button size="sm" variant="secondary" onClick={() => openEdit(customer)}>
             {t('edit')}
           </Button>
+          <Button size="sm" variant="secondary" onClick={() => openStatus(customer)}>
+            {customer.status === 'ACTIVE' ? t('suspend') : t('activate')}
+          </Button>
           <Button size="sm" variant="secondary" onClick={() => openReset(customer)}>
             {t('reset')}
           </Button>
@@ -219,7 +242,7 @@ function CustomersPage() {
           </Button>
         </div>
       ),
-      className: 'w-64',
+      className: 'w-80',
     },
   ];
 
@@ -298,6 +321,9 @@ function CustomersPage() {
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" onClick={() => openEdit(selected)}>
                 {t('edit')}
+              </Button>
+              <Button variant="secondary" onClick={() => openStatus(selected)}>
+                {selected.status === 'ACTIVE' ? t('suspend') : t('activate')}
               </Button>
               <Button variant="secondary" onClick={() => openReset(selected)}>
                 {t('reset')}
@@ -428,6 +454,28 @@ function CustomersPage() {
         error={action.error}
         onCancel={() => setResetting(null)}
         onConfirm={() => void runReset()}
+      />
+
+      <ConfirmDialog
+        open={statusChanging !== null}
+        title={
+          statusChanging?.status === 'ACTIVE' ? t('suspendTitle') : t('activateTitle')
+        }
+        description={
+          statusChanging
+            ? t(statusChanging.status === 'ACTIVE' ? 'suspendBody' : 'activateBody', {
+                name: statusChanging.fullName ?? statusChanging.phone,
+              })
+            : undefined
+        }
+        confirmLabel={
+          statusChanging?.status === 'ACTIVE' ? t('suspend') : t('activate')
+        }
+        tone={statusChanging?.status === 'ACTIVE' ? 'danger' : 'primary'}
+        busy={action.busy}
+        error={action.error}
+        onCancel={() => setStatusChanging(null)}
+        onConfirm={() => void runStatus()}
       />
 
       <ConfirmDialog

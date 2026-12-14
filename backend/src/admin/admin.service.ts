@@ -248,6 +248,7 @@ export class AdminService {
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.email !== undefined ? { email: input.email } : {}),
           ...(input.password !== undefined ? { passwordHash: await hash(input.password) } : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
         },
       });
 

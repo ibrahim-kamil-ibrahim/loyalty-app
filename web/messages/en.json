@@ -170,7 +170,15 @@
       "delete": "Delete",
       "deleteTitle": "Delete this customer?",
       "deleteBody": "{name} will be removed permanently. Customers with coin history cannot be deleted.",
-      "deleted": "Customer deleted."
+      "deleted": "Customer deleted.",
+      "suspend": "Suspend",
+      "activate": "Activate",
+      "suspendTitle": "Suspend this customer?",
+      "suspendBody": "{name} will be signed out and cannot sign in until reactivated. Their coins stay intact.",
+      "activateTitle": "Reactivate this customer?",
+      "activateBody": "{name} will be able to sign in again.",
+      "suspended": "Customer suspended.",
+      "activated": "Customer reactivated."
     },
     "subscriptions": {
       "title": "Subscriptions",

@@ -170,7 +170,15 @@
       "delete": "አጥፋ",
       "deleteTitle": "ይህን ደንበኛ ያጥፉ?",
       "deleteBody": "{name} ለዘላቂነት ይወገዳል። የሳንቲም ታሪክ ያላቸው ደንበኞች ሊጠፉ አይችሉም።",
-      "deleted": "ደንበኛ ጠፍቷል።"
+      "deleted": "ደንበኛ ጠፍቷል።",
+      "suspend": "አግድ",
+      "activate": "እንደገና አስጀምር",
+      "suspendTitle": "ይህን ደንበኛ ያግዱ?",
+      "suspendBody": "{name} ከመለያ ይወጣል፤ እስኪነቃ ድረስ መግባት አይችሉም። ሳንቲሞቻቸው አይጠፉም።",
+      "activateTitle": "ይህን ደንበኛ እንደገና ያስጀምሩ?",
+      "activateBody": "{name} እንደገና መግባት ይችላሉ።",
+      "suspended": "ደንበኛ ታግዷል።",
+      "activated": "ደንበኛ እንደገና ተጀምሯል።"
     },
     "subscriptions": {
       "title": "ምዝገባዎች",

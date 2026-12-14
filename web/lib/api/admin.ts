@@ -107,7 +107,13 @@ export function registerCustomer(input: {
 
 export function updateCustomer(
   customerId: string,
-  input: { fullName?: string; phone?: string; email?: string; password?: string },
+  input: {
+    fullName?: string;
+    phone?: string;
+    email?: string;
+    password?: string;
+    status?: 'ACTIVE' | 'SUSPENDED';
+  },
 ): Promise<{ id: string }> {
   return withReauth(async () =>
     unwrap<{ id: string }>(

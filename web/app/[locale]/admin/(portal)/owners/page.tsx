@@ -391,7 +391,7 @@ function OwnersPage() {
           <Field label={t('editPassword')} htmlFor="editOwnerPassword">
             <Input
               id="editOwnerPassword"
-              type="password"
+              type="text"
               value={editForm.password}
               onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
             />

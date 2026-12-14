@@ -102,7 +102,7 @@ export default function AdminLoginPage() {
               <Field label={t('password')} htmlFor="password">
                 <Input
                   id="password"
-                  type="password"
+                  type="text"
                   autoComplete="current-password"
                   placeholder={t('passwordPlaceholder')}
                   value={password}

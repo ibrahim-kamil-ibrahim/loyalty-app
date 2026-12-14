@@ -440,7 +440,7 @@ function CustomersPage() {
           <Field label={t('editPassword')} htmlFor="editCustomerPassword">
             <Input
               id="editCustomerPassword"
-              type="password"
+              type="text"
               value={editForm.password}
               onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
             />

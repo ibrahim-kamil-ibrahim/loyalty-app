@@ -38,6 +38,8 @@ function OwnersPage() {
   const [form, setForm] = useState({ fullName: '', phone: '', email: '' });
   const [generated, setGenerated] = useState<{ phone: string; password: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  /** Password generated in this session; only ever the value just issued. */
+  const [revealed, setRevealed] = useState<{ ownerId: string; password: string } | null>(null);
   const [editing, setEditing] = useState<AdminCustomer | null>(null);
   const [editForm, setEditForm] = useState({
     fullName: '',
@@ -135,18 +137,27 @@ function OwnersPage() {
 
   async function runReset(): Promise<void> {
     if (!resetting) return;
+    const target = resetting;
     let temporaryPassword: string | null = null;
     const ok = await action.run(async () => {
-      const result = await resetOwnerPassword(resetting!.id);
+      const result = await resetOwnerPassword(target.id);
       temporaryPassword = result.temporaryPassword;
     });
     if (!ok || !temporaryPassword) return;
 
-    setGenerated({ phone: resetting.phone, password: temporaryPassword });
+    const password = temporaryPassword;
+    setGenerated({ phone: target.phone, password });
+    // Keep the drawer open so the admin can read and copy it right there.
+    setRevealed({ ownerId: target.id, password });
     setCopied(false);
     setNotice(null);
     setResetting(null);
-    setSelected(null);
+  }
+
+  async function copyRevealed(): Promise<void> {
+    if (!revealed) return;
+    await navigator.clipboard.writeText(revealed.password);
+    setCopied(true);
   }
 
   const columns: Column<AdminCustomer>[] = [
@@ -231,7 +242,10 @@ function OwnersPage() {
         loading={paged.loading}
         error={paged.error}
         onRetry={paged.reload}
-        onRowClick={setSelected}
+        onRowClick={(owner) => {
+          if (revealed?.ownerId !== owner.id) setRevealed(null);
+          setSelected(owner);
+        }}
       />
 
       <PaginationBar
@@ -284,7 +298,20 @@ function OwnersPage() {
                 /owner/login
               </Link>
             </DetailRow>
-            <DetailRow label={t('passwordLabel2')}>{t('passwordHint')}</DetailRow>
+            <DetailRow label={t('passwordLabel2')}>
+              {revealed && selected && revealed.ownerId === selected.id ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs">
+                    {revealed.password}
+                  </code>
+                  <Button size="sm" variant="secondary" onClick={() => void copyRevealed()}>
+                    {copied ? tCommon('copied') : tCommon('copy')}
+                  </Button>
+                </span>
+              ) : (
+                t('passwordHint')
+              )}
+            </DetailRow>
           </dl>
         ) : null}
       </Drawer>

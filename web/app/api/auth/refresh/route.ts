@@ -21,7 +21,12 @@ export async function POST(): Promise<Response> {
 
   const upstream = await fetch(`${SERVER_API_URL}/api/v1/auth/refresh`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      // The production API redirects plain HTTP to HTTPS; this internal call
+      // comes from behind the TLS-terminating nginx, so identify it as such.
+      'x-forwarded-proto': 'https',
+    },
     body: JSON.stringify({ refreshToken }),
     cache: 'no-store',
   });

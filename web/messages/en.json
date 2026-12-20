@@ -494,7 +494,17 @@
       "dailyHint": "0 = no daily limit.",
       "multiplierHint": "1.00 = no bonus. Campaigns can raise it.",
       "etbHint": "e.g. 100 means 100 ETB = 1 coin.",
-      "inactiveHint": "Inactive rules stop all earning."
+      "inactiveHint": "Inactive rules stop all earning.",
+      "minPurchase": "Minimum purchase (ETB)",
+      "maxCoinsPerTransaction": "Max coins per transaction",
+      "maxWalletBalance": "Max wallet balance (coins)",
+      "minPurchaseHint": "Empty = no minimum. A sale below this earns no coins.",
+      "maxCoinsHint": "Empty = no cap. Coins above this are reduced to it.",
+      "maxWalletHint": "Empty = no cap. Earning is limited once the wallet reaches this.",
+      "noLimit": "no limit",
+      "calcBelowMin": "Below the minimum purchase — this sale earns no coins.",
+      "calcCappedTransaction": "Capped at the max coins per transaction.",
+      "calcWalletNote": "The wallet balance limit applies per customer when coins are earned."
     },
     "services": {
       "title": "Services",

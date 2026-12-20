@@ -13,6 +13,10 @@ export type CoinRule = {
   bonusMultiplier: string;
   coinExpiryDays: number;
   dailyLimitPerCustomer: number;
+  /** Optional earn limits; null = no limit. */
+  minPurchaseEtb: string | null;
+  maxCoinsPerTransaction: number | null;
+  maxWalletBalance: number | null;
   active: boolean;
   createdAt: string;
 };
@@ -124,6 +128,13 @@ export function listCoinRules(businessId: string): Promise<CoinRule[]> {
   );
 }
 
+/** Optional earn limits shared by create/update; omit (or null) = no limit. */
+export type CoinRuleLimitsInput = {
+  minPurchaseEtb?: string | null;
+  maxCoinsPerTransaction?: number | null;
+  maxWalletBalance?: number | null;
+};
+
 export function createCoinRule(
   businessId: string,
   input: {
@@ -132,7 +143,7 @@ export function createCoinRule(
     coinExpiryDays?: number;
     dailyLimitPerCustomer?: number;
     active?: boolean;
-  },
+  } & CoinRuleLimitsInput,
 ): Promise<CoinRule> {
   return withReauth(async () =>
     unwrap<CoinRule>(
@@ -153,7 +164,7 @@ export function updateCoinRule(
     coinExpiryDays?: number;
     dailyLimitPerCustomer?: number;
     active?: boolean;
-  },
+  } & CoinRuleLimitsInput,
 ): Promise<CoinRule> {
   return withReauth(async () =>
     unwrap<CoinRule>(

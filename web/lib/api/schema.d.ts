@@ -1098,7 +1098,7 @@ export interface components {
         EarnResponse: {
             transactionId: string;
             /**
-             * @description Coins actually awarded (after multiplier + daily cap).
+             * @description Coins actually awarded (after multiplier + caps).
              * @example 2
              */
             coins: number;
@@ -1114,6 +1114,11 @@ export interface components {
              * @example 32
              */
             balanceAfter: number;
+            /**
+             * @description Name of the last limit that reduced this award; null when uncapped.
+             * @example maxCoinsPerTransaction
+             */
+            cappedBy: string | null;
             /** @example [] */
             fraudFlags: ("EARN_VELOCITY" | "HIGH_EARN_AMOUNT")[];
         };
@@ -1200,6 +1205,21 @@ export interface components {
              * @example 1000
              */
             dailyLimitPerCustomer: number;
+            /**
+             * @description Minimum ETB purchase to earn coins; null = no minimum.
+             * @example 500.00
+             */
+            minPurchaseEtb?: string | null;
+            /**
+             * @description Cap on coins awarded in one earn; null = no cap.
+             * @example 100
+             */
+            maxCoinsPerTransaction?: number | null;
+            /**
+             * @description Cap on the client coin balance at this business; null = no cap.
+             * @example 500
+             */
+            maxWalletBalance?: number | null;
             active: boolean;
             createdAt: string;
         };
@@ -1224,6 +1244,21 @@ export interface components {
              * @example 1000
              */
             dailyLimitPerCustomer?: number;
+            /**
+             * @description Minimum ETB purchase for a sale to earn coins (empty = no minimum).
+             * @example 500.00
+             */
+            minPurchaseEtb?: string | null;
+            /**
+             * @description Cap on coins awarded in one earn, 1..1000000 (empty = no cap).
+             * @example 100
+             */
+            maxCoinsPerTransaction?: number | null;
+            /**
+             * @description Cap on the client's coin balance at this business, 1..10000000 (empty = no cap).
+             * @example 500
+             */
+            maxWalletBalance?: number | null;
             /** @default true */
             active: boolean;
         };
@@ -1234,6 +1269,21 @@ export interface components {
             bonusMultiplier?: string;
             coinExpiryDays?: number;
             dailyLimitPerCustomer?: number;
+            /**
+             * @description Minimum ETB purchase for a sale to earn coins (null = no minimum).
+             * @example 500.00
+             */
+            minPurchaseEtb?: string | null;
+            /**
+             * @description Cap on coins awarded in one earn, 1..1000000 (null = no cap).
+             * @example 100
+             */
+            maxCoinsPerTransaction?: number | null;
+            /**
+             * @description Cap on the client's coin balance at this business, 1..10000000 (null = no cap).
+             * @example 500
+             */
+            maxWalletBalance?: number | null;
             active?: boolean;
         };
         CreateServiceInput: {
@@ -1384,6 +1434,21 @@ export interface components {
             bonusMultiplier: string;
             coinExpiryDays: number;
             dailyLimitPerCustomer: number;
+            /**
+             * @description Minimum ETB purchase to earn coins; null = no minimum.
+             * @example 500.00
+             */
+            minPurchaseEtb?: string | null;
+            /**
+             * @description Cap on coins awarded in one earn; null = no cap.
+             * @example 100
+             */
+            maxCoinsPerTransaction?: number | null;
+            /**
+             * @description Cap on the client coin balance at this business; null = no cap.
+             * @example 500
+             */
+            maxWalletBalance?: number | null;
             active: boolean;
         };
         StaffShiftTotals: {
@@ -1610,6 +1675,11 @@ export interface components {
              * @example ********
              */
             password?: string;
+            /**
+             * @description Suspending blocks sign-in without touching the ledger.
+             * @enum {string}
+             */
+            status?: "ACTIVE" | "SUSPENDED";
         };
         TemporaryPasswordResponse: {
             /**

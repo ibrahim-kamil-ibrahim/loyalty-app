@@ -494,7 +494,17 @@
       "dailyHint": "0 = daangaan guyyaa hin jiru.",
       "multiplierHint": "1.00 = kennaan hin jiru. Duulli dabaluu danda'u.",
       "etbHint": "Fkn 100 jechuun 100 ETB = koo'inii 1.",
-      "inactiveHint": "Seeronni socho'aa hin taane argachuu hunda dhaabu."
+      "inactiveHint": "Seeronni socho'aa hin taane argachuu hunda dhaabu.",
+      "minPurchase": "Bitaa xiqqoo (ETB)",
+      "maxCoinsPerTransaction": "Koo'inii olaanaa irratti tokkoon",
+      "maxWalletBalance": "Balansi waaletii ol'aanaa (koo'inii)",
+      "minPurchaseHint": "Duwwaa = xiqqoo hin jiru. Kana gadi aanaa ta'e bitaan koo'inii hin argatu.",
+      "maxCoinsHint": "Duwwaa = daangaa hin jiru. Ka'i ana kana koo'iinni gara kanaatti hir'ama.",
+      "maxWalletHint": "Duwwaa = daangaa hin jiru. Waaletiin kana yoo ga'e, argachuun daangabama.",
+      "noLimit": "daangaa hin jiru",
+      "calcBelowMin": "Bitaa xiqqoo filate gadi aanaa — kun bitaan koo'inii hin argatu.",
+      "calcCappedTransaction": "Koo'inii olaanaa irratti tokkoon dhaabbateera.",
+      "calcWalletNote": "Daangaan balansi waaletii yeroo koo'inii kennamu maamilaa akka tokkoof hojjeta."
     },
     "services": {
       "title": "Tajaajila",

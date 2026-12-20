@@ -20,6 +20,16 @@ import { RequireAuth } from '@/components/auth/require-auth';
 
 const DECIMAL_12_2 = /^\d{1,10}(\.\d{1,2})?$/;
 const DECIMAL_4_2 = /^\d{1,2}(\.\d{1,2})?$/;
+/** Mirrors the backend: a positive decimal (must contain a nonzero digit). */
+const DECIMAL_12_2_POSITIVE = /^(?=.*[1-9])\d{1,10}(\.\d{1,2})?$/;
+const MAX_COINS_PER_TRANSACTION = 1_000_000;
+const MAX_WALLET_BALANCE = 10_000_000;
+
+/** Optional coin cap: empty = no limit, otherwise a positive integer in range. */
+function optionalPositiveInt(value: string, max: number): boolean {
+  if (value === '') return true;
+  return /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= max;
+}
 
 export default function Page() {
   return (
@@ -114,6 +124,11 @@ function CoinRuleForm({
     bonusMultiplier: rule?.bonusMultiplier ?? '1.00',
     coinExpiryDays: String(rule?.coinExpiryDays ?? 0),
     dailyLimitPerCustomer: String(rule?.dailyLimitPerCustomer ?? 0),
+    // Optional earn limits: empty string = no limit (null on the wire).
+    minPurchaseEtb: rule?.minPurchaseEtb ?? '',
+    maxCoinsPerTransaction:
+      rule?.maxCoinsPerTransaction != null ? String(rule.maxCoinsPerTransaction) : '',
+    maxWalletBalance: rule?.maxWalletBalance != null ? String(rule.maxWalletBalance) : '',
     active: rule?.active ?? true,
   });
   const [exampleEtb, setExampleEtb] = useState('250');
@@ -123,19 +138,57 @@ function CoinRuleForm({
     bonusMultiplier: DECIMAL_4_2.test(form.bonusMultiplier) ? null : t('multiplierHint'),
     coinExpiryDays: /^\d+$/.test(form.coinExpiryDays) ? null : t('expiryHint'),
     dailyLimitPerCustomer: /^\d+$/.test(form.dailyLimitPerCustomer) ? null : t('dailyHint'),
+    minPurchaseEtb:
+      form.minPurchaseEtb === '' || DECIMAL_12_2_POSITIVE.test(form.minPurchaseEtb)
+        ? null
+        : t('minPurchaseHint'),
+    maxCoinsPerTransaction: optionalPositiveInt(
+      form.maxCoinsPerTransaction,
+      MAX_COINS_PER_TRANSACTION,
+    )
+      ? null
+      : t('maxCoinsHint'),
+    maxWalletBalance: optionalPositiveInt(form.maxWalletBalance, MAX_WALLET_BALANCE)
+      ? null
+      : t('maxWalletHint'),
   };
   const valid = Object.values(errors).every((error) => error === null);
 
-  // Live example, same formula the API uses: floor(amount / rate * multiplier).
-  const exampleCoins = useMemo(() => {
+  // Live example, mirroring the server's evaluateEarn(): the minimum-purchase
+  // gate, floor(amount / rate * multiplier), then the per-transaction cap. The
+  // wallet-balance cap depends on the customer's current balance, so it is not
+  // applied here (the note under the result explains it).
+  const example = useMemo(() => {
     const amount = Number(exampleEtb);
     const rate = Number(form.etbPerCoin);
     const multiplier = Number(form.bonusMultiplier);
     if (!Number.isFinite(amount) || amount < 0) return null;
     if (!Number.isFinite(rate) || rate <= 0) return null;
     if (!Number.isFinite(multiplier) || multiplier <= 0) return null;
-    return Math.floor((amount / rate) * multiplier);
-  }, [exampleEtb, form.etbPerCoin, form.bonusMultiplier]);
+
+    const min = form.minPurchaseEtb === '' ? null : Number(form.minPurchaseEtb);
+    if (min !== null && amount < min) {
+      return { coins: 0, belowMin: true, cappedBy: null as string | null };
+    }
+
+    let coins = Math.floor((amount / rate) * multiplier);
+    let cappedBy: string | null = null;
+
+    const maxCoins =
+      form.maxCoinsPerTransaction === '' ? null : Number(form.maxCoinsPerTransaction);
+    if (maxCoins !== null && coins > maxCoins) {
+      coins = maxCoins;
+      cappedBy = 'maxCoinsPerTransaction';
+    }
+
+    return { coins, belowMin: false, cappedBy };
+  }, [
+    exampleEtb,
+    form.etbPerCoin,
+    form.bonusMultiplier,
+    form.minPurchaseEtb,
+    form.maxCoinsPerTransaction,
+  ]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -146,6 +199,10 @@ function CoinRuleForm({
       bonusMultiplier: form.bonusMultiplier,
       coinExpiryDays: Number(form.coinExpiryDays),
       dailyLimitPerCustomer: Number(form.dailyLimitPerCustomer),
+      minPurchaseEtb: form.minPurchaseEtb === '' ? null : form.minPurchaseEtb,
+      maxCoinsPerTransaction:
+        form.maxCoinsPerTransaction === '' ? null : Number(form.maxCoinsPerTransaction),
+      maxWalletBalance: form.maxWalletBalance === '' ? null : Number(form.maxWalletBalance),
       active: form.active,
     };
 
@@ -207,6 +264,48 @@ function CoinRuleForm({
               onChange={(event) => setForm({ ...form, dailyLimitPerCustomer: event.target.value })}
             />
           </Field>
+          <Field
+            label={t('minPurchase')}
+            hint={t('minPurchaseHint')}
+            error={errors.minPurchaseEtb}
+            htmlFor="minPurchase"
+          >
+            <Input
+              id="minPurchase"
+              inputMode="decimal"
+              placeholder={t('noLimit')}
+              value={form.minPurchaseEtb}
+              onChange={(event) => setForm({ ...form, minPurchaseEtb: event.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('maxCoinsPerTransaction')}
+            hint={t('maxCoinsHint')}
+            error={errors.maxCoinsPerTransaction}
+            htmlFor="maxCoins"
+          >
+            <Input
+              id="maxCoins"
+              inputMode="numeric"
+              placeholder={t('noLimit')}
+              value={form.maxCoinsPerTransaction}
+              onChange={(event) => setForm({ ...form, maxCoinsPerTransaction: event.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('maxWalletBalance')}
+            hint={t('maxWalletHint')}
+            error={errors.maxWalletBalance}
+            htmlFor="maxWallet"
+          >
+            <Input
+              id="maxWallet"
+              inputMode="numeric"
+              placeholder={t('noLimit')}
+              value={form.maxWalletBalance}
+              onChange={(event) => setForm({ ...form, maxWalletBalance: event.target.value })}
+            />
+          </Field>
         </div>
 
         <label className="flex items-center gap-2 text-sm font-medium text-foreground/75">
@@ -247,9 +346,19 @@ function CoinRuleForm({
               {t('calculatorCoins')}
             </p>
             <p className="mt-1 text-3xl font-semibold text-brand">
-              {exampleCoins === null ? '—' : exampleCoins}
+              {example === null ? '—' : example.coins}
             </p>
           </div>
+
+          {example?.belowMin ? (
+            <Alert tone="warning">{t('calcBelowMin')}</Alert>
+          ) : example?.cappedBy === 'maxCoinsPerTransaction' ? (
+            <Alert tone="info">{t('calcCappedTransaction')}</Alert>
+          ) : null}
+
+          {form.maxWalletBalance !== '' ? (
+            <p className="text-xs text-foreground/50">{t('calcWalletNote')}</p>
+          ) : null}
         </div>
       </section>
     </div>

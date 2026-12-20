@@ -494,7 +494,17 @@
       "dailyHint": "0 = የቀን ገደብ የለም።",
       "multiplierHint": "1.00 = ጉርሻ የለም። ዘመቻዎች ሊጨምሩት ይችላሉ።",
       "etbHint": "ለምሳሌ 100 ማለት 100 ብር = 1 ኮይን።",
-      "inactiveHint": "የቦዘኑ ህጎች ገቢውን ሁሉ ያቆማሉ።"
+      "inactiveHint": "የቦዘኑ ህጎች ገቢውን ሁሉ ያቆማሉ።",
+      "minPurchase": "ዝቅተኛ ግዢ (ብር)",
+      "maxCoinsPerTransaction": "ከፍተኛ ኮይን በአንድ ግዢ",
+      "maxWalletBalance": "ከፍተኛ የዋሌት ሚዛን (ኮይን)",
+      "minPurchaseHint": "ባዶ = ዝቅተኛ የለም። ከዚህ በታች ያለ ግዢ ኮይን አያገኝም።",
+      "maxCoinsHint": "ባዶ = ገደብ የለም። ከዚህ በላይ ያለ ኮይን ይቀንሳል።",
+      "maxWalletHint": "ባዶ = ገደብ የለም። ዋሌቱ ይህንን ሲደርስ ገቢው ይገደባል።",
+      "noLimit": "ገደብ የለም",
+      "calcBelowMin": "ከዝቅተኛ ግዢ በታች — ይህ ግዢ ኮይን አያገኝም።",
+      "calcCappedTransaction": "በአንድ ግዢ ከፍተኛው ኮይን ተገድቧል።",
+      "calcWalletNote": "የዋሌት ሚዛን ገደብ ኮይን ሲከፈል ለእያንዳንዱ ደንበኛ ይሠራል።"
     },
     "services": {
       "title": "አገልግሎቶች",

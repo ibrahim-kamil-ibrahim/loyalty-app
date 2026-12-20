@@ -6,6 +6,9 @@ but changes only platform-level settings. Coins still belong to each business.
 Sign in at `https://<your-domain>/en/admin/login` (also `/am` or `/om`) with the
 Super Admin email and password. The pilot seed account is `admin@loyalty.et`.
 
+For the page-by-page walkthrough of the whole portal (every page, its actions
+and endpoints), see [`../admin-pages.md`](../admin-pages.md).
+
 ## Your daily pages
 
 | Page | What you do there |

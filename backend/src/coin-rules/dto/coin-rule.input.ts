@@ -34,6 +34,7 @@ export class CreateCoinRuleInput {
   dailyLimitPerCustomer?: number;
 
   @ApiPropertyOptional({
+    type: String,
     example: '500.00',
     description: 'Minimum ETB purchase for a sale to earn coins (empty = no minimum).',
     nullable: true,
@@ -45,6 +46,7 @@ export class CreateCoinRuleInput {
   minPurchaseEtb?: string | null;
 
   @ApiPropertyOptional({
+    type: Number,
     example: 100,
     description: `Cap on coins awarded in one earn, 1..${MAX_COINS_PER_TRANSACTION} (empty = no cap).`,
     nullable: true,
@@ -56,6 +58,7 @@ export class CreateCoinRuleInput {
   maxCoinsPerTransaction?: number | null;
 
   @ApiPropertyOptional({
+    type: Number,
     example: 500,
     description: `Cap on the client's coin balance at this business, 1..${MAX_WALLET_BALANCE} (empty = no cap).`,
     nullable: true,
@@ -97,6 +100,7 @@ export class UpdateCoinRuleInput {
   dailyLimitPerCustomer?: number;
 
   @ApiPropertyOptional({
+    type: String,
     example: '500.00',
     description: 'Minimum ETB purchase for a sale to earn coins (null = no minimum).',
     nullable: true,
@@ -108,6 +112,7 @@ export class UpdateCoinRuleInput {
   minPurchaseEtb?: string | null;
 
   @ApiPropertyOptional({
+    type: Number,
     example: 100,
     description: `Cap on coins awarded in one earn, 1..${MAX_COINS_PER_TRANSACTION} (null = no cap).`,
     nullable: true,
@@ -119,6 +124,7 @@ export class UpdateCoinRuleInput {
   maxCoinsPerTransaction?: number | null;
 
   @ApiPropertyOptional({
+    type: Number,
     example: 500,
     description: `Cap on the client's coin balance at this business, 1..${MAX_WALLET_BALANCE} (null = no cap).`,
     nullable: true,

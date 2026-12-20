@@ -9,18 +9,21 @@ export class CoinRuleResponse {
   @ApiProperty({ example: 365, description: '0 = never expires.' }) coinExpiryDays!: number;
   @ApiProperty({ example: 1000, description: '0 = no limit.' }) dailyLimitPerCustomer!: number;
   @ApiPropertyOptional({
+    type: String,
     example: '500.00',
     description: 'Minimum ETB purchase to earn coins; null = no minimum.',
     nullable: true,
   })
   minPurchaseEtb!: string | null;
   @ApiPropertyOptional({
+    type: Number,
     example: 100,
     description: 'Cap on coins awarded in one earn; null = no cap.',
     nullable: true,
   })
   maxCoinsPerTransaction!: number | null;
   @ApiPropertyOptional({
+    type: Number,
     example: 500,
     description: 'Cap on the client coin balance at this business; null = no cap.',
     nullable: true,

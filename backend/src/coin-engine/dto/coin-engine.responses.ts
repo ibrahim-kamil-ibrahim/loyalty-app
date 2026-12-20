@@ -21,6 +21,7 @@ export class EarnResponse {
   @ApiProperty({ example: 32, description: 'Cached wallet balance after the earn.' })
   balanceAfter!: number;
   @ApiProperty({
+    type: String,
     nullable: true,
     example: 'maxCoinsPerTransaction',
     description:

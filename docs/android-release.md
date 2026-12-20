@@ -103,9 +103,8 @@ Optional smaller per-ABI APKs:
 
 ### Push notifications
 
-Push is optional and stays disabled without Firebase values. To enable it, add
-the Firebase dart-defines to the build command (see the README section
-"Push notifications"):
+Push is optional and stays disabled without Firebase values. To enable it, pass
+the four Firebase dart-defines — either by hand:
 
 ```bash
 flutter build appbundle --release \
@@ -114,8 +113,15 @@ flutter build appbundle --release \
   --dart-define=FCM_APP_ID=… --dart-define=FCM_SENDER_ID=…
 ```
 
-Also download `google-services.json` from Firebase into `mobile/android/app/`
-and follow the FlutterFire setup for `firebase_core` / `firebase_messaging`.
+or through the script (all four or none):
+
+```powershell
+powershell -File mobile\scripts\build-release.ps1 -FcmProjectId … -FcmApiKey … -FcmAppId … -FcmSenderId …
+```
+
+No `google-services.json` is required: the app initializes Firebase manually
+from the dart-defines. Where the values come from, the VPS side and the SMS
+fallback are covered in [`fcm.md`](./fcm.md).
 
 ## 5. Smoke-test the signed build
 
@@ -159,5 +165,5 @@ Release:
 | `Keystore was tampered with, or password was incorrect` | Wrong password in `key.properties`. |
 | `App bundle contains native code ... 16 KB` warning | Upgrade Flutter/plugins; re-check Play's 16 KB page-size requirement. |
 | `versionCode ... already used` | Bump `+N` in `pubspec.yaml`. |
-| `google-services.json` not found | Add it to `mobile/android/app/` or build without the FCM dart-defines. |
+| Push never arrives | See [`fcm.md`](./fcm.md): backend credentials, `device_tokens` row, and the four `FCM_*` dart-defines. |
 | Release install crashes but debug works | Check `key.properties`, shrinker rules, and plugin ProGuard requirements; run `flutter build apk --release` and read `adb logcat`. |

@@ -442,6 +442,9 @@ businesses get a switcher in the top bar.
 
 ## Push notifications (FCM)
 
+Full wiring guide (VPS commands, dart-defines, SMS fallback, readiness
+checklist): [`docs/fcm.md`](docs/fcm.md).
+
 The API stores one row per device in `device_tokens` and sends Firebase Cloud
 Messaging pushes for: coins earned, redemption successful, coins about to
 expire (daily job, warns 7 days ahead), a new active campaign, and Super Admin

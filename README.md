@@ -306,6 +306,44 @@ docker compose -f docker-compose.prod.yml logs -f backend web nginx
 - Follow [`docs/pilot-checklist.md`](./docs/pilot-checklist.md) for monitoring,
   Sentry and the weekly metrics.
 
+### 8. Applying a schema migration on the VPS
+
+Migrations are additive and the backend entrypoint runs `prisma migrate deploy`
+on every start, but always back up first and verify. Run these **on the VPS,
+inside `/opt/loyalty`** (shown for the operator — they are not executed here):
+
+```bash
+cd /opt/loyalty
+
+# 1. Back up the database first (this is your restore point).
+mkdir -p backups
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+  pg_dump -U loyalty -d loyalty -Fc > "backups/pre-migration-$(date +%F-%H%M).dump"
+
+# 2. Ship the new code and rebuild the backend image.
+git pull
+docker compose -f docker-compose.prod.yml --env-file .env.prod build backend
+
+# 3. Apply the pending migrations explicitly and confirm they succeed.
+docker compose -f docker-compose.prod.yml --env-file .env.prod \
+  run --rm --entrypoint npx backend prisma migrate deploy
+
+# 4. Recreate the backend so it serves the new schema.
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d backend
+
+# 5. Confirm it is healthy and on the new schema.
+docker compose -f docker-compose.prod.yml ps
+curl -fsS "https://$DOMAIN/api/v1/health"
+```
+
+- Do **not** run `docker system prune` or remove volumes; the database and the
+  `uploads` volume must survive a deploy.
+- The coin-rule earn-limits migration (`20261220100136_add_coin_limits`) only
+  adds nullable columns — existing rows are never altered, so a rollback is just
+  redeploying the previous image.
+- A migration needs no nginx change. If you also touched web/proxy config, run
+  `docker compose ... exec nginx nginx -t` before any `nginx -s reload`.
+
 ## Troubleshooting
 
 - **`docker: command not found`** — install Docker Desktop, or point

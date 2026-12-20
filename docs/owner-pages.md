@@ -31,8 +31,14 @@ business. Contact the platform administrator."
    first rule applies): ETB per coin (100 = 100 ETB → 1 coin), base
    multiplier (1.00 = no bonus; campaigns can raise it), coin expiry days
    (0 = never expire), daily limit per customer (0 = none), Active checkbox
-   ("Inactive rules stop all earning."). A live **Example calculator** shows
-   `floor(amount ÷ rate × multiplier)` for a test purchase.
+   ("Inactive rules stop all earning."). Three **optional earn limits** (leave
+   empty for no limit): **Minimum purchase (ETB)** — a sale below this earns no
+   coins; **Max coins per transaction** — caps the coins from a single earn;
+   **Max wallet balance (coins)** — caps a customer's balance at your business
+   (earns are trimmed, and rejected once the wallet is full). A live **Example
+   calculator** shows the coins after the minimum-purchase gate and the
+   per-transaction cap (`floor(amount ÷ rate × multiplier)`, then capped), and
+   says when the amount is below the minimum or the award was capped.
    Actions: **Save rule**; **Delete rule** (confirm: "Earning will stop until
    you create a new rule.").
    Endpoints: `GET|POST /businesses/{id}/coin-rules`,

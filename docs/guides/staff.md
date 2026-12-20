@@ -19,8 +19,15 @@ reset your password from the Staff page if you forget it.
 1. Tap **New sale** (or the big scan button).
 2. Scan the customer's QR code, or type their phone number if the camera fails.
 3. Enter the **amount in ETB** the customer paid. The app shows the coins they
-   will get (including any active campaign multiplier).
-4. Tap **Award**. Wait for the green check and the sound/vibration.
+   will get (including any active campaign multiplier), already reflecting your
+   owner's earn limits. If the amount is **below the minimum purchase**, the app
+   says so and does **not** award — take a larger sale or explain to the
+   customer.
+4. Tap **Award**. Wait for the green check and the sound/vibration. If a limit
+   reduced the award, the screen says **"(limit reached)"** — tell the customer
+   the coins they actually received. If the server rejects the earn (for example
+   the customer's wallet is full or they hit the daily limit), a clear reason is
+   shown and no coins are given.
 5. Done. Tell the customer how many coins they received.
 
 Large buttons, little text: the screen is designed for a busy counter.
@@ -30,6 +37,10 @@ Large buttons, little text: the screen is designed for a busy counter.
 - The award is saved on the phone and shown with a **pending sync** badge.
 - Keep serving customers. The app sends queued awards automatically when the
   connection returns.
+- If the server later **rejects** a queued award (for example the customer hit a
+  coin limit while you were offline), it does **not** disappear: it appears
+  under **"Recently rejected"** on the home screen with the amount and the
+  reason. Tell the customer, then dismiss it.
 - Do **not** uninstall the app or sign out while the badge is showing.
 - Ask the customer to open the app later to see the coins arrive.
 

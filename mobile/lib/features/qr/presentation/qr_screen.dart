@@ -8,6 +8,7 @@ import 'package:screen_brightness/screen_brightness.dart';
 import '../../../core/config/app_env.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/async_view.dart';
+import '../../../core/widgets/brand.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/qr_controller.dart';
 
@@ -100,34 +101,80 @@ class _QrScreenState extends ConsumerState<QrScreen> {
                   child: CircularProgressIndicator(),
                 )
               else
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  padding: const EdgeInsets.all(16),
+                Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: AppColors.navy.withValues(alpha: 0.08)),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: AppColors.gold.withValues(alpha: 0.45), width: 1.5),
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.navy.withValues(alpha: 0.10),
-                        blurRadius: 24,
-                        offset: const Offset(0, 10),
+                        color: AppColors.navy.withValues(alpha: 0.12),
+                        blurRadius: 28,
+                        offset: const Offset(0, 14),
                       ),
                     ],
                   ),
-                  child: QrImageView(
-                    data: token.token,
-                    version: QrVersions.auto,
-                    size: MediaQuery.sizeOf(context).width.clamp(0, 300) - 80,
-                    backgroundColor: Colors.white,
-                    eyeStyle: const QrEyeStyle(
-                      eyeShape: QrEyeShape.square,
-                      color: AppColors.navy,
-                    ),
-                    dataModuleStyle: const QrDataModuleStyle(
-                      dataModuleShape: QrDataModuleShape.square,
-                      color: AppColors.navy,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [AppColors.navy, AppColors.navySoft],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const BrandMark(size: 28, onDark: true),
+                            const SizedBox(width: 10),
+                            Text(
+                              l10n.appTitle,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+                        child: QrImageView(
+                          data: token.token,
+                          version: QrVersions.auto,
+                          size: MediaQuery.sizeOf(context).width.clamp(0, 300) - 88,
+                          backgroundColor: Colors.white,
+                          eyeStyle: const QrEyeStyle(
+                            eyeShape: QrEyeShape.square,
+                            color: AppColors.navy,
+                          ),
+                          dataModuleStyle: const QrDataModuleStyle(
+                            dataModuleShape: QrDataModuleShape.square,
+                            color: AppColors.navy,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: (secondsLeft / AppEnv.qrRefreshSeconds).clamp(0.0, 1.0),
+                            minHeight: 5,
+                            backgroundColor: AppColors.navy.withValues(alpha: 0.08),
+                            color: AppColors.gold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               if (token != null) ...[

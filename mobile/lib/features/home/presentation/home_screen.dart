@@ -66,43 +66,91 @@ class HomeScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 14),
             HeroPanel(
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.qrTitle,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.qrTitle,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              l10n.qrHint,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: Colors.white.withValues(alpha: 0.72),
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Material(
+                        color: AppColors.gold,
+                        elevation: 4,
+                        shadowColor: Colors.black.withValues(alpha: 0.25),
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => context.push('/qr'),
+                          child: const Padding(
+                            padding: EdgeInsets.all(14),
+                            child: Icon(Icons.qr_code_2_rounded, size: 34, color: AppColors.navy),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          l10n.qrHint,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.65),
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 14),
-                  Material(
-                    color: AppColors.gold,
-                    borderRadius: BorderRadius.circular(18),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () => context.push('/qr'),
-                      child: const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: Icon(Icons.qr_code_2_rounded, size: 34, color: AppColors.navy),
+                  if (wallets.value != null && wallets.value!.wallets.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.monetization_on_rounded, color: AppColors.gold, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${wallets.value!.wallets.fold<int>(0, (sum, w) => sum + w.balance)} ${l10n.walletCoins}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${wallets.value!.wallets.length}',
+                            style: TextStyle(
+                              color: AppColors.gold.withValues(alpha: 0.95),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.storefront_rounded,
+                            size: 15,
+                            color: AppColors.gold.withValues(alpha: 0.9),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -187,7 +235,11 @@ class _WalletCard extends StatelessWidget {
                 height: 48,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: AppColors.navy,
+                  gradient: const LinearGradient(
+                    colors: [AppColors.navy, AppColors.navySoft],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Text(
@@ -197,7 +249,7 @@ class _WalletCard extends StatelessWidget {
                   style: const TextStyle(
                     color: AppColors.gold,
                     fontSize: 20,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),

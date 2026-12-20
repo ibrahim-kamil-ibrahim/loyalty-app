@@ -7,6 +7,7 @@ import {
   AuditIcon,
   BroadcastIcon,
   BusinessesIcon,
+  CardsIcon,
   CustomersIcon,
   DashboardIcon,
   FraudIcon,
@@ -26,6 +27,7 @@ type NavItem = {
 const NAV: NavItem[] = [
   { href: '/admin', key: 'dashboard', Icon: DashboardIcon, exact: true },
   { href: '/admin/businesses', key: 'businesses', Icon: BusinessesIcon },
+  { href: '/admin/cards', key: 'cards', Icon: CardsIcon },
   { href: '/admin/owners', key: 'owners', Icon: OwnersIcon },
   { href: '/admin/customers', key: 'customers', Icon: CustomersIcon },
   { href: '/admin/subscriptions', key: 'subscriptions', Icon: SubscriptionsIcon },

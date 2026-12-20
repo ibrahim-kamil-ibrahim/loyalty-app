@@ -273,5 +273,12 @@
   "staffPhoneRedeemServiceLabel": "Badhaasa / tajaajila",
   "staffPhoneRedeemNoServices": "Tajaajilli hojjetu hin jiru.",
   "staffPhoneRedeemSendOtp": "Koodii mirkaneessaa ergi",
-  "staffPhoneRedeemConfirm": "Fayyadama mirkaneessi"
+  "staffPhoneRedeemConfirm": "Fayyadama mirkaneessi",
+  "transferCoinsTitle": "Koo'inii Ergi",
+  "transferCoinsSubtitle": "Hafteen jiru: koo'inii {balance} (dhaabbata kanaaf qofa)",
+  "transferPhoneLabel": "Lakkoofsa Bilbilaa Fudhataa",
+  "transferAmountLabel": "Baay'ina Koo'inii Ergamu",
+  "transferSendButton": "Koo'inii Ergi",
+  "transferInvalidInput": "Lakkoofsa bilbilaa fi baay'ina koo'inii sirrii galchi.",
+  "transferSuccess": "Koo'iniin {amount} gara {phone} ergameera."
 }

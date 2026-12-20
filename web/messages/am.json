@@ -48,7 +48,8 @@
       "openMenu": "ምናሌ ክፈት",
       "closeMenu": "ምናሌ ዝጋ",
       "signedInAs": "የገባው ተጠቃሚ",
-      "owners": "ባለቤቶች"
+      "owners": "ባለቤቶች",
+      "cards": "ፊዚካል ካርዶች"
     },
     "login": {
       "title": "የሱፐር አድሚን መግቢያ",
@@ -326,6 +327,41 @@
       "portalEmail": "የመግቢያ ኢሜይል",
       "passwordLabel2": "የይለፍ ቃል",
       "passwordHint": "የይለፍ ቃላት በሃሽ መልክ ተቀምጠዋል፤ ሊታዩ አይችሉም። አዲስ ለማውጣት የይለፍ ቃል ቀይር ይጠቀሙ።"
+    },
+    "cards": {
+      "title": "ፊዚካል የታማኝነት ካርዶች",
+      "subtitle": "ንግድ ቤት እና የኮይን ህግ ይምረጡ፣ ዲዛይን ያድርጉ፣ ካርዶችን ይፍጠሩ እና አንድ በአንድ ያትሙ።",
+      "loadError": "ንግድ ቤቶችን ወይም ካርዶችን መጫን አልተቻለም።",
+      "stepBusinessRule": "1. ንግድ ቤት እና የኮይን ህግ",
+      "businessLabel": "ንግድ ቤት",
+      "coinRuleTitle": "ንቁ የኮይን ህግ",
+      "coinRuleSummary": "{etb} ብር = 1 ኮይን (×{multiplier})",
+      "noCoinRule": "የኮይን ህግ ገና አልተዘጋጀም። ካርድ ከመፍጠርዎ በፊት ይፍጠሩ።",
+      "editRule": "ህጉን አስተካክል",
+      "createRule": "ህግ ፍጠር",
+      "cancelRule": "ሰርዝ",
+      "etbPerCoin": "ብር ለ1 ኮይን",
+      "bonusMultiplier": "ተጨማሪ ብዜት",
+      "saveRule": "ህጉን አስቀምጥ",
+      "ruleSaved": "የኮይን ህጉ ተቀምጧል።",
+      "stepGenerate": "2. የካርድ ዲዛይን እና ማመንጨት",
+      "quantityLabel": "ብዛት",
+      "quantityHint": "በአንድ ጊዜ ከ1 እስከ 200 ካርዶች",
+      "designLabel": "የካርድ ዲዛይን",
+      "designs": {
+        "navy-gold": "ሰማያዊ እና ወርቅ",
+        "emerald-gold": "አረንጓዴ እና ወርቅ",
+        "obsidian-gold": "ጥቁር እና ወርቅ"
+      },
+      "printNote": "እያንዳንዱ ካርድ {business}፣ ልዩ መለያ ቁጥር እና QR ኮድ ይይዛል።",
+      "generateButton": "ካርዶችን ፍጠር",
+      "generatedToast": "{count} ፊዚካል ካርዶች ተፈጥረዋል።",
+      "cardsListTitle": "3. ካርዶችን አንድ በአንድ ያትሙ",
+      "cardsListSubtitle": "በማንኛውም ካርድ ላይ ካርድ አትም የሚለውን ይጫኑ።",
+      "emptyTitle": "እስካሁን የተፈጠረ ካርድ የለም",
+      "emptyBody": "ለዚህ ንግድ ቤት ካርዶችን ለመፍጠር ከላይ ብዛት እና ዲዛይን ይምረጡ።",
+      "printOne": "ካርድ አትም",
+      "unassigned": "ገና አልተሰጠም"
     }
   },
   "common": {
@@ -383,7 +419,9 @@
       "EXPIRE": "ጊዜ ማለፍ",
       "EN": "እንግሊዝኛ",
       "AM": "አማርኛ",
-      "OM": "ኦሮሚፋ"
+      "OM": "ኦሮሚፋ",
+      "GENERATED": "ተፈጥሯል",
+      "DISABLED": "ታግዷል"
     }
   },
   "owner": {
@@ -411,7 +449,8 @@
       "viewSite": "ይፋዊ ገጽ",
       "signOut": "ውጣ",
       "signOutTitle": "መውጣት?",
-      "signOutBody": "እንደገና መግባት ይኖርብዎታል።"
+      "signOutBody": "እንደገና መግባት ይኖርብዎታል።",
+      "cards": "ፊዚካል ካርዶች"
     },
     "login": {
       "title": "የንግድ ባለቤት መግቢያ",
@@ -721,6 +760,35 @@
       "current": "የአሁኑ ዕቅድ",
       "history": "ታሪክ",
       "active": "ንቁ"
+    },
+    "cards": {
+      "title": "ፊዚካል የታማኝነት ካርዶች",
+      "subtitle": "የታተሙ ካርዶችን ለደንበኞች ያገናኙ፣ ኮይን ይጫኑ እና ሁኔታውን ያስተዳድሩ።",
+      "assignTitle": "ፊዚካል ካርድ ያገናኙ እና ኮይን ይጫኑ",
+      "assignSubtitle": "በካርዱ ላይ ያለውን ID፣ የደንበኛውን ስም፣ ስልክ እና መጠን (ብር) ያስገቡ።",
+      "cardIdLabel": "የካርድ ID",
+      "cardIdHint": "በካርዱ ላይ የታተመ (ምሳሌ LC-A1B2-C3D4)",
+      "fullNameLabel": "የደንበኛው ሙሉ ስም",
+      "fullNamePlaceholder": "አበበ ቢቂላ",
+      "phoneLabel": "ስልክ ቁጥር",
+      "phoneHint": "የኢትዮጵያ ሞባይል (+2519... ወይም 09...)",
+      "amountLabel": "መጠን (ብር)",
+      "amountHint": "በንቁ የኮይን ህግ መሰረት ወደ ኮይን ይቀየራል",
+      "assignButton": "ካርዱን አገናኝ እና ኮይን ጫን",
+      "assignedToast": "ካርዱ ተገናኝቷል! {coins} ኮይን ተጭኗል (ቀሪ ሂሳብ: {balance})። SMS ተልኳል።",
+      "listTitle": "የተሰጡ እና ዝግጁ ካርዶች",
+      "emptyTitle": "እስካሁን ምንም ፊዚካል ካርድ የለም",
+      "emptyBody": "ሱፐር አድሚን ለንግድዎ ፊዚካል ካርዶችን እንዲፈጥር ይጠይቁ።",
+      "colCardId": "የካርድ ID",
+      "colStatus": "ሁኔታ",
+      "colCustomer": "ደንበኛ",
+      "colBalance": "ቀሪ ኮይን",
+      "colAssignedAt": "የተሰጠበት",
+      "unassigned": "ያልተሰጠ",
+      "disable": "አግድ",
+      "activate": "አንቃ",
+      "activatedToast": "ካርዱ ነቅቷል።",
+      "disabledToast": "ካርዱ ታግዷል።"
     }
   },
   "legal": {

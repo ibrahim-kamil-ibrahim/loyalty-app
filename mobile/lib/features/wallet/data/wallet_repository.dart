@@ -77,6 +77,22 @@ class WalletApi {
         .map((row) => Wallet.fromJson(row as Map<String, dynamic>))
         .toList();
   }
+
+  Future<Map<String, dynamic>> transferCoins({
+    required String businessId,
+    required String recipientPhone,
+    required int coins,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/client/transfers',
+      data: {
+        'businessId': businessId,
+        'recipientPhone': recipientPhone,
+        'coins': coins,
+      },
+    );
+    return response.data!;
+  }
 }
 
 /// Online first, cache second: when the request fails because there is no
@@ -100,6 +116,21 @@ class WalletRepository {
       if (!error.isNetworkError || cached == null) rethrow;
       return WalletSnapshot(cached, fromCache: true);
     }
+  }
+
+  Future<int> transferCoins({
+    required String businessId,
+    required String recipientPhone,
+    required int coins,
+  }) async {
+    final res = await mapDioErrors(
+      () => _api.transferCoins(
+        businessId: businessId,
+        recipientPhone: recipientPhone,
+        coins: coins,
+      ),
+    );
+    return (res['senderBalance'] as num?)?.toInt() ?? 0;
   }
 
   List<Wallet>? _cached() {

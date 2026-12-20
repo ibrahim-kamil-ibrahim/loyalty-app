@@ -25,9 +25,12 @@ export function statusTone(status: string): Tone {
     case 'DRAFT':
     case 'LOCKED':
       return 'warning';
+    case 'GENERATED':
+      return 'info';
     case 'SUSPENDED':
     case 'CANCELLED':
     case 'EXPIRED':
+    case 'DISABLED':
       return 'danger';
     case 'ENDED':
       return 'neutral';

@@ -1,0 +1,598 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { AuditService } from '../audit/audit.service.js';
+import { evaluateEarn } from '../coin-engine/coin-math.js';
+import { startOfDayAddis } from '../coin-engine/addis-time.js';
+import type { AuthUser } from '../common/auth.types.js';
+import { apiError } from '../common/api-error.js';
+import { normalizeEthiopianPhone } from '../common/phone.js';
+import { Prisma, Role, TransactionType } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.service.js';
+import { TenancyService } from '../tenancy/tenancy.service.js';
+import type {
+  AssignCardInput,
+  AssignCardResponse,
+  GenerateCardsInput,
+  PhysicalCardResponse,
+  TransferCoinsInput,
+  TransferCoinsResponse,
+  UpdateCardStatusInput,
+} from './dto/cards.dto.js';
+
+const SERIALIZABLE = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } as const;
+
+@Injectable()
+export class CardsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tenancy: TenancyService,
+    private readonly audit: AuditService,
+    private readonly sms: SmsService,
+  ) {}
+
+  async generateBatch(
+    actor: AuthUser,
+    businessId: string,
+    input: GenerateCardsInput,
+  ): Promise<PhysicalCardResponse[]> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true, name: true },
+    });
+    if (!business) {
+      throw apiError(HttpStatus.NOT_FOUND, 'BUSINESS_NOT_FOUND', 'Business not found.');
+    }
+
+    const designTemplate = input.designTemplate ?? 'navy-gold';
+    const rows = Array.from({ length: input.count }, () => {
+      const suffix = randomBytes(4).toString('hex').toUpperCase();
+      return {
+        id: randomUUID(),
+        businessId: business.id,
+        cardCode: `LC-${suffix.slice(0, 4)}-${suffix.slice(4, 8)}`,
+        qrToken: `LCARD:${randomBytes(18).toString('hex')}`,
+        designTemplate,
+        createdById: actor.sub,
+      };
+    });
+
+    await this.prisma.physicalCard.createMany({ data: rows });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'card.batch_generated',
+      entity: 'business',
+      entityId: business.id,
+      metadata: { count: input.count, designTemplate },
+    });
+
+    const created = await this.prisma.physicalCard.findMany({
+      where: { id: { in: rows.map((r) => r.id) } },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+      },
+    });
+
+    return created.map((c) => toCardResponse(c, null));
+  }
+
+  async listForAdmin(businessId: string): Promise<PhysicalCardResponse[]> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true },
+    });
+    if (!business) {
+      throw apiError(HttpStatus.NOT_FOUND, 'BUSINESS_NOT_FOUND', 'Business not found.');
+    }
+    return this.listCards(businessId);
+  }
+
+  async listForOwner(actor: AuthUser, businessId: string): Promise<PhysicalCardResponse[]> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    return this.listCards(businessId);
+  }
+
+  async assignCard(
+    actor: AuthUser,
+    businessId: string,
+    input: AssignCardInput,
+  ): Promise<AssignCardResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+
+    const cardCode = input.cardCode.trim().toUpperCase();
+    const fullName = input.fullName.trim();
+    const phone = normalizeEthiopianPhone(input.phone);
+    if (!/^\+251[79]\d{8}$/.test(phone)) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_PHONE',
+        'Use a valid Ethiopian phone number (e.g. 0911223344 or +251911223344).',
+      );
+    }
+
+    const amountNum = Number(input.amountEtb);
+    if (!Number.isFinite(amountNum) || amountNum < 0) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'INVALID_AMOUNT', 'Amount must be 0 or greater.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const card = await tx.physicalCard.findUnique({
+        where: { cardCode },
+        include: { business: { select: { id: true, name: true, status: true } } },
+      });
+      if (!card || card.businessId !== businessId) {
+        throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found for this business.');
+      }
+      if (card.status !== 'GENERATED') {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'CARD_ALREADY_ASSIGNED',
+          'This card has already been assigned or disabled.',
+        );
+      }
+
+      let customer = await tx.user.findUnique({
+        where: { phone },
+        select: { id: true, fullName: true, phone: true, role: true },
+      });
+      if (!customer) {
+        customer = await tx.user.create({
+          data: {
+            phone,
+            fullName,
+            role: Role.CLIENT,
+            createdByBusinessId: businessId,
+            createdByUserId: actor.sub,
+          },
+          select: { id: true, fullName: true, phone: true, role: true },
+        });
+      } else if (!customer.fullName && fullName) {
+        customer = await tx.user.update({
+          where: { id: customer.id },
+          data: { fullName },
+          select: { id: true, fullName: true, phone: true, role: true },
+        });
+      }
+
+      const rule = await tx.coinRule.findUnique({
+        where: { businessId },
+        select: {
+          etbPerCoin: true,
+          bonusMultiplier: true,
+          dailyLimitPerCustomer: true,
+          minPurchaseEtb: true,
+          maxCoinsPerTransaction: true,
+          maxWalletBalance: true,
+          redeemActivationCoins: true,
+          active: true,
+        },
+      });
+
+      const existingWallet = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: customer.id, businessId } },
+        select: { balance: true, activatedAt: true },
+      });
+
+      let coinsLoaded = 0;
+      if (amountNum > 0) {
+        if (!rule || !rule.active) {
+          throw apiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'COIN_RULE_INACTIVE',
+            'This business does not have an active coin rule.',
+          );
+        }
+
+        const earnedTodayAgg =
+          rule.dailyLimitPerCustomer > 0
+            ? await tx.transaction.aggregate({
+                where: {
+                  businessId,
+                  customerId: customer.id,
+                  type: TransactionType.EARN,
+                  createdAt: { gte: startOfDayAddis(new Date()) },
+                },
+                _sum: { coins: true },
+              })
+            : null;
+
+        const evalResult = evaluateEarn({
+          amountEtb: input.amountEtb,
+          etbPerCoin: rule.etbPerCoin.toString(),
+          multiplier: rule.bonusMultiplier.toString(),
+          limits: {
+            dailyLimitPerCustomer: rule.dailyLimitPerCustomer,
+            minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
+            maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
+            maxWalletBalance: rule.maxWalletBalance,
+          },
+          walletBalance: existingWallet?.balance ?? 0,
+          earnedToday: earnedTodayAgg?._sum.coins ?? 0,
+        });
+
+        if (!evalResult.ok) {
+          throw apiError(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            'EARN_BELOW_MIN_PURCHASE',
+            'Initial amount is below the business minimum purchase.',
+          );
+        }
+        coinsLoaded = evalResult.coins;
+      }
+
+      const now = new Date();
+      const balanceAfter = (existingWallet?.balance ?? 0) + coinsLoaded;
+      const shouldActivate =
+        rule?.redeemActivationCoins == null || balanceAfter >= rule.redeemActivationCoins;
+
+      const wallet = await tx.coinWallet.upsert({
+        where: { customerId_businessId: { customerId: customer.id, businessId } },
+        create: {
+          customerId: customer.id,
+          businessId,
+          balance: coinsLoaded,
+          activatedAt: shouldActivate ? now : null,
+        },
+        update: {
+          balance: { increment: coinsLoaded },
+          ...(existingWallet?.activatedAt == null && shouldActivate ? { activatedAt: now } : {}),
+        },
+        select: { balance: true },
+      });
+
+      if (coinsLoaded > 0) {
+        await tx.transaction.create({
+          data: {
+            type: TransactionType.EARN,
+            customerId: customer.id,
+            businessId,
+            staffId: actor.sub,
+            amountEtb: new Prisma.Decimal(input.amountEtb),
+            coins: coinsLoaded,
+            referenceId: `card:${card.cardCode}`,
+            idempotencyKey: `card-assign:${card.id}`,
+          },
+        });
+      }
+
+      const updatedCard = await tx.physicalCard.update({
+        where: { id: card.id },
+        data: {
+          status: 'ACTIVE',
+          customerId: customer.id,
+          assignedAt: now,
+          assignedById: actor.sub,
+        },
+        include: {
+          business: { select: { name: true } },
+          customer: { select: { fullName: true, phone: true } },
+        },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: customer.id,
+          title: `${card.business.name} Card Activated`,
+          body:
+            coinsLoaded > 0
+              ? `Card ${card.cardCode} is active with ${coinsLoaded} coins (balance: ${wallet.balance}).`
+              : `Card ${card.cardCode} is now linked to your account.`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'card.assigned',
+          entity: 'physical_card',
+          entityId: card.id,
+          metadata: {
+            businessId,
+            cardCode: card.cardCode,
+            customerId: customer.id,
+            coinsLoaded,
+            walletBalance: wallet.balance,
+          },
+        },
+      });
+
+      return {
+        card: toCardResponse(updatedCard, wallet.balance),
+        customerPhone: customer.phone,
+        businessName: card.business.name,
+        coinsLoaded,
+        walletBalance: wallet.balance,
+      };
+    }, SERIALIZABLE);
+
+    const smsBody =
+      result.coinsLoaded > 0
+        ? `${result.businessName}: Your card (${result.card.cardCode}) is active with +${result.coinsLoaded} coins. Balance: ${result.walletBalance} coins.`
+        : `${result.businessName}: Your loyalty card (${result.card.cardCode}) is now active.`;
+
+    const smsResult = await this.sms.sendSMS(result.customerPhone, smsBody);
+
+    return {
+      card: result.card,
+      coinsLoaded: result.coinsLoaded,
+      walletBalance: result.walletBalance,
+      smsStatus: smsResult.status,
+    };
+  }
+
+  async updateStatus(
+    actor: AuthUser,
+    businessId: string,
+    cardId: string,
+    input: UpdateCardStatusInput,
+  ): Promise<PhysicalCardResponse> {
+    if (actor.role !== Role.SUPER_ADMIN) {
+      await this.tenancy.assertBusinessAccess(actor, businessId);
+    }
+
+    const existing = await this.prisma.physicalCard.findUnique({
+      where: { id: cardId },
+      select: { id: true, businessId: true, status: true },
+    });
+    if (!existing || existing.businessId !== businessId) {
+      throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found.');
+    }
+
+    const updated = await this.prisma.physicalCard.update({
+      where: { id: cardId },
+      data: { status: input.status },
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+      },
+    });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'card.status_updated',
+      entity: 'physical_card',
+      entityId: cardId,
+      metadata: { before: existing.status, after: input.status },
+    });
+
+    return toCardResponse(updated, null);
+  }
+
+  /**
+   * Client-to-client coin transfer within a single business by recipient phone.
+   * Uses two balanced ADJUST rows in the append-only ledger so SUM(transactions.coins)
+   * remains exact and coins never cross business boundaries.
+   */
+  async transferCoins(
+    actor: AuthUser,
+    input: TransferCoinsInput,
+  ): Promise<TransferCoinsResponse> {
+    const recipientPhone = normalizeEthiopianPhone(input.recipientPhone);
+    if (!/^\+251[79]\d{8}$/.test(recipientPhone)) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_PHONE',
+        'Use a valid Ethiopian phone number.',
+      );
+    }
+
+    const transferId = `xfer-${randomUUID()}`;
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const business = await tx.business.findUnique({
+        where: { id: input.businessId },
+        select: { id: true, name: true, status: true },
+      });
+      if (!business || business.status !== 'ACTIVE') {
+        throw apiError(HttpStatus.NOT_FOUND, 'BUSINESS_NOT_FOUND', 'Active business not found.');
+      }
+
+      const senderWallet = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: actor.sub, businessId: business.id } },
+        select: { balance: true, activatedAt: true },
+      });
+      if (!senderWallet) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INSUFFICIENT_BALANCE',
+          'You do not have a wallet at this business.',
+        );
+      }
+
+      const rule = await tx.coinRule.findUnique({
+        where: { businessId: business.id },
+        select: { redeemActivationCoins: true },
+      });
+      if (rule?.redeemActivationCoins != null && senderWallet.activatedAt == null) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'WALLET_NOT_ACTIVATED',
+          'Reach the activation threshold before transferring coins.',
+        );
+      }
+
+      const debited = await tx.coinWallet.updateMany({
+        where: {
+          customerId: actor.sub,
+          businessId: business.id,
+          balance: { gte: input.coins },
+        },
+        data: { balance: { decrement: input.coins } },
+      });
+      if (debited.count === 0) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INSUFFICIENT_BALANCE',
+          'Insufficient coins for this transfer.',
+        );
+      }
+
+      let recipient = await tx.user.findUnique({
+        where: { phone: recipientPhone },
+        select: { id: true, phone: true },
+      });
+      if (recipient?.id === actor.sub) {
+        throw apiError(
+          HttpStatus.BAD_REQUEST,
+          'SELF_TRANSFER_NOT_ALLOWED',
+          'You cannot transfer coins to your own phone number.',
+        );
+      }
+      if (!recipient) {
+        recipient = await tx.user.create({
+          data: {
+            phone: recipientPhone,
+            role: Role.CLIENT,
+            createdByBusinessId: business.id,
+            createdByUserId: actor.sub,
+          },
+          select: { id: true, phone: true },
+        });
+      }
+
+      const now = new Date();
+      await tx.coinWallet.upsert({
+        where: { customerId_businessId: { customerId: recipient.id, businessId: business.id } },
+        create: {
+          customerId: recipient.id,
+          businessId: business.id,
+          balance: input.coins,
+          activatedAt: rule?.redeemActivationCoins == null ? now : null,
+        },
+        update: { balance: { increment: input.coins } },
+      });
+
+      await tx.transaction.createMany({
+        data: [
+          {
+            type: TransactionType.ADJUST,
+            customerId: actor.sub,
+            businessId: business.id,
+            coins: -input.coins,
+            referenceId: transferId,
+          },
+          {
+            type: TransactionType.ADJUST,
+            customerId: recipient.id,
+            businessId: business.id,
+            coins: input.coins,
+            referenceId: transferId,
+          },
+        ],
+      });
+
+      const updatedSender = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: actor.sub, businessId: business.id } },
+        select: { balance: true },
+      });
+
+      await tx.notification.create({
+        data: {
+          userId: recipient.id,
+          title: `${business.name}: Coins Received`,
+          body: `You received ${input.coins} coins at ${business.name}.`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'coin.transferred',
+          entity: 'business',
+          entityId: business.id,
+          metadata: {
+            transferId,
+            recipientId: recipient.id,
+            coins: input.coins,
+          },
+        },
+      });
+
+      return {
+        transferId,
+        businessId: business.id,
+        businessName: business.name,
+        recipientPhone: recipient.phone,
+        coins: input.coins,
+        senderBalance: updatedSender?.balance ?? 0,
+      };
+    }, SERIALIZABLE);
+
+    void this.sms.sendSMS(
+      outcome.recipientPhone,
+      `${outcome.businessName}: You received ${outcome.coins} coins!`,
+    );
+
+    return {
+      transferId: outcome.transferId,
+      businessId: outcome.businessId,
+      recipientPhone: outcome.recipientPhone,
+      coins: outcome.coins,
+      senderBalance: outcome.senderBalance,
+    };
+  }
+
+  private async listCards(businessId: string): Promise<PhysicalCardResponse[]> {
+    const cards = await this.prisma.physicalCard.findMany({
+      where: { businessId },
+      orderBy: { createdAt: 'desc' },
+      take: 250,
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+      },
+    });
+
+    const customerIds = [
+      ...new Set(cards.map((c) => c.customerId).filter((id): id is string => id != null)),
+    ];
+    const wallets =
+      customerIds.length > 0
+        ? await this.prisma.coinWallet.findMany({
+            where: { businessId, customerId: { in: customerIds } },
+            select: { customerId: true, balance: true },
+          })
+        : [];
+    const balanceMap = new Map(wallets.map((w) => [w.customerId, w.balance]));
+
+    return cards.map((c) =>
+      toCardResponse(c, c.customerId ? (balanceMap.get(c.customerId) ?? 0) : null),
+    );
+  }
+}
+
+function toCardResponse(
+  card: {
+    id: string;
+    businessId: string;
+    cardCode: string;
+    qrToken: string;
+    designTemplate: string;
+    status: string;
+    customerId: string | null;
+    assignedAt: Date | null;
+    createdAt: Date;
+    business: { name: string };
+    customer: { fullName: string | null; phone: string } | null;
+  },
+  walletBalance: number | null,
+): PhysicalCardResponse {
+  return {
+    id: card.id,
+    businessId: card.businessId,
+    businessName: card.business.name,
+    cardCode: card.cardCode,
+    qrToken: card.qrToken,
+    designTemplate: card.designTemplate,
+    status: card.status,
+    customerId: card.customerId,
+    customerName: card.customer?.fullName ?? null,
+    customerPhone: card.customer?.phone ?? null,
+    walletBalance,
+    assignedAt: card.assignedAt ? card.assignedAt.toISOString() : null,
+    createdAt: card.createdAt.toISOString(),
+  };
+}

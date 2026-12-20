@@ -273,5 +273,12 @@
   "staffPhoneRedeemServiceLabel": "ሽልማት / አገልግሎት",
   "staffPhoneRedeemNoServices": "ምንም ንቁ አገልግሎቶች የሉም።",
   "staffPhoneRedeemSendOtp": "የማረጋገጫ ኮድ ላክ",
-  "staffPhoneRedeemConfirm": "መቀየርን አረጋግጥ"
+  "staffPhoneRedeemConfirm": "መቀየርን አረጋግጥ",
+  "transferCoinsTitle": "ኮይን ይላኩ",
+  "transferCoinsSubtitle": "ያለዎት ቀሪ ሂሳብ: {balance} ኮይን (ለዚህ ንግድ ብቻ)",
+  "transferPhoneLabel": "የተቀባዩ ስልክ ቁጥር",
+  "transferAmountLabel": "የሚላከው ኮይን መጠን",
+  "transferSendButton": "ኮይን ላክ",
+  "transferInvalidInput": "ትክክለኛ ስልክ ቁጥር እና የኮይን መጠን ያስገቡ።",
+  "transferSuccess": "{amount} ኮይን ወደ {phone} ተልኳል።"
 }

@@ -65,12 +65,26 @@ export class EarnService {
     const method: 'qr' | 'phone' = input.clientToken ? 'qr' : 'phone';
 
     if (input.clientToken) {
-      // Grace window: an earn captured offline still syncs after the 2-minute QR
-      // expired (see EARN_QR_GRACE_SECONDS).
-      const verified = this.qr.verify(input.clientToken, {
-        graceSeconds: EARN_QR_GRACE_SECONDS,
-      });
-      clientId = verified.clientId;
+      if (input.clientToken.startsWith('LCARD:')) {
+        const card = await this.prisma.physicalCard.findUnique({
+          where: { qrToken: input.clientToken },
+          select: { businessId: true, status: true, customerId: true },
+        });
+        if (!card || card.businessId !== binding.businessId) {
+          throw apiError(404, 'CARD_NOT_FOUND', 'Physical card not found for this business.');
+        }
+        if (card.status !== 'ACTIVE' || !card.customerId) {
+          throw apiError(422, 'CARD_NOT_ACTIVE', 'This physical card is not assigned or active.');
+        }
+        clientId = card.customerId;
+      } else {
+        // Grace window: an earn captured offline still syncs after the 2-minute QR
+        // expired (see EARN_QR_GRACE_SECONDS).
+        const verified = this.qr.verify(input.clientToken, {
+          graceSeconds: EARN_QR_GRACE_SECONDS,
+        });
+        clientId = verified.clientId;
+      }
 
       const client = await this.prisma.user.findUnique({
         where: { id: clientId },

@@ -48,7 +48,8 @@
       "openMenu": "Open menu",
       "closeMenu": "Close menu",
       "signedInAs": "Signed in as",
-      "owners": "Owners"
+      "owners": "Owners",
+      "cards": "Physical Cards"
     },
     "login": {
       "title": "Super Admin sign in",
@@ -326,6 +327,41 @@
       "portalEmail": "Login email",
       "passwordLabel2": "Password",
       "passwordHint": "Passwords are stored hashed and cannot be shown. Use Reset password to issue a new one."
+    },
+    "cards": {
+      "title": "Physical Loyalty Cards",
+      "subtitle": "Select a business and coin rule, design cards, generate batches, and print one by one.",
+      "loadError": "Could not load businesses or cards.",
+      "stepBusinessRule": "1. Business & Coin Rule",
+      "businessLabel": "Business",
+      "coinRuleTitle": "Active Coin Rule",
+      "coinRuleSummary": "{etb} ETB = 1 coin (×{multiplier})",
+      "noCoinRule": "No coin rule configured yet. Create one before generating cards.",
+      "editRule": "Edit rule",
+      "createRule": "Create rule",
+      "cancelRule": "Cancel",
+      "etbPerCoin": "ETB per coin",
+      "bonusMultiplier": "Bonus multiplier",
+      "saveRule": "Save rule",
+      "ruleSaved": "Coin rule saved.",
+      "stepGenerate": "2. Card Design & Generation",
+      "quantityLabel": "Quantity",
+      "quantityHint": "1 to 200 cards per batch",
+      "designLabel": "Card Design",
+      "designs": {
+        "navy-gold": "Navy & Gold",
+        "emerald-gold": "Emerald & Gold",
+        "obsidian-gold": "Obsidian & Gold"
+      },
+      "printNote": "Each card carries {business}, a unique Card ID, and a QR code.",
+      "generateButton": "Generate Cards",
+      "generatedToast": "Generated {count} physical cards.",
+      "cardsListTitle": "3. Print Cards (One by One)",
+      "cardsListSubtitle": "Click Print card on any card to print its CR80 Master Card layout.",
+      "emptyTitle": "No cards generated yet",
+      "emptyBody": "Choose a quantity and design above to generate physical cards for this business.",
+      "printOne": "Print card",
+      "unassigned": "Not assigned yet"
     }
   },
   "common": {
@@ -383,7 +419,9 @@
       "EXPIRE": "Expire",
       "EN": "English",
       "AM": "Amharic",
-      "OM": "Afaan Oromoo"
+      "OM": "Afaan Oromoo",
+      "GENERATED": "Generated",
+      "DISABLED": "Disabled"
     }
   },
   "owner": {
@@ -411,7 +449,8 @@
       "viewSite": "Public site",
       "signOut": "Sign out",
       "signOutTitle": "Sign out?",
-      "signOutBody": "You will need to sign in again."
+      "signOutBody": "You will need to sign in again.",
+      "cards": "Physical Cards"
     },
     "login": {
       "title": "Business Owner sign in",
@@ -721,6 +760,35 @@
       "current": "Current plan",
       "history": "History",
       "active": "Active"
+    },
+    "cards": {
+      "title": "Physical Loyalty Cards",
+      "subtitle": "Assign printed cards to customers, load initial coins, and manage card status.",
+      "assignTitle": "Assign & Load Physical Card",
+      "assignSubtitle": "Enter the printed Card ID, customer details, and purchase amount in ETB.",
+      "cardIdLabel": "Card ID",
+      "cardIdHint": "Printed on the card (e.g. LC-A1B2-C3D4)",
+      "fullNameLabel": "Customer Full Name",
+      "fullNamePlaceholder": "Abebe Bikila",
+      "phoneLabel": "Phone Number",
+      "phoneHint": "Ethiopian mobile (+2519... or 09...)",
+      "amountLabel": "Amount (ETB)",
+      "amountHint": "Converted to coins using your active coin rule",
+      "assignButton": "Connect Card & Load Coins",
+      "assignedToast": "Card connected! Loaded {coins} coins (Balance: {balance}). SMS sent.",
+      "listTitle": "Issued & Available Cards",
+      "emptyTitle": "No physical cards yet",
+      "emptyBody": "Ask the Super Admin to generate and print physical cards for your business.",
+      "colCardId": "Card ID",
+      "colStatus": "Status",
+      "colCustomer": "Customer",
+      "colBalance": "Balance",
+      "colAssignedAt": "Assigned",
+      "unassigned": "Unassigned",
+      "disable": "Disable",
+      "activate": "Activate",
+      "activatedToast": "Card activated.",
+      "disabledToast": "Card disabled."
     }
   },
   "legal": {

@@ -27,7 +27,7 @@ export class CoinRulesController {
   constructor(private readonly coinRules: CoinRulesService) {}
 
   @Get()
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @ApiOkResponse({ type: [CoinRuleResponse] })
   list(
     @Req() request: AuthenticatedRequest,
@@ -37,7 +37,7 @@ export class CoinRulesController {
   }
 
   @Post()
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiCreatedResponse({ type: CoinRuleResponse })
   create(
@@ -49,7 +49,7 @@ export class CoinRulesController {
   }
 
   @Patch(':ruleId')
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @ApiOkResponse({ type: CoinRuleResponse })
   update(
     @Req() request: AuthenticatedRequest,

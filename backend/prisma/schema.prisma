@@ -102,6 +102,12 @@ enum SubscriptionStatus {
   CANCELLED
 }
 
+enum PhysicalCardStatus {
+  GENERATED
+  ACTIVE
+  DISABLED
+}
+
 // ---------------------------------------------------------------------------
 // Identity
 // ---------------------------------------------------------------------------
@@ -142,6 +148,7 @@ model User {
   deviceTokens     DeviceToken[]
   fraudFlagsAsCustomer FraudFlag[] @relation("FraudCustomer")
   fraudFlagsAsStaff    FraudFlag[] @relation("FraudStaff")
+  physicalCards        PhysicalCard[]
 
   @@index([status, role])
   @@index([claimedAt, createdAt])
@@ -185,6 +192,7 @@ model Business {
   campaigns     Campaign[]
   subscriptions Subscription[]
   fraudFlags    FraudFlag[]
+  physicalCards PhysicalCard[]
 
   @@index([ownerId])
   @@index([status])
@@ -448,4 +456,26 @@ model DeviceToken {
 
   @@index([userId])
   @@map("device_tokens")
+}
+
+// Physical Master-Card-style loyalty cards generated & printed by Super Admin
+// for a single business, then assigned to a customer by the Business Owner.
+model PhysicalCard {
+  id             String             @id @default(uuid()) @db.Uuid
+  businessId     String             @map("business_id") @db.Uuid
+  business       Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  cardCode       String             @unique @map("card_code") @db.VarChar(32)
+  qrToken        String             @unique @map("qr_token") @db.VarChar(64)
+  designTemplate String             @default("navy-gold") @map("design_template") @db.VarChar(40)
+  status         PhysicalCardStatus @default(GENERATED)
+  customerId     String?            @map("customer_id") @db.Uuid
+  customer       User?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  assignedAt     DateTime?          @map("assigned_at")
+  assignedById   String?            @map("assigned_by_id") @db.Uuid
+  createdById    String?            @map("created_by_id") @db.Uuid
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  @@index([businessId, status, createdAt])
+  @@index([customerId])
+  @@map("physical_cards")
 }

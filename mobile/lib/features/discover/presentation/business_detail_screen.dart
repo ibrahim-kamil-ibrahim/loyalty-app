@@ -52,6 +52,121 @@ class BusinessDetailScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _openTransferSheet(
+    BuildContext context,
+    WidgetRef ref,
+    Wallet wallet,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final phoneCtrl = TextEditingController();
+    final coinsCtrl = TextEditingController();
+    var submitting = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    l10n.transferCoinsTitle,
+                    style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    l10n.transferCoinsSubtitle(wallet.balance),
+                    style: Theme.of(sheetCtx).textTheme.bodySmall?.copyWith(
+                          color: AppColors.ink.withValues(alpha: 0.65),
+                        ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: l10n.transferPhoneLabel,
+                      hintText: '+2519...',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: coinsCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: l10n.transferAmountLabel,
+                      hintText: '10',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            final phone = phoneCtrl.text.trim();
+                            final amount = int.tryParse(coinsCtrl.text.trim()) ?? 0;
+                            if (phone.isEmpty || amount <= 0 || amount > wallet.balance) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(l10n.transferInvalidInput)),
+                              );
+                              return;
+                            }
+                            setSheetState(() => submitting = true);
+                            try {
+                              await ref.read(walletRepositoryProvider).transferCoins(
+                                    businessId: businessId,
+                                    recipientPhone: phone,
+                                    coins: amount,
+                                  );
+                              ref.invalidate(walletsControllerProvider);
+                              if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(l10n.transferSuccess(amount, phone)),
+                                  ),
+                                );
+                              }
+                            } catch (error) {
+                              setSheetState(() => submitting = false);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(messageForError(context, error))),
+                                );
+                              }
+                            }
+                          },
+                    child: submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(l10n.transferSendButton),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
@@ -241,6 +356,21 @@ class BusinessDetailScreen extends ConsumerWidget {
                           color: AppColors.gold, size: 44),
                     ],
                   ),
+                  if (!wallet.isLocked && wallet.balance > 0) ...[
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                        ),
+                        onPressed: () => _openTransferSheet(context, ref, wallet),
+                        icon: const Icon(Icons.send_rounded, size: 18),
+                        label: Text(l10n.transferSendButton),
+                      ),
+                    ),
+                  ],
                   if (wallet.isLocked) ...[
                     const SizedBox(height: 14),
                     ClipRRect(

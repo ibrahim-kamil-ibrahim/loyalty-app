@@ -33,13 +33,21 @@ ThemeData buildAppTheme() {
     appBarTheme: const AppBarTheme(
       backgroundColor: AppColors.cream,
       foregroundColor: AppColors.navy,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
+      scrolledUnderElevation: 0,
       centerTitle: false,
       titleTextStyle: TextStyle(
         color: AppColors.navy,
         fontSize: 20,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
       ),
+    ),
+    dividerTheme: DividerThemeData(
+      color: AppColors.navy.withValues(alpha: 0.08),
+      thickness: 1,
+      space: 1,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -85,11 +93,26 @@ ThemeData buildAppTheme() {
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shadowColor: AppColors.navy.withValues(alpha: 0.08),
       indicatorColor: AppColors.goldSoft,
-      labelTextStyle: WidgetStatePropertyAll(
-        const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-      ),
-      height: 68,
+      iconTheme: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return IconThemeData(
+          color: selected ? AppColors.navy : AppColors.ink.withValues(alpha: 0.55),
+          size: 24,
+        );
+      }),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) {
+        final selected = states.contains(WidgetState.selected);
+        return TextStyle(
+          fontSize: 11.5,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          color: selected ? AppColors.navy : AppColors.ink.withValues(alpha: 0.6),
+        );
+      }),
+      height: 70,
     ),
     chipTheme: ChipThemeData(
       backgroundColor: Colors.white,

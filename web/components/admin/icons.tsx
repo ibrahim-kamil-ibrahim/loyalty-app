@@ -147,3 +147,12 @@ export const TransactionsIcon = makeIcon(
     <path d="M20 17H7M11 21l-4-4 4-4" />
   </>,
 );
+
+export const CardsIcon = makeIcon(
+  <>
+    <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+    <path d="M2.5 9.5h19" />
+    <circle cx="7.5" cy="14.5" r="1.5" />
+    <path d="M13 14.5h5" />
+  </>,
+);

@@ -1,0 +1,153 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+export const CARD_DESIGN_TEMPLATES = ['navy-gold', 'emerald-gold', 'obsidian-gold'] as const;
+export type CardDesignTemplate = (typeof CARD_DESIGN_TEMPLATES)[number];
+
+export class GenerateCardsInput {
+  @ApiProperty({ minimum: 1, maximum: 200, example: 20 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  count!: number;
+
+  @ApiPropertyOptional({ enum: CARD_DESIGN_TEMPLATES, default: 'navy-gold' })
+  @IsOptional()
+  @IsIn(CARD_DESIGN_TEMPLATES)
+  designTemplate?: CardDesignTemplate;
+}
+
+export class AssignCardInput {
+  @ApiProperty({ example: 'LC-8F3A-9012' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  cardCode!: string;
+
+  @ApiProperty({ example: 'Abebe Kebede' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  fullName!: string;
+
+  @ApiProperty({ example: '0911223344' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  phone!: string;
+
+  @ApiProperty({ example: '500.00', description: 'Initial purchase/load amount in ETB (0 or positive decimal).' })
+  @IsString()
+  @Matches(/^\d+(\.\d{1,2})?$/, { message: 'amountEtb must be a non-negative decimal like 0 or 500.00.' })
+  amountEtb!: string;
+}
+
+export class UpdateCardStatusInput {
+  @ApiProperty({ enum: ['ACTIVE', 'DISABLED'] })
+  @IsIn(['ACTIVE', 'DISABLED'])
+  status!: 'ACTIVE' | 'DISABLED';
+}
+
+export class TransferCoinsInput {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  businessId!: string;
+
+  @ApiProperty({ example: '0911223344' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  recipientPhone!: string;
+
+  @ApiProperty({ minimum: 1, maximum: 100000, example: 5 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  coins!: number;
+}
+
+export class PhysicalCardResponse {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  businessId!: string;
+
+  @ApiProperty()
+  businessName!: string;
+
+  @ApiProperty()
+  cardCode!: string;
+
+  @ApiProperty()
+  qrToken!: string;
+
+  @ApiProperty({ enum: CARD_DESIGN_TEMPLATES })
+  designTemplate!: string;
+
+  @ApiProperty({ enum: ['GENERATED', 'ACTIVE', 'DISABLED'] })
+  status!: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  customerId!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  customerName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  customerPhone!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  walletBalance!: number | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  assignedAt!: string | null;
+
+  @ApiProperty()
+  createdAt!: string;
+}
+
+export class AssignCardResponse {
+  @ApiProperty({ type: PhysicalCardResponse })
+  card!: PhysicalCardResponse;
+
+  @ApiProperty()
+  coinsLoaded!: number;
+
+  @ApiProperty()
+  walletBalance!: number;
+
+  @ApiProperty()
+  smsStatus!: string;
+}
+
+export class TransferCoinsResponse {
+  @ApiProperty()
+  transferId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  businessId!: string;
+
+  @ApiProperty()
+  recipientPhone!: string;
+
+  @ApiProperty()
+  coins!: number;
+
+  @ApiProperty()
+  senderBalance!: number;
+}

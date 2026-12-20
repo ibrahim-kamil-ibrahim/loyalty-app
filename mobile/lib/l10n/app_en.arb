@@ -325,28 +325,38 @@
   "walletUnlockProgress": "{balance} / {threshold} coins to unlock redeeming",
   "@walletUnlockProgress": {
     "placeholders": {
-      "balance": { "type": "int" },
-      "threshold": { "type": "int" }
+      "balance": {
+        "type": "int"
+      },
+      "threshold": {
+        "type": "int"
+      }
     }
   },
   "walletStatusActive": "Active",
   "redeemLockedExplanation": "Collect {coins} more coins to unlock redeeming here.",
   "@redeemLockedExplanation": {
     "placeholders": {
-      "coins": { "type": "int" }
+      "coins": {
+        "type": "int"
+      }
     }
   },
   "redeemLockedServer": "Redeeming is locked. Collect {coins} more coins to unlock.",
   "@redeemLockedServer": {
     "placeholders": {
-      "coins": { "type": "int" }
+      "coins": {
+        "type": "int"
+      }
     }
   },
   "redeemLockedServerGeneric": "Redeeming is locked until you reach the activation threshold.",
   "staffRedeemLocked": "Wallet locked: customer needs {coins} more coins to unlock redeeming.",
   "@staffRedeemLocked": {
     "placeholders": {
-      "coins": { "type": "int" }
+      "coins": {
+        "type": "int"
+      }
     }
   },
   "staffCustomerUnlocked": "Customer unlocked redeeming!",
@@ -354,7 +364,9 @@
   "staffUnlockedRow": "{amount} ETB — customer unlocked redeeming!",
   "@staffUnlockedRow": {
     "placeholders": {
-      "amount": { "type": "String" }
+      "amount": {
+        "type": "String"
+      }
     }
   },
   "commonContinue": "Continue",
@@ -371,7 +383,9 @@
   "homeGreetingNamed": "Hi, {name}",
   "@homeGreetingNamed": {
     "placeholders": {
-      "name": { "type": "String" }
+      "name": {
+        "type": "String"
+      }
     }
   },
   "profileAddNamePrompt": "Add your name so businesses can greet you.",
@@ -397,5 +411,29 @@
   "staffPhoneRedeemServiceLabel": "Reward / service",
   "staffPhoneRedeemNoServices": "No active services available.",
   "staffPhoneRedeemSendOtp": "Send confirmation code",
-  "staffPhoneRedeemConfirm": "Confirm redemption"
+  "staffPhoneRedeemConfirm": "Confirm redemption",
+  "transferCoinsTitle": "Send Coins",
+  "transferCoinsSubtitle": "Available balance: {balance} coins (single business only)",
+  "@transferCoinsSubtitle": {
+    "placeholders": {
+      "balance": {
+        "type": "int"
+      }
+    }
+  },
+  "transferPhoneLabel": "Recipient Phone Number",
+  "transferAmountLabel": "Coins to Send",
+  "transferSendButton": "Send Coins",
+  "transferInvalidInput": "Enter a valid phone number and coin amount.",
+  "transferSuccess": "Sent {amount} coins to {phone}.",
+  "@transferSuccess": {
+    "placeholders": {
+      "amount": {
+        "type": "int"
+      },
+      "phone": {
+        "type": "String"
+      }
+    }
+  }
 }

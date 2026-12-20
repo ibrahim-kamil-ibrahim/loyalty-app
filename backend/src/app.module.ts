@@ -7,6 +7,7 @@ import { AuditModule } from './audit/audit.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { BusinessesModule } from './businesses/businesses.module.js';
 import { CampaignsModule } from './campaigns/campaigns.module.js';
+import { CardsModule } from './cards/cards.module.js';
 import { ClientModule } from './client/client.module.js';
 import { CoinEngineModule } from './coin-engine/coin-engine.module.js';
 import { CoinRulesModule } from './coin-rules/coin-rules.module.js';
@@ -48,6 +49,7 @@ import { TransactionsModule } from './transactions/transactions.module.js';
     CoinEngineModule,
     BusinessesModule,
     CoinRulesModule,
+    CardsModule,
     ServicesModule,
     CampaignsModule,
     StaffManagementModule,

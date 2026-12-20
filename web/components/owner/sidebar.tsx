@@ -5,6 +5,7 @@ import { Link, usePathname } from '@/i18n/navigation';
 import { cn } from '@/lib/utils';
 import {
   BroadcastIcon,
+  CardsIcon,
   CoinIcon,
   CustomersIcon,
   DashboardIcon,
@@ -30,6 +31,7 @@ const NAV: NavItem[] = [
   { href: '/owner/services', key: 'services', Icon: ServicesIcon },
   { href: '/owner/staff', key: 'staff', Icon: StaffIcon },
   { href: '/owner/customers', key: 'customers', Icon: CustomersIcon },
+  { href: '/owner/cards', key: 'cards', Icon: CardsIcon },
   { href: '/owner/transactions', key: 'transactions', Icon: TransactionsIcon },
   { href: '/owner/campaigns', key: 'campaigns', Icon: BroadcastIcon },
   { href: '/owner/reports', key: 'reports', Icon: ReportsIcon },

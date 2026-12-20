@@ -544,10 +544,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
-                for (final language in languages)
+                for (int i = 0; i < languages.length; i++) ...[
+                  if (i > 0) const Divider(indent: 16, endIndent: 16),
                   ListTile(
-                    title: Text(language.label),
-                    trailing: locale.languageCode == language.code
+                    title: Text(
+                      languages[i].label,
+                      style: TextStyle(
+                        fontWeight: locale.languageCode == languages[i].code
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      ),
+                    ),
+                    trailing: locale.languageCode == languages[i].code
                         ? const Icon(Icons.check_circle_rounded, color: AppColors.success)
                         : Icon(
                             Icons.circle_outlined,
@@ -555,8 +563,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           ),
                     onTap: () => ref
                         .read(localeControllerProvider.notifier)
-                        .setLocale(Locale(language.code)),
+                        .setLocale(Locale(languages[i].code)),
                   ),
+                ],
               ],
             ),
           ),
@@ -571,6 +580,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   title: Text(l10n.appTitle),
                   subtitle: const Text('v0.1.0'),
                 ),
+                const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.logout_rounded, color: AppColors.danger),
                   title: Text(
@@ -579,6 +589,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                   onTap: () => _confirmLogout(context, ref),
                 ),
+                const Divider(indent: 16, endIndent: 16),
                 ListTile(
                   leading: const Icon(Icons.delete_forever_outlined, color: AppColors.danger),
                   title: Text(

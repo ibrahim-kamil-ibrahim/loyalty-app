@@ -48,7 +48,8 @@
       "openMenu": "Baalcha ban",
       "closeMenu": "Baalcha cufi",
       "signedInAs": "Akka seene",
-      "owners": "Abbootii daldalaa"
+      "owners": "Abbootii daldalaa",
+      "cards": "Kaardii Fiizikaalaa"
     },
     "login": {
       "title": "Seensa Super Admin",
@@ -326,6 +327,41 @@
       "portalEmail": "Imeelii seenaa",
       "passwordLabel2": "Jecha darbii",
       "passwordHint": "Jechoonni darbii haashii ta'aniitii kaa'aman; mul'achuu hin danda'an. Haraa baasuuf Jecha darbii jijjiiri fayyadami."
+    },
+    "cards": {
+      "title": "Kaardii Amanamummaa Fiizikaalaa",
+      "subtitle": "Dhaabbataa fi seera koo'inii filadhu, dizaayinii filadhu, kaardii uumiitii tokko tokkoon maxxansi.",
+      "loadError": "Dhaabbilee yookaan kaardiiwwan fe'uun hin danda'amne.",
+      "stepBusinessRule": "1. Dhaabbataa fi Seera Koo'inii",
+      "businessLabel": "Dhaabbata",
+      "coinRuleTitle": "Seera Koo'inii Hojirra Jiru",
+      "coinRuleSummary": "ETB {etb} = koo'inii 1 (×{multiplier})",
+      "noCoinRule": "Seerri koo'inii hin qophoofne. Kaardii uumuun dura uumi.",
+      "editRule": "Seera gulaali",
+      "createRule": "Seera uumi",
+      "cancelRule": "Haqi",
+      "etbPerCoin": "ETB koo'inii tokkoof",
+      "bonusMultiplier": "Baay'istuu bonasii",
+      "saveRule": "Seera olkaa'i",
+      "ruleSaved": "Seerri koo'inii olkaa'ameera.",
+      "stepGenerate": "2. Dizaayinii fi Uumuu Kaardii",
+      "quantityLabel": "Baay'ina",
+      "quantityHint": "Al tokkoon kaardii 1 hanga 200",
+      "designLabel": "Dizaayinii Kaardii",
+      "designs": {
+        "navy-gold": "Cuquliisaa fi Warqii",
+        "emerald-gold": "Magariisaa fi Warqii",
+        "obsidian-gold": "Gurraachaa fi Warqii"
+      },
+      "printNote": "Kaardiin hundi {business}, lakkoofsa ID addaa fi koodii QR qaba.",
+      "generateButton": "Kaardii Uumi",
+      "generatedToast": "Kaardiin fiizikaalaa {count} uumameera.",
+      "cardsListTitle": "3. Kaardii Tokko Tokkoon Maxxansi",
+      "cardsListSubtitle": "Kaardii kamiyyuu irratti Kaardii maxxansi cuqaasi.",
+      "emptyTitle": "Kaardiin uumame hin jiru",
+      "emptyBody": "Dhaabbata kanaaf kaardii uumuuf baay'inaa fi dizaayinii olii filadhu.",
+      "printOne": "Kaardii maxxansi",
+      "unassigned": "Hin kennamne"
     }
   },
   "common": {
@@ -383,7 +419,9 @@
       "EXPIRE": "Darbuu",
       "EN": "Ingiliffa",
       "AM": "Amaariffa",
-      "OM": "Afaan Oromoo"
+      "OM": "Afaan Oromoo",
+      "GENERATED": "Uumameera",
+      "DISABLED": "Cufameera"
     }
   },
   "owner": {
@@ -411,7 +449,8 @@
       "viewSite": "Fuula uummaa",
       "signOut": "Ba'i",
       "signOutTitle": "Ba'uu?",
-      "signOutBody": "Irra deebi'ii seenuu qabda."
+      "signOutBody": "Irra deebi'ii seenuu qabda.",
+      "cards": "Kaardii Fiizikaalaa"
     },
     "login": {
       "title": "Seensa Abbaa Daldalaa",
@@ -721,6 +760,35 @@
       "current": "Karoora ammaa",
       "history": "Seenaa",
       "active": "Socho'aa"
+    },
+    "cards": {
+      "title": "Kaardii Amanamummaa Fiizikaalaa",
+      "subtitle": "Kaardii maxxanfame maamiltootaaf kenni, koo'inii guuti, haala kaardii to'adhu.",
+      "assignTitle": "Kaardii Walqabsiisii Koo'inii Guuti",
+      "assignSubtitle": "ID kaardii irratti barreeffame, maqaa guutuu, bilbilaa fi qarshii (ETB) galchi.",
+      "cardIdLabel": "ID Kaardii",
+      "cardIdHint": "Kaardii irratti kan maxxanfame (fkn LC-A1B2-C3D4)",
+      "fullNameLabel": "Maqaa Guutuu Maamilaa",
+      "fullNamePlaceholder": "Abebe Bikila",
+      "phoneLabel": "Lakkoofsa Bilbilaa",
+      "phoneHint": "Mobaayila Itoophiyaa (+2519... ykn 09...)",
+      "amountLabel": "Qarshii (ETB)",
+      "amountHint": "Seera koo'inii keessaniin gara koo'iniitti jijjiirama",
+      "assignButton": "Kaardii Walqabsiisii Koo'inii Guuti",
+      "assignedToast": "Kaardiin walqabateera! Koo'iniin {coins} guutameera (Haftee: {balance}). SMS ergameera.",
+      "listTitle": "Kaardiiwwan Kennamanii fi Qophaa'an",
+      "emptyTitle": "Kaardiin fiizikaalaa hin jiru",
+      "emptyBody": "Super Admin dhaabbata keessaniif kaardii akka uumu gaafadhaa.",
+      "colCardId": "ID Kaardii",
+      "colStatus": "Haala",
+      "colCustomer": "Maamila",
+      "colBalance": "Haftee Koo'inii",
+      "colAssignedAt": "Guyyaa Kenname",
+      "unassigned": "Hin kennamne",
+      "disable": "Cufi",
+      "activate": "Bani",
+      "activatedToast": "Kaardiin banameera.",
+      "disabledToast": "Kaardiin cufameera."
     }
   },
   "legal": {

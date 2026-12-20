@@ -13,8 +13,21 @@ class ApiException implements Exception {
 
   factory ApiException.fromDio(DioException error) {
     final response = error.response;
+
     if (response == null) {
-      return ApiException(code: 'NETWORK', message: 'Network error');
+      // No HTTP response: report the real transport cause, not just "network".
+      final host = error.requestOptions.uri.host;
+      final (code, reason) = switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout =>
+          ('TIMEOUT', 'timeout connecting to $host'),
+        DioExceptionType.connectionError => ('CONNECTION_ERROR', 'cannot connect to $host'),
+        DioExceptionType.cancel => ('CANCELLED', 'request cancelled'),
+        DioExceptionType.badCertificate => ('BAD_CERTIFICATE', 'invalid certificate for $host'),
+        _ => ('NETWORK', error.message ?? 'network error'),
+      };
+      return ApiException(code: code, message: reason);
     }
 
     final data = response.data;
@@ -35,7 +48,7 @@ class ApiException implements Exception {
     return ApiException(
       statusCode: response.statusCode,
       code: 'HTTP_${response.statusCode}',
-      message: 'Request failed',
+      message: 'Request failed (HTTP ${response.statusCode})',
     );
   }
 

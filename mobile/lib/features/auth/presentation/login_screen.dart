@@ -57,7 +57,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       if (mounted) {
         setState(() {
           _error = error.isNetworkError
-              ? l10n.errorNetwork
+              ? '${l10n.errorNetwork}\n(${error.code}: ${error.message})'
               : error.statusCode == 401 || error.statusCode == 403
                   ? l10n.loginInvalid
                   : error.message;

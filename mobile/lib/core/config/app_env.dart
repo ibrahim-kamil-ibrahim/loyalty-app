@@ -1,19 +1,30 @@
-import 'dart:io' show Platform;
-
-import 'package:flutter/foundation.dart';
-
 /// Environment configuration.
 ///
-/// Override at build time: `flutter run --dart-define=API_BASE_URL=http://…`.
+/// Override at build time:
+/// `flutter build apk --release --dart-define=API_BASE_URL=https://loyalty.oneco.solutions`
+///
+/// The value is the API **origin**. Every request path already starts with
+/// `/api/v1`, so a value that ends with `/api/v1` is accepted and trimmed.
+/// There is deliberately no localhost/emulator default: the app always talks
+/// to the production API unless the build explicitly overrides it.
 abstract final class AppEnv {
   static const _override = String.fromEnvironment('API_BASE_URL');
 
-  /// Android emulators reach the host machine at 10.0.2.2; iOS simulators at
-  /// localhost (CLAUDE.md §Mobile).
+  /// Production API origin.
+  static const productionApiBaseUrl = 'https://loyalty.oneco.solutions';
+
   static String get apiBaseUrl {
-    if (_override.isNotEmpty) return _override;
-    if (!kIsWeb && Platform.isAndroid) return 'http://10.0.2.2:3001';
-    return 'http://localhost:3001';
+    var base = _override.isEmpty ? productionApiBaseUrl : _override;
+
+    base = base.trim();
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    // Paths already include /api/v1: accept an origin with or without it.
+    if (base.endsWith('/api/v1')) {
+      base = base.substring(0, base.length - '/api/v1'.length);
+    }
+    return base;
   }
 
   /// Seconds between client-QR refreshes. The token itself is valid for 120 s,

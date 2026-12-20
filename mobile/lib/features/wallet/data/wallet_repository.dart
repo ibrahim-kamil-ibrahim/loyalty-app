@@ -14,18 +14,37 @@ class Wallet {
     required this.businessName,
     required this.balance,
     required this.joinedAt,
+    this.activated = true,
+    this.threshold,
+    this.coinsToActivate,
   });
 
   final String businessId;
   final String businessName;
   final int balance;
   final String joinedAt;
+  final bool activated;
+  final int? threshold;
+  final int? coinsToActivate;
+
+  bool get isLocked => !activated && threshold != null;
+
+  int get remainingToActivate {
+    if (!isLocked) return 0;
+    if (coinsToActivate != null) return coinsToActivate!;
+    final t = threshold;
+    if (t == null) return 0;
+    return balance >= t ? 0 : t - balance;
+  }
 
   factory Wallet.fromJson(Map<String, dynamic> json) => Wallet(
         businessId: json['businessId'] as String,
         businessName: json['businessName'] as String,
         balance: json['balance'] as int,
         joinedAt: json['joinedAt'] as String,
+        activated: json['activated'] as bool? ?? true,
+        threshold: json['threshold'] as int?,
+        coinsToActivate: json['coinsToActivate'] as int?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -33,6 +52,9 @@ class Wallet {
         'businessName': businessName,
         'balance': balance,
         'joinedAt': joinedAt,
+        'activated': activated,
+        'threshold': threshold,
+        'coinsToActivate': coinsToActivate,
       };
 }
 

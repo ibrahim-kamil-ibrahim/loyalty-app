@@ -11,6 +11,25 @@ export class ClientWalletResponse {
   @ApiProperty() businessName!: string;
   @ApiProperty({ example: 30 }) balance!: number;
   @ApiProperty() joinedAt!: string;
+  @ApiProperty({
+    example: true,
+    description: 'True when redeeming is unlocked for this wallet (or no threshold is set).',
+  })
+  activated!: boolean;
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 200,
+    description: 'Coins required to unlock redeeming at this business; null = no threshold.',
+  })
+  threshold!: number | null;
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 0,
+    description: 'Coins still needed to unlock redeeming (0 once active; null when no threshold).',
+  })
+  coinsToActivate!: number | null;
 }
 
 export class ClientServiceResponse {

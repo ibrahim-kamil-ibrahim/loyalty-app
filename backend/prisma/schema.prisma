@@ -107,21 +107,28 @@ enum SubscriptionStatus {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  phone        String     @unique @db.VarChar(64) // E.164, e.g. +251911234567
-  email        String?    @unique @db.VarChar(254)
-  fullName     String?    @map("full_name") @db.VarChar(120)
+  id                  String     @id @default(uuid()) @db.Uuid
+  phone               String     @unique @db.VarChar(64) // E.164, e.g. +251911234567
+  email               String?    @unique @db.VarChar(254)
+  fullName            String?    @map("full_name") @db.VarChar(120)
+  bio                 String?    @db.VarChar(160)
+  avatarUrl           String?    @map("avatar_url") @db.VarChar(500)
   // Set for password sign-in (every role). Argon2id hash, never the plaintext.
-  passwordHash String?    @map("password_hash")
-  role         Role
-  status       UserStatus @default(ACTIVE)
-  language     Language   @default(EN)
+  passwordHash        String?    @map("password_hash")
+  role                Role
+  status              UserStatus @default(ACTIVE)
+  language            Language   @default(EN)
+  phoneVerifiedAt     DateTime?  @map("phone_verified_at")
+  claimedAt           DateTime?  @map("claimed_at")
+  createdByBusinessId String?    @map("created_by_business_id") @db.Uuid
+  createdByUserId     String?    @map("created_by_user_id") @db.Uuid
+  smsOptOut           Boolean    @default(false) @map("sms_opt_out")
   // Privacy: terms acceptance is recorded at registration; deletion
   // anonymizes the row instead of removing it (the ledger must stay intact).
-  consentedAt    DateTime? @map("consented_at")
-  consentVersion String?   @map("consent_version") @db.VarChar(20)
-  deletedAt      DateTime? @map("deleted_at")
-  createdAt    DateTime   @default(now()) @map("created_at")
+  consentedAt         DateTime?  @map("consented_at")
+  consentVersion      String?    @map("consent_version") @db.VarChar(20)
+  deletedAt           DateTime?  @map("deleted_at")
+  createdAt           DateTime   @default(now()) @map("created_at")
 
   ownedBusinesses  Business[]     @relation("BusinessOwner")
   staffProfiles    Staff[]
@@ -137,6 +144,7 @@ model User {
   fraudFlagsAsStaff    FraudFlag[] @relation("FraudStaff")
 
   @@index([status, role])
+  @@index([claimedAt, createdAt])
   @@map("users")
 }
 
@@ -214,6 +222,8 @@ model CoinRule {
   minPurchaseEtb          Decimal? @map("min_purchase_etb") @db.Decimal(12, 2) // min ETB per sale to earn
   maxCoinsPerTransaction  Int?     @map("max_coins_per_transaction") // cap on coins in one earn
   maxWalletBalance        Int?     @map("max_wallet_balance") // cap on wallet balance at this business
+  // NULL = no redeem-activation threshold.
+  redeemActivationCoins   Int?     @map("redeem_activation_coins") // wallet locked for redeeming until balance reaches this (sticky)
   active                Boolean  @default(true)
   createdAt             DateTime @default(now()) @map("created_at")
 
@@ -230,6 +240,9 @@ model CoinWallet {
   // CACHE ONLY. Authoritative balance = SUM(transactions.coins) for this pair.
   // Update it in the same DB transaction that inserts the transaction row.
   balance    Int      @default(0)
+  // Sticky redeem-activation flag. NULL = not yet activated. Existing wallets
+  // are backfilled to now() by migration so current customers are not locked.
+  activatedAt  DateTime? @map("activated_at")
   createdAt  DateTime @default(now()) @map("created_at")
 
   @@id([customerId, businessId])
@@ -409,6 +422,7 @@ model AuditLog {
 model OtpCode {
   id        String   @id @default(uuid()) @db.Uuid
   phone     String   @db.VarChar(20)
+  purpose   String   @default("LOGIN") @db.VarChar(20)
   codeHash  String   @map("code_hash") @db.VarChar(128)
   expiresAt DateTime @map("expires_at")
   used      Boolean  @default(false)
@@ -416,7 +430,7 @@ model OtpCode {
   attempts  Int      @default(0)
   createdAt DateTime @default(now()) @map("created_at")
 
-  @@index([phone, createdAt])
+  @@index([phone, purpose, createdAt])
   @@index([expiresAt])
   @@map("otp_codes")
 }

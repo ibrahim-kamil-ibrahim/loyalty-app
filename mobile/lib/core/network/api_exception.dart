@@ -2,11 +2,17 @@ import 'package:dio/dio.dart';
 
 /// Every API/transport failure normalized for the UI layer.
 class ApiException implements Exception {
-  ApiException({this.statusCode, this.code = 'UNKNOWN', this.message = 'Something went wrong.'});
+  ApiException({
+    this.statusCode,
+    this.code = 'UNKNOWN',
+    this.message = 'Something went wrong.',
+    this.details,
+  });
 
   final int? statusCode;
   final String code;
   final String message;
+  final Map<String, dynamic>? details;
 
   bool get isNetworkError => statusCode == null;
   bool get isUnauthorized => statusCode == 401;
@@ -42,6 +48,7 @@ class ApiException implements Exception {
         statusCode: response.statusCode,
         code: (data['code'] as String?) ?? 'HTTP_${response.statusCode}',
         message: message,
+        details: data,
       );
     }
 

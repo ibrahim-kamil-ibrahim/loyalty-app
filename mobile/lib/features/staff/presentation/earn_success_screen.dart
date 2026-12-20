@@ -113,6 +113,32 @@ class _EarnSuccessScreenState extends State<EarnSuccessScreen> {
                   ),
                 ),
               ],
+              if (!queued && outcome?.activatedNow == true) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppColors.success.withValues(alpha: 0.35)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.lock_open_rounded, size: 16, color: AppColors.success),
+                      const SizedBox(width: 6),
+                      Text(
+                        l10n.staffCustomerUnlocked,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (!queued && outcome?.balanceAfter != null) ...[
                 const SizedBox(height: 10),
                 Text(

@@ -44,20 +44,56 @@ class AuthController extends AsyncNotifier<AppUser?> {
     }
   }
 
-  Future<void> register({
-    required String fullName,
+  Future<void> requestOtp(String phone) =>
+      ref.read(authRepositoryProvider).requestOtp(phone);
+
+  Future<AppUser> verifyOtp({
     required String phone,
-    required String password,
+    required String code,
+    required bool acceptedTerms,
     String? language,
+  }) async {
+    final session = await ref.read(authRepositoryProvider).verifyOtp(
+          phone: phone,
+          code: code,
+          acceptedTerms: acceptedTerms,
+          language: language,
+        );
+    await ref
+        .read(sessionManagerProvider)
+        .save(access: session.accessToken, refresh: session.refreshToken);
+    state = AsyncData(session.user);
+    unawaited(PushService.register(ref));
+    return session.user;
+  }
+
+  Future<AppUser> updateProfile({
+    String? fullName,
     String? email,
-  }) =>
-      ref.read(authRepositoryProvider).register(
-            fullName: fullName,
-            phone: phone,
-            password: password,
-            language: language,
-            email: email,
-          );
+    String? bio,
+    String? language,
+  }) async {
+    final user = await ref.read(authRepositoryProvider).updateProfile(
+          fullName: fullName,
+          email: email,
+          bio: bio,
+          language: language,
+        );
+    state = AsyncData(user);
+    return user;
+  }
+
+  Future<AppUser> uploadAvatar(String filePath) async {
+    final user = await ref.read(authRepositoryProvider).uploadAvatar(filePath);
+    state = AsyncData(user);
+    return user;
+  }
+
+  Future<AppUser> deleteAvatar() async {
+    final user = await ref.read(authRepositoryProvider).deleteAvatar();
+    state = AsyncData(user);
+    return user;
+  }
 
   Future<AppUser> login(String phone, String password) async {
     state = const AsyncLoading();
@@ -93,7 +129,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
   /// anything is erased. The server already drops this device's push tokens
   /// and refresh tokens in the same transaction, so there is no unregister
   /// call — only the local session and cached profile are cleared here.
-  Future<void> deleteAccount({required String password}) async {
+  Future<void> deleteAccount({String? password}) async {
     await ref.read(authRepositoryProvider).deleteAccount(password: password);
     await ref.read(sharedPreferencesProvider).remove(PrefKeys.cachedUser);
     await ref.read(sessionManagerProvider).clear();

@@ -9,6 +9,8 @@ const DECIMAL_12_2_POSITIVE = /^(?=.*[1-9])\d{1,10}(\.\d{1,2})?$/;
 /** Upper bounds for the optional earn limits (see CoinRule.minPurchaseEtb etc.). */
 export const MAX_COINS_PER_TRANSACTION = 1_000_000;
 export const MAX_WALLET_BALANCE = 10_000_000;
+/** Redeem-activation threshold is a balance ceiling, so it shares the wallet bound. */
+export const MAX_REDEEM_ACTIVATION_COINS = 10_000_000;
 
 /** POST /businesses/:businessId/coin-rules */
 export class CreateCoinRuleInput {
@@ -68,6 +70,21 @@ export class CreateCoinRuleInput {
   @Min(1)
   @Max(MAX_WALLET_BALANCE)
   maxWalletBalance?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    example: 1000,
+    description:
+      'Coins a wallet must reach before it can redeem (sticky once reached). 1..' +
+      MAX_REDEEM_ACTIVATION_COINS +
+      ' (empty = no threshold).',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_REDEEM_ACTIVATION_COINS)
+  redeemActivationCoins?: number | null;
 
   @ApiPropertyOptional({ default: true })
   @IsOptional()
@@ -134,6 +151,21 @@ export class UpdateCoinRuleInput {
   @Min(1)
   @Max(MAX_WALLET_BALANCE)
   maxWalletBalance?: number | null;
+
+  @ApiPropertyOptional({
+    type: Number,
+    example: 1000,
+    description:
+      'Coins a wallet must reach before it can redeem (sticky once reached). 1..' +
+      MAX_REDEEM_ACTIVATION_COINS +
+      ' (null = no threshold).',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_REDEEM_ACTIVATION_COINS)
+  redeemActivationCoins?: number | null;
 
   @ApiPropertyOptional()
   @IsOptional()

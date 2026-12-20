@@ -46,7 +46,7 @@ class _RedemptionConfirmScreenState extends ConsumerState<RedemptionConfirmScree
       ref.invalidate(staffShiftControllerProvider);
       context.pushReplacement('/staff/redemption-success', extra: result);
     } on ApiException catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) setState(() => _error = messageForError(context, error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -65,11 +65,38 @@ class _RedemptionConfirmScreenState extends ConsumerState<RedemptionConfirmScree
         value: lookup,
         onRetry: () => ref.invalidate(redemptionLookupProvider(widget.code)),
         builder: (context, data) {
-          final blocked = !online || !data.isPending || data.isExpired;
+          final blocked = !online || !data.isPending || data.isExpired || data.locked;
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
             children: [
+              if (data.locked) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFDECEC),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.lock_outline_rounded, size: 20, color: AppColors.danger),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          l10n.staffRedeemLocked(data.coinsNeeded ?? 0),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.danger,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (!online) ...[
                 OfflineBanner(message: l10n.staffRedeemOfflineTitle),
                 const SizedBox(height: 10),

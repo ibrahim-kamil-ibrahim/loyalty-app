@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsEmail, IsEnum, IsOptional, IsString, Length, MaxLength, ValidateIf } from 'class-validator';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import { Language } from '../../generated/prisma/client.js';
 
@@ -34,8 +35,33 @@ export class UpdateProfileInput {
   @IsEnum(Language)
   language?: Language;
 
-  @ApiPropertyOptional({ example: 'client@example.com' })
+  @ApiPropertyOptional({ example: 'Selam Tesfaye', minLength: 1, maxLength: 80 })
   @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Length(1, 80)
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: 'client@example.com', nullable: true })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsEmail()
-  email?: string;
+  email?: string | null;
+
+  @ApiPropertyOptional({ example: 'Coffee lover in Addis.', maxLength: 160, nullable: true })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString()
+  @MaxLength(160)
+  bio?: string | null;
 }

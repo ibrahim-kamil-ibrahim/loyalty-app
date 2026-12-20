@@ -189,6 +189,8 @@ class RedemptionLookup {
     required this.customerId,
     required this.customerPhone,
     required this.businessId,
+    this.locked = false,
+    this.coinsNeeded,
   });
 
   final String code;
@@ -199,6 +201,8 @@ class RedemptionLookup {
   final String customerId;
   final String customerPhone;
   final String businessId;
+  final bool locked;
+  final int? coinsNeeded;
 
   bool get isPending => status == 'PENDING';
   bool get isExpired => DateTime.now().isAfter(expiresAt);
@@ -212,6 +216,8 @@ class RedemptionLookup {
         customerId: json['customerId'] as String,
         customerPhone: json['customerPhone'] as String,
         businessId: json['businessId'] as String,
+        locked: json['locked'] as bool? ?? false,
+        coinsNeeded: json['coinsNeeded'] as int?,
       );
 }
 
@@ -242,6 +248,38 @@ class RedemptionResult {
       );
 }
 
+class EarnTarget {
+  const EarnTarget({this.clientToken, this.phone})
+      : assert(clientToken != null || phone != null);
+
+  final String? clientToken;
+  final String? phone;
+}
+
+class StaffServiceItem {
+  const StaffServiceItem({
+    required this.id,
+    required this.name,
+    required this.priceCoins,
+    this.description,
+    this.stock,
+  });
+
+  final String id;
+  final String name;
+  final String? description;
+  final int priceCoins;
+  final int? stock;
+
+  factory StaffServiceItem.fromJson(Map<String, dynamic> json) => StaffServiceItem(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        description: json['description'] as String?,
+        priceCoins: json['priceCoins'] as int,
+        stock: json['stock'] as int?,
+      );
+}
+
 class EarnResult {
   const EarnResult({
     required this.transactionId,
@@ -249,6 +287,7 @@ class EarnResult {
     required this.amountEtb,
     required this.balanceAfter,
     this.cappedBy,
+    this.activatedNow = false,
   });
 
   final String transactionId;
@@ -259,12 +298,16 @@ class EarnResult {
   /// Which limit reduced this award (e.g. `maxCoinsPerTransaction`); null = uncapped.
   final String? cappedBy;
 
+  /// True when this earn crossed the business's redeem activation threshold.
+  final bool activatedNow;
+
   factory EarnResult.fromJson(Map<String, dynamic> json) => EarnResult(
         transactionId: json['transactionId'] as String,
         coins: json['coins'] as int,
         amountEtb: json['amountEtb'] as String,
         balanceAfter: json['balanceAfter'] as int,
         cappedBy: json['cappedBy'] as String?,
+        activatedNow: json['activatedNow'] as bool? ?? false,
       );
 }
 
@@ -276,6 +319,7 @@ class EarnOutcome {
     this.coins,
     this.balanceAfter,
     this.cappedBy,
+    this.activatedNow = false,
   });
 
   final bool queued;
@@ -286,12 +330,16 @@ class EarnOutcome {
   /// Set when a limit reduced the award; the success screen says "limit reached".
   final String? cappedBy;
 
+  /// True when this earn unlocked redeeming for the customer's wallet.
+  final bool activatedNow;
+
   factory EarnOutcome.awarded(EarnResult result) => EarnOutcome(
         queued: false,
         amountEtb: result.amountEtb,
         coins: result.coins,
         balanceAfter: result.balanceAfter,
         cappedBy: result.cappedBy,
+        activatedNow: result.activatedNow,
       );
 
   factory EarnOutcome.queued(String amountEtb) =>

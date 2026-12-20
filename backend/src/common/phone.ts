@@ -26,3 +26,15 @@ export function normalizeEthiopianPhone(raw: unknown): string {
 
   return original;
 }
+
+/**
+ * Masks a phone number for display fallback and audit logs so the full number
+ * is not exposed unnecessarily, e.g. `+251911234567` -> `+25191***4567`.
+ */
+export function maskPhone(raw: string): string {
+  const digits = raw.trim();
+  if (digits.length <= 6) return '***';
+  const head = digits.slice(0, Math.min(6, digits.length - 4));
+  const tail = digits.slice(-4);
+  return `${head}***${tail}`;
+}

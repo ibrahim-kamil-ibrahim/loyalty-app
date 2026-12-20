@@ -58,25 +58,65 @@ the **daily limit** — so each setting does one clear job:
 5. **Daily limit per customer** (existing) — caps coins earned per customer per
    Addis-Ababa day; 0 = no limit.
 
-Worked example — `10 ETB = 1 coin`, minimum `50 ETB`, max `100` coins per sale,
-wallet max `500`:
+6. **Redeem activation threshold (coins)** — optional minimum balance a
+   customer must reach before they can redeem for the first time. Earning
+   works normally while locked. Once reached (or manually activated by the
+   owner), the wallet becomes **permanently active** even if the balance later
+   drops to `0` or you raise the threshold.
 
-| Sale | Balance before | Result |
+### Worked example — Cafe X
+
+- **ETB per coin**: `40` (`200 ETB = 5 coins`), **Bonus multiplier**: `1.0`
+- **Minimum purchase**: `40 ETB`
+- **Max coins per transaction**: `50`
+- **Daily limit per customer**: `100`
+- **Coin expiry**: `365` days
+- **Max wallet balance**: `1,000`
+- **Redeem activation threshold**: `200` coins (`= 8,000 ETB` of base purchases)
+
+| Event | Balance before | What happens |
 | --- | --- | --- |
-| 30 ETB | 0 | **Rejected** — below the 50 ETB minimum, no coins. |
-| 250 ETB | 0 | 25 coins (250 ÷ 10). Under every cap. |
-| 1,200 ETB | 0 | 120 → **capped to 100** ("limit reached"). |
-| 100 ETB | 495 | 10 coins, but only 5 wallet room left → awarded 5, balance 500. |
-| 100 ETB | 500 | **Rejected** — wallet is full. |
+| 30 ETB coffee | 0 | **Rejected** — below the `40 ETB` minimum purchase, 0 coins. |
+| 200 ETB lunch | 0 | Earns **5 coins** (`200 ÷ 40`). Wallet stays **Locked** (`5 / 200`). |
+| 4,000 ETB catering | 5 | Raw = 100 coins → **capped to 50** (`maxCoinsPerTransaction`). Balance `55` (50/100 daily limit used). |
+| Second 4,000 ETB bill same day | 55 | Raw = 100 → capped to 50 (`100` daily limit reached). Balance `105`. |
+| Third 4,000 ETB bill same day | 105 | **Rejected** — daily limit (`100`) already reached today. |
+| Next day: 3,800 ETB bill | 105 | Raw = 95 → capped to 50. Balance `155`. |
+| Next day: 2,000 ETB bill | 155 | Earns **50 coins**. Balance `205 ≥ 200` → wallet **unlocks permanently**! |
+| Redeems 205 coins | 205 | Balance drops to `0`, wallet **stays Active** forever. |
+| Balance near cap (980) + 2,000 ETB | 980 | Raw 50 → trimmed to **20 coins** (wallet room = `1,000 - 980`). |
+| Coins unused for 365 days | — | Expired by the daily expiry job; never re-locks an active wallet. |
 
-The Example calculator on the Coin Rules page previews the minimum and the
-per-sale cap for a test amount. Campaign multipliers and the wallet/daily
-limits are applied by the server at earn time.
+> **Threshold caution:** Setting a very high threshold (e.g. `1,000` coins =
+> `40,000 ETB` at 40 ETB/coin) discourages casual customers from ever reaching
+> their first reward. Start modest and **validate with 10–20 real customers
+> first** before locking in a high threshold.
+
+### VPS deployment order (backfill + enforcement)
+
+Deploy the backend enforcement and the database migrations **together** (never
+enforce before the backfill migration runs, because the backfill sets
+`activated_at = now()` on all existing wallets so current customers stay active):
+
+```bash
+# 1. Backup PostgreSQL first
+pg_dump "$DATABASE_URL" -Fc -f "backup-$(date +%F-%H%M).dump"
+
+# 2. Apply migrations (includes activated_at backfill)
+docker compose -f deploy/docker-compose.prod.yml exec backend npx prisma migrate deploy
+
+# 3. Recreate backend with the new image/code
+docker compose -f deploy/docker-compose.prod.yml up -d --build --force-recreate backend
+```
 
 ## Things to remember
 
 - **Coins are yours, not cash.** Customers cannot convert coins to money and
   cannot move coins to another business. Never promise cash for coins.
+- **Phone number is the customer identifier.** Customers may have no name (only
+  a phone number, shown masked as fallback), and customers without the app
+  appear with an **"App not installed"** badge until they claim their account
+  via OTP. You can opt a customer out of SMS alerts from the Customers drawer.
 - **Every change is audited.** Changing a coin rule or deactivating staff is
   recorded with your account and the time.
 - **Redeem only when the customer is present.** Staff scan or type the customer's

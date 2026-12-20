@@ -23,22 +23,26 @@ class AuthRepository {
     return session;
   }
 
-  Future<void> register({
-    required String fullName,
+  Future<void> requestOtp(String phone) =>
+      mapDioErrors(() => _api.requestOtp(phone));
+
+  Future<AuthSession> verifyOtp({
     required String phone,
-    required String password,
+    required String code,
+    required bool acceptedTerms,
     String? language,
-    String? email,
-  }) =>
-      mapDioErrors(
-        () => _api.register(
-          fullName: fullName,
-          phone: phone,
-          password: password,
-          language: language,
-          email: email,
-        ),
-      );
+  }) async {
+    final session = await mapDioErrors(
+      () => _api.verifyOtp(
+        phone: phone,
+        code: code,
+        acceptedTerms: acceptedTerms,
+        language: language,
+      ),
+    );
+    await _cacheUser(session.user);
+    return session;
+  }
 
   Future<AppUser> me() async {
     final user = await mapDioErrors(() => _api.me());
@@ -46,8 +50,38 @@ class AuthRepository {
     return user;
   }
 
+  Future<AppUser> updateProfile({
+    String? fullName,
+    String? email,
+    String? bio,
+    String? language,
+  }) async {
+    final user = await mapDioErrors(
+      () => _api.updateProfile(
+        fullName: fullName,
+        email: email,
+        bio: bio,
+        language: language,
+      ),
+    );
+    await _cacheUser(user);
+    return user;
+  }
+
+  Future<AppUser> uploadAvatar(String filePath) async {
+    final user = await mapDioErrors(() => _api.uploadAvatar(filePath));
+    await _cacheUser(user);
+    return user;
+  }
+
+  Future<AppUser> deleteAvatar() async {
+    final user = await mapDioErrors(() => _api.deleteAvatar());
+    await _cacheUser(user);
+    return user;
+  }
+
   /// Anonymizes the account server-side (POST /me/delete).
-  Future<void> deleteAccount({required String password}) =>
+  Future<void> deleteAccount({String? password}) =>
       mapDioErrors(() => _api.deleteAccount(password: password));
 
   AppUser? cachedUser() {

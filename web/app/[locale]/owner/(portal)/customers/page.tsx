@@ -2,17 +2,25 @@
 
 import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { listBusinessCustomers, listBusinessTransactions, type CustomerWallet } from '@/lib/api/owner';
+import {
+  activateCustomerWallet,
+  listBusinessCustomers,
+  listBusinessTransactions,
+  setCustomerSmsOptOut,
+  type CustomerWallet,
+} from '@/lib/api/owner';
 import { useBusiness } from '@/lib/business/business-provider';
-import { useApi, usePaged } from '@/lib/hooks/use-api';
+import { useAction, useApi, usePaged } from '@/lib/hooks/use-api';
 import { formatDate } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
+import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
 import { DetailRow, Drawer } from '@/components/admin/drawer';
 import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { EmptyBlock } from '@/components/admin/states';
-import { Button, Input } from '@/components/admin/ui';
+import { Toast } from '@/components/admin/toast';
+import { Button, Field, Input } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
 
 export default function Page() {
@@ -37,6 +45,41 @@ function CustomersPage() {
   );
 
   const [selected, setSelected] = useState<CustomerWallet | null>(null);
+  const [activateOpen, setActivateOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+  const action = useAction();
+
+  async function onActivate(): Promise<void> {
+    if (!selected || reason.trim().length < 3) return;
+    let updated: CustomerWallet | null = null;
+    const ok = await action.run(async () => {
+      updated = await activateCustomerWallet(businessId, selected.customer.id, reason.trim());
+    });
+    if (ok && updated) {
+      setSelected(updated);
+      setActivateOpen(false);
+      setReason('');
+      setToast(t('activatedToast'));
+      paged.reload();
+    }
+  }
+
+  async function onToggleSmsOptOut(wallet: CustomerWallet): Promise<void> {
+    let updated: CustomerWallet | null = null;
+    const ok = await action.run(async () => {
+      updated = await setCustomerSmsOptOut(
+        businessId,
+        wallet.customer.id,
+        !wallet.customer.smsOptOut,
+      );
+    });
+    if (ok && updated) {
+      setSelected(updated);
+      setToast(t('smsOptOutToast'));
+      paged.reload();
+    }
+  }
 
   const languageLabel = (language: CustomerWallet['customer']['language']) =>
     tCommon.has(`statuses.${language}`) ? tCommon(`statuses.${language}`) : language;
@@ -47,8 +90,20 @@ function CustomersPage() {
       header: t('phone'),
       render: (wallet) => (
         <div>
-          <p className="font-semibold text-foreground/90">{wallet.customer.phone}</p>
-          <p className="text-xs text-foreground/45">{wallet.customer.email ?? '—'}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="font-semibold text-foreground/90">
+              {wallet.customer.displayName || wallet.customer.phone}
+            </p>
+            {!wallet.customer.claimed ? (
+              <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-300/60 ring-inset">
+                {t('unclaimed')}
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-foreground/45">
+            {wallet.customer.phone}
+            {wallet.customer.email ? ` · ${wallet.customer.email}` : ''}
+          </p>
         </div>
       ),
     },
@@ -66,6 +121,24 @@ function CustomersPage() {
           {wallet.balance} {t('coins')}
         </span>
       ),
+    },
+    {
+      key: 'status',
+      header: t('status'),
+      render: (wallet) => <StatusBadge status={wallet.wallet.activated ? 'ACTIVE' : 'LOCKED'} />,
+    },
+    {
+      key: 'progress',
+      header: t('progress'),
+      render: (wallet) =>
+        wallet.wallet.threshold != null ? (
+          <span className="text-xs text-foreground/70">
+            {wallet.balance} / {wallet.wallet.threshold}
+          </span>
+        ) : (
+          <span className="text-xs text-foreground/45">{t('noThreshold')}</span>
+        ),
+      className: 'hidden sm:table-cell',
     },
     {
       key: 'joined',
@@ -126,7 +199,7 @@ function CustomersPage() {
 
       <Drawer
         open={selected !== null}
-        title={selected?.customer.phone ?? ''}
+        title={selected?.customer.displayName || selected?.customer.phone || ''}
         subtitle={t('detail')}
         onClose={() => setSelected(null)}
       >
@@ -138,17 +211,85 @@ function CustomersPage() {
               </DetailRow>
               <DetailRow label={t('phone')}>{selected.customer.phone}</DetailRow>
               <DetailRow label={t('email')}>{selected.customer.email ?? '—'}</DetailRow>
+              <DetailRow label={t('appStatus')}>
+                {selected.customer.claimed ? (
+                  <span className="text-xs font-medium text-emerald-700">{t('appInstalled')}</span>
+                ) : (
+                  <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-300/60 ring-inset">
+                    {t('unclaimed')}
+                  </span>
+                )}
+              </DetailRow>
+              <DetailRow label={t('smsStatus')}>
+                {selected.customer.smsOptOut ? t('smsOptedOut') : t('smsEnabled')}
+              </DetailRow>
               <DetailRow label={t('language')}>{languageLabel(selected.customer.language)}</DetailRow>
               <DetailRow label={t('balance')}>
                 {selected.balance} {t('coins')}
               </DetailRow>
+              <DetailRow label={t('status')}>
+                <StatusBadge status={selected.wallet.activated ? 'ACTIVE' : 'LOCKED'} />
+              </DetailRow>
+              <DetailRow label={t('progress')}>
+                {selected.wallet.threshold != null
+                  ? `${selected.balance} / ${selected.wallet.threshold}`
+                  : t('noThreshold')}
+              </DetailRow>
               <DetailRow label={t('joined')}>{formatDate(selected.joinedAt)}</DetailRow>
             </dl>
+
+            <div className="flex flex-wrap gap-2">
+              {!selected.wallet.activated ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    action.reset();
+                    setReason('');
+                    setActivateOpen(true);
+                  }}
+                >
+                  {t('activate')}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                disabled={action.busy}
+                onClick={() => void onToggleSmsOptOut(selected)}
+              >
+                {selected.customer.smsOptOut ? t('smsOptIn') : t('smsOptOut')}
+              </Button>
+            </div>
 
             <CustomerHistory customerId={selected.customer.id} />
           </div>
         ) : null}
       </Drawer>
+
+      <ConfirmDialog
+        open={activateOpen}
+        title={t('activateTitle', { phone: selected?.customer.phone ?? '' })}
+        description={t('activateBody')}
+        confirmLabel={t('activate')}
+        busy={action.busy || reason.trim().length < 3}
+        error={action.error}
+        onCancel={() => setActivateOpen(false)}
+        onConfirm={() => void onActivate()}
+      >
+        <Field
+          label={t('activateReason')}
+          error={reason.length > 0 && reason.trim().length < 3 ? t('activateReasonError') : null}
+          htmlFor="activate-reason"
+        >
+          <Input
+            id="activate-reason"
+            value={reason}
+            placeholder={t('activateReasonPlaceholder')}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </Field>
+      </ConfirmDialog>
+
+      <Toast message={toast} onClose={() => setToast(null)} />
     </div>
   );
 }

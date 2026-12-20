@@ -10,6 +10,7 @@ import '../data/staff_repository.dart';
 import '../domain/pending_earn.dart';
 import '../domain/rejected_earn.dart';
 import '../domain/staff_models.dart';
+import '../domain/unlocked_earn.dart';
 
 /// True while the device has any network connection.
 final onlineProvider = StreamProvider<bool>((ref) async* {
@@ -75,8 +76,16 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
       .read(sharedPreferencesProvider)
       .setString(PrefKeys.pendingEarns, jsonEncode(items.map((item) => item.toJson()).toList()));
 
-  Future<void> enqueue({required String clientToken, required String amountEtb}) async {
-    final item = PendingEarn.capture(clientToken: clientToken, amountEtb: amountEtb);
+  Future<void> enqueue({
+    String? clientToken,
+    String? phone,
+    required String amountEtb,
+  }) async {
+    final item = PendingEarn.capture(
+      clientToken: clientToken,
+      phone: phone,
+      amountEtb: amountEtb,
+    );
     state = [...state, item];
     await _persist(state);
   }
@@ -89,11 +98,22 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
     try {
       for (final item in [...state]) {
         try {
-          await ref.read(staffRepositoryProvider).earn(
+          final result = await ref.read(staffRepositoryProvider).earn(
                 clientToken: item.clientToken,
+                phone: item.phone,
                 amountEtb: item.amountEtb,
                 idempotencyKey: item.idempotencyKey,
               );
+          if (result.activatedNow) {
+            await ref.read(unlockedEarnControllerProvider.notifier).record(
+                  UnlockedEarn(
+                    idempotencyKey: item.idempotencyKey,
+                    amountEtb: item.amountEtb,
+                    unlockedAt: DateTime.now(),
+                    clientId: item.clientId,
+                  ),
+                );
+          }
           state = state.where((entry) => entry.idempotencyKey != item.idempotencyKey).toList();
           await _persist(state);
         } on ApiException catch (error) {
@@ -175,6 +195,52 @@ class RejectedEarnController extends Notifier<List<RejectedEarn>> {
 
 final rejectedEarnControllerProvider =
     NotifierProvider<RejectedEarnController, List<RejectedEarn>>(RejectedEarnController.new);
+
+/// Offline earns that crossed the customer's activation threshold upon sync.
+class UnlockedEarnController extends Notifier<List<UnlockedEarn>> {
+  static const _maxItems = 50;
+
+  @override
+  List<UnlockedEarn> build() => _load();
+
+  List<UnlockedEarn> _load() {
+    final raw = ref.read(sharedPreferencesProvider).getString(PrefKeys.unlockedEarns);
+    if (raw == null) return const [];
+    try {
+      return (jsonDecode(raw) as List<dynamic>)
+          .map((row) => UnlockedEarn.fromJson(row as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _persist(List<UnlockedEarn> items) => ref
+      .read(sharedPreferencesProvider)
+      .setString(PrefKeys.unlockedEarns, jsonEncode(items.map((item) => item.toJson()).toList()));
+
+  Future<void> record(UnlockedEarn item) async {
+    final next = [
+      item,
+      ...state.where((entry) => entry.idempotencyKey != item.idempotencyKey),
+    ];
+    state = next.length > _maxItems ? next.sublist(0, _maxItems) : next;
+    await _persist(state);
+  }
+
+  Future<void> acknowledge(String idempotencyKey) async {
+    state = state.where((entry) => entry.idempotencyKey != idempotencyKey).toList();
+    await _persist(state);
+  }
+
+  Future<void> clear() async {
+    state = const [];
+    await _persist(state);
+  }
+}
+
+final unlockedEarnControllerProvider =
+    NotifierProvider<UnlockedEarnController, List<UnlockedEarn>>(UnlockedEarnController.new);
 
 /// Pre-confirm details of a redemption code.
 final redemptionLookupProvider = FutureProvider.family<RedemptionLookup, String>(

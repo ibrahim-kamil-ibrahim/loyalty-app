@@ -17,13 +17,19 @@ reset your password from the Staff page if you forget it.
 ## Award coins (EARN) — target: under 10 seconds
 
 1. Tap **New sale** (or the big scan button).
-2. Scan the customer's QR code, or type their phone number if the camera fails.
+2. Scan the customer's QR code, **or** tap **Enter phone number instead**
+   (works for customers without the app, and works offline too — if the phone
+   is new, an unclaimed account is created on sync and the customer receives a
+   welcome SMS unless they opted out). Note: customers may have no name, so the
+   **phone number is the identifier**.
 3. Enter the **amount in ETB** the customer paid. The app shows the coins they
    will get (including any active campaign multiplier), already reflecting your
    owner's earn limits. If the amount is **below the minimum purchase**, the app
    says so and does **not** award — take a larger sale or explain to the
    customer.
-4. Tap **Award**. Wait for the green check and the sound/vibration. If a limit
+4. Tap **Award**. Wait for the green check and the sound/vibration. If the
+   customer's wallet just reached the business's activation threshold, the
+   screen highlights **"Customer unlocked redeeming!"**. If a limit
    reduced the award, the screen says **"(limit reached)"** — tell the customer
    the coins they actually received. If the server rejects the earn (for example
    the customer's wallet is full or they hit the daily limit), a clear reason is
@@ -41,6 +47,8 @@ Large buttons, little text: the screen is designed for a busy counter.
   coin limit while you were offline), it does **not** disappear: it appears
   under **"Recently rejected"** on the home screen with the amount and the
   reason. Tell the customer, then dismiss it.
+- If a synced offline award unlocked redeeming for a customer, it appears under
+  **"Unlocked by synced earns"** on the home screen.
 - Do **not** uninstall the app or sign out while the badge is showing.
 - Ask the customer to open the app later to see the coins arrive.
 
@@ -49,11 +57,13 @@ Large buttons, little text: the screen is designed for a busy counter.
 Redemption **needs internet** — the app will tell you clearly if it is offline.
 This is deliberate: coins must never be spent twice.
 
-1. The customer requests a service in their app and shows a **short code**
-   (valid for 5 minutes).
-2. In staff mode tap **Redeem**, then scan or type the code.
-3. Check the service name and coin price on screen.
-4. Tap **Confirm**. Coins are deducted only now.
+1. **With the app:** The customer requests a service in their app and shows a
+   **short code** (valid for 5 minutes). Tap **Redeem**, scan or type the code,
+   check the service and wallet status, then tap **Confirm**.
+2. **Customer has no app:** Tap **Redeem → Customer has no app (redeem by phone)**.
+   Enter their phone number, pick the service, and tap **Send confirmation code**
+   (sends a 6-digit SMS OTP to the customer). Ask the customer for the code,
+   enter it, and tap **Confirm redemption**. Coins are deducted only on confirm.
 
 If the code has expired, ask the customer to request a new one.
 

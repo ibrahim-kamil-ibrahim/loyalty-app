@@ -362,6 +362,7 @@
     "no": "No",
     "statuses": {
       "ACTIVE": "Active",
+      "LOCKED": "Locked",
       "PENDING": "Pending",
       "SUSPENDED": "Suspended",
       "USED": "Used",
@@ -504,7 +505,19 @@
       "noLimit": "no limit",
       "calcBelowMin": "Below the minimum purchase — this sale earns no coins.",
       "calcCappedTransaction": "Capped at the max coins per transaction.",
-      "calcWalletNote": "The wallet balance limit applies per customer when coins are earned."
+      "calcWalletNote": "The wallet balance limit applies per customer when coins are earned.",
+      "redeemActivationCoins": "Coins needed before redeeming (activation threshold)",
+      "redeemActivationHint": "Empty = no threshold. Once reached, redeeming stays unlocked permanently.",
+      "activationSpendHelper": "Customer must spend about {etb} ETB to reach this (ignores campaigns and bonus multiplier).",
+      "activationExpiryWarning": "Coins expire after {days} days — customers may lose older coins before reaching the {threshold}-coin threshold.",
+      "maxWalletBelowThreshold": "Max wallet balance must be at least the activation threshold.",
+      "maxCoinsAboveWallet": "Max coins per transaction cannot exceed max wallet balance.",
+      "calcWalletBalance": "Current wallet balance (coins)",
+      "calcEarnedToday": "Already earned today (coins)",
+      "calcCappedWallet": "Capped by the max wallet balance.",
+      "calcWalletFull": "Wallet is already at max balance — this sale earns no coins.",
+      "calcCappedDaily": "Capped by the daily limit per customer.",
+      "calcDailyLimit": "Daily limit reached — this sale earns no coins."
     },
     "services": {
       "title": "Services",
@@ -540,7 +553,14 @@
       "editTitle": "Edit service",
       "createTitle": "New service",
       "description": "Description",
-      "descriptionPlaceholder": "What does the customer get?"
+      "descriptionPlaceholder": "What does the customer get?",
+      "priceHelperTitle": "Price helper (display only)",
+      "priceHelperEtb": "Service value (ETB)",
+      "priceHelperReturn": "Target return (%)",
+      "priceHelperSuggested": "Suggested price: {coins} coins",
+      "priceHelperRefReturn": "Reference return at {coins} coins: {pct}%",
+      "priceHelperUse": "Use {coins}",
+      "priceHelperNoRule": "Create a coin rule to calculate suggested coin prices."
     },
     "staff": {
       "title": "Staff",
@@ -593,7 +613,26 @@
       "emptyBody": "Customers appear here when they join your business.",
       "searchPlaceholder": "Search by phone",
       "recentHistory": "Recent transactions",
-      "coins": "coins"
+      "coins": "coins",
+      "status": "Redeem status",
+      "progress": "Activation",
+      "noThreshold": "No threshold",
+      "activate": "Activate wallet",
+      "activateTitle": "Activate redeeming for {phone}?",
+      "activateBody": "Unlocks redeeming permanently for this customer without adding coins.",
+      "activateReason": "Reason (required)",
+      "activateReasonPlaceholder": "e.g. VIP guest or manual verification",
+      "activateReasonError": "Enter a reason (at least 3 characters).",
+      "activatedToast": "Customer wallet activated.",
+      "unclaimed": "App not installed",
+      "appInstalled": "App installed",
+      "appStatus": "App status",
+      "smsStatus": "SMS alerts",
+      "smsEnabled": "Enabled",
+      "smsOptedOut": "Opted out",
+      "smsOptOut": "Opt out of SMS",
+      "smsOptIn": "Re-enable SMS",
+      "smsOptOutToast": "SMS preference updated."
     },
     "transactions": {
       "title": "Transactions",

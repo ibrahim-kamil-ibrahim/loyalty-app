@@ -7,9 +7,25 @@ services.
 
 1. Open the **Loyalty** app and pick your language (English, አማርኛ, Afaan Oromoo).
 2. Accept the Terms, Privacy Policy and Coin Policy.
-3. New here? Tap **Create account**, enter your full name, phone number and a
-   6-digit password, then confirm the password.
-4. Returning? Enter your phone number and password and tap **Sign in**.
+3. Enter your **phone number** and tap **Send verification code**.
+4. Enter the 6-digit SMS code to sign in — new accounts are created and signed
+   in automatically (no name or password step).
+
+## Optional profile & privacy
+
+In **Profile**, you can optionally add or edit:
+- **Full name** (1–80 characters; businesses see your name or masked phone).
+- **Email** (optional; leave blank and save to remove it).
+- **Bio** (up to 160 characters; **only visible to you**).
+- **Profile picture** (PNG/JPEG/WebP, resized before upload; **only visible to you**).
+
+**Delete account** (`Profile → Delete account`) erases your phone number, full
+name, email, bio, and profile picture from disk, and revokes all sessions. The
+anonymous, pseudonymous coin ledger stays for accounting.
+
+**SIM recycling note:** Your account is tied to your phone number. If you change
+or give up your phone number, delete your account or update your details before
+the telecom carrier reassigns the number.
 
 ## Collect coins
 
@@ -22,10 +38,13 @@ services.
 
 ## Redeem coins
 
-1. Open the business, choose a service (for example "Breakfast for Two").
-2. Tap **Redeem**. You get a **short code** that is valid for **5 minutes**.
-3. Show the code to staff. They confirm it on their phone.
-4. Coins are deducted only after staff confirm. If the code expires, request a
+1. If the business sets an **activation threshold**, your wallet starts locked
+   until you collect enough coins (your wallet card shows your progress). Once
+   unlocked, it stays **Active** permanently even if your balance later drops to `0`.
+2. Open the business, choose a service (for example "Breakfast for Two").
+3. Tap **Redeem**. You get a **short code** that is valid for **5 minutes**.
+4. Show the code to staff. They confirm it on their phone.
+5. Coins are deducted only after staff confirm. If the code expires, request a
    new one.
 
 ## Discover and history
@@ -42,8 +61,9 @@ services.
 - **Coins can expire.** The business sets the expiry period and the app warns
   you before coins are about to expire.
 - **Your data is yours.** You can delete your account from Profile → Delete
-  account. The anonymous coin ledger stays for accounting, as explained in the
-  Coin Policy.
+  account. All optional profile fields (name, email, bio, picture) are erased;
+  the anonymous coin ledger stays for accounting, as explained in the Coin
+  Policy.
 - **Redemption needs internet.** Earning can wait in a queue; spending cannot.
 
 ## Afaan Oromoo gabaabaa

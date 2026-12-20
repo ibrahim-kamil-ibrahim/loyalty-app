@@ -1,6 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -10,8 +14,25 @@ import {
   Post,
   Query,
   Req,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBody,
+  ApiConsumes,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { diskStorage } from 'multer';
+import { apiError } from '../common/api-error.js';
+import {
+  ALLOWED_IMAGE_TYPES,
+  hasImageSignature,
+  MAX_AVATAR_BYTES,
+  UPLOADS_DIR,
+} from '../uploads.js';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { SkipTenant } from '../common/decorators/skip-tenant.decorator.js';
@@ -99,11 +120,68 @@ export class ClientAppController {
 
   @Patch('profile')
   @Roles(Role.CLIENT)
-  @ApiOkResponse({ type: UserResponse, description: 'Language / email updated.' })
+  @ApiOkResponse({ type: UserResponse, description: 'Profile updated.' })
   updateProfile(
     @Req() request: AuthenticatedRequest,
     @Body() input: UpdateProfileInput,
   ) {
     return this.client.updateProfile(requireUser(request), input);
+  }
+
+  @Post('profile/avatar')
+  @Roles(Role.CLIENT)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: UPLOADS_DIR,
+        filename: (_request, file, callback) => {
+          callback(null, `${randomUUID()}${ALLOWED_IMAGE_TYPES[file.mimetype]}`);
+        },
+      }),
+      limits: { fileSize: MAX_AVATAR_BYTES },
+      fileFilter: (_request, file, callback) => {
+        if (!ALLOWED_IMAGE_TYPES[file.mimetype]) {
+          callback(new BadRequestException('Only PNG, JPEG or WebP images are allowed.'), false);
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOkResponse({ type: UserResponse, description: 'avatarUrl updated to /uploads/<file>.' })
+  async uploadAvatar(
+    @Req() request: AuthenticatedRequest,
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    if (!file) throw apiError(400, 'FILE_REQUIRED', 'Attach an image in the "file" field.');
+
+    const valid = await hasImageSignature(file.path, file.mimetype);
+    if (!valid) {
+      await unlink(file.path).catch(() => undefined);
+      throw apiError(
+        400,
+        'INVALID_IMAGE',
+        'The file is not a valid PNG, JPEG or WebP image.',
+      );
+    }
+
+    return this.client.setAvatar(requireUser(request), `/uploads/${file.filename}`);
+  }
+
+  @Delete('profile/avatar')
+  @Roles(Role.CLIENT)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ type: UserResponse, description: 'Avatar removed.' })
+  deleteAvatar(@Req() request: AuthenticatedRequest) {
+    return this.client.deleteAvatar(requireUser(request));
   }
 }

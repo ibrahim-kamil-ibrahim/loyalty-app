@@ -173,46 +173,94 @@ class BusinessDetailScreen extends ConsumerWidget {
           // My coins here, or join
           if (wallet != null)
             HeroPanel(
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.businessMyCoins,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.7),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '${wallet.balance}',
-                              style: theme.textTheme.headlineMedium?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                l10n.walletCoins,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: Colors.white.withValues(alpha: 0.6),
+                            Row(
+                              children: [
+                                Text(
+                                  l10n.businessMyCoins,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                  ),
                                 ),
-                              ),
+                                if (!wallet.isLocked && wallet.threshold != null) ...[
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding:
+                                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.success.withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      l10n.walletStatusActive,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  '${wallet.balance}',
+                                  style: theme.textTheme.headlineMedium?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Text(
+                                    l10n.walletCoins,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: Colors.white.withValues(alpha: 0.6),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      ),
+                      const Icon(Icons.monetization_on_rounded,
+                          color: AppColors.gold, size: 44),
+                    ],
                   ),
-                  const Icon(Icons.monetization_on_rounded,
-                      color: AppColors.gold, size: 44),
+                  if (wallet.isLocked) ...[
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: (wallet.balance / wallet.threshold!).clamp(0.0, 1.0),
+                        minHeight: 7,
+                        backgroundColor: Colors.white.withValues(alpha: 0.16),
+                        color: AppColors.gold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      l10n.walletUnlockProgress(wallet.balance, wallet.threshold!),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             )
@@ -251,6 +299,33 @@ class BusinessDetailScreen extends ConsumerWidget {
               fontWeight: FontWeight.w800,
             ),
           ),
+          if (wallet != null && wallet.isLocked) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.goldSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFF6B4C00)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.redeemLockedExplanation(wallet.remainingToActivate),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF6B4C00),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           AsyncView<List<Service>>(
             value: services,
@@ -323,7 +398,7 @@ class BusinessDetailScreen extends ConsumerWidget {
                           SizedBox(
                             width: 110,
                             child: FilledButton.tonal(
-                              onPressed: wallet == null || service.outOfStock
+                              onPressed: wallet == null || wallet.isLocked || service.outOfStock
                                   ? null
                                   : () => context.push('/redeem', extra: service),
                               child: Text(l10n.redeemService),

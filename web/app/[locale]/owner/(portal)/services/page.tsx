@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import {
   createService,
   deleteService,
+  listCoinRules,
   listServices,
   updateService,
   uploadServiceImage,
@@ -12,7 +13,7 @@ import {
 } from '@/lib/api/owner';
 import { API_URL } from '@/lib/api/client';
 import { useBusiness } from '@/lib/business/business-provider';
-import { useAction, usePaged } from '@/lib/hooks/use-api';
+import { useAction, useApi, usePaged } from '@/lib/hooks/use-api';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
@@ -43,6 +44,8 @@ function ServicesPage() {
     (cursor) => listServices(businessId, { search: search || undefined, cursor, limit: 10 }),
     `${businessId}|${search}`,
   );
+  const rules = useApi(() => listCoinRules(businessId), businessId);
+  const etbPerCoin = rules.data?.[0]?.etbPerCoin ?? null;
 
   const [editing, setEditing] = useState<Service | 'new' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Service | null>(null);
@@ -211,6 +214,7 @@ function ServicesPage() {
         <ServiceForm
           key={editing === 'new' || editing === null ? 'new' : editing.id}
           service={editing === 'new' ? null : editing}
+          etbPerCoin={etbPerCoin}
           onSaved={(message) => {
             setToast(message);
             setEditing(null);
@@ -238,9 +242,11 @@ function ServicesPage() {
 
 function ServiceForm({
   service,
+  etbPerCoin,
   onSaved,
 }: {
   service: Service | null;
+  etbPerCoin: string | null;
   onSaved: (message: string) => void;
 }) {
   const t = useTranslations('owner.services');
@@ -257,6 +263,21 @@ function ServiceForm({
   });
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [helperEtb, setHelperEtb] = useState('');
+  const [helperReturnPct, setHelperReturnPct] = useState('10');
+
+  const rate = etbPerCoin ? Number(etbPerCoin) : null;
+  const serviceEtbNum = Number(helperEtb);
+  const returnPctNum = Number(helperReturnPct);
+  const suggestedCoins =
+    rate && rate > 0 && Number.isFinite(serviceEtbNum) && serviceEtbNum > 0 && Number.isFinite(returnPctNum) && returnPctNum > 0
+      ? Math.max(1, Math.ceil(serviceEtbNum / ((returnPctNum / 100) * rate)))
+      : null;
+  const currentPriceNum = Number(form.priceCoins);
+  const refReturnPct =
+    rate && rate > 0 && Number.isFinite(serviceEtbNum) && serviceEtbNum > 0 && Number.isFinite(currentPriceNum) && currentPriceNum > 0
+      ? ((serviceEtbNum / (currentPriceNum * rate)) * 100).toFixed(1)
+      : null;
 
   const errors = {
     name: form.name.trim().length < 2 ? tCommon('empty') : null,
@@ -338,6 +359,56 @@ function ServiceForm({
             onChange={(event) => setForm({ ...form, stock: event.target.value })}
           />
         </Field>
+      </div>
+
+      <div className="rounded-xl border border-brand/10 bg-brand-soft/30 p-3">
+        <p className="text-xs font-semibold tracking-wider text-foreground/60 uppercase">
+          {t('priceHelperTitle')}
+        </p>
+        {rate && rate > 0 ? (
+          <div className="mt-2 flex flex-col gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <Field label={t('priceHelperEtb')} htmlFor="helper-etb">
+                <Input
+                  id="helper-etb"
+                  inputMode="decimal"
+                  placeholder="30"
+                  value={helperEtb}
+                  onChange={(event) => setHelperEtb(event.target.value)}
+                />
+              </Field>
+              <Field label={t('priceHelperReturn')} htmlFor="helper-return">
+                <Input
+                  id="helper-return"
+                  inputMode="decimal"
+                  placeholder="10"
+                  value={helperReturnPct}
+                  onChange={(event) => setHelperReturnPct(event.target.value)}
+                />
+              </Field>
+            </div>
+            {suggestedCoins !== null ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-foreground/75">
+                <span>{t('priceHelperSuggested', { coins: suggestedCoins })}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setForm({ ...form, priceCoins: String(suggestedCoins) })}
+                >
+                  {t('priceHelperUse', { coins: suggestedCoins })}
+                </Button>
+              </div>
+            ) : null}
+            {refReturnPct !== null ? (
+              <p className="text-xs text-foreground/55">
+                {t('priceHelperRefReturn', { coins: currentPriceNum, pct: refReturnPct })}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <p className="mt-1 text-xs text-foreground/50">{t('priceHelperNoRule')}</p>
+        )}
       </div>
 
       <Field label={t('status')} htmlFor="service-status">

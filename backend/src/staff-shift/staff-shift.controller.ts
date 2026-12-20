@@ -37,4 +37,11 @@ export class StaffShiftController {
   ): Promise<RedemptionLookupResponse> {
     return this.staffShift.lookupRedemption(requireUser(request), query.code);
   }
+
+  @Get('services')
+  @Roles(Role.STAFF)
+  @ApiOkResponse({ description: 'Active services for the staff member’s business.' })
+  services(@Req() request: AuthenticatedRequest) {
+    return this.staffShift.services(requireUser(request));
+  }
 }

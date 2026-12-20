@@ -1,13 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { auditData } from '../audit/audit.service.js';
+import { OtpService } from '../auth/otp.service.js';
 import { apiError } from '../common/api-error.js';
 import type { AuthUser } from '../common/auth.types.js';
+import { maskPhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.service.js';
 import type {
+  PhoneRedemptionOtpResponse,
   RedemptionConfirmResponse,
   RedemptionRequestResponse,
 } from './dto/coin-engine.responses.js';
-import type { RedemptionConfirmInput, RedemptionRequestInput } from './dto/redemption.input.js';
+import type {
+  PhoneRedemptionConfirmInput,
+  PhoneRedemptionRequestInput,
+  RedemptionConfirmInput,
+  RedemptionRequestInput,
+} from './dto/redemption.input.js';
 import { isUniqueViolation, uniqueViolationTarget } from './prisma-errors.js';
 import { generateRedemptionCode } from './redemption-code.js';
 import { requireStaffBinding } from './staff-binding.js';
@@ -48,6 +57,8 @@ export class RedemptionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly push: PushService,
+    @Optional() private readonly otp?: OtpService,
+    @Optional() private readonly sms?: SmsService,
   ) {}
 
   async request(
@@ -68,13 +79,56 @@ export class RedemptionService {
     const existing = await this.findByKey(service.businessId, input.idempotencyKey);
     if (existing) return this.replayRequest(existing, user.sub, service.name);
 
-    const wallet = await this.prisma.coinWallet.findUnique({
-      where: {
-        customerId_businessId: { customerId: user.sub, businessId: service.businessId },
-      },
-      select: { balance: true },
-    });
+    const [wallet, rule] = await Promise.all([
+      this.prisma.coinWallet.findUnique({
+        where: {
+          customerId_businessId: { customerId: user.sub, businessId: service.businessId },
+        },
+        select: { balance: true, activatedAt: true },
+      }),
+      this.prisma.coinRule.findUnique({
+        where: { businessId: service.businessId },
+        select: { redeemActivationCoins: true },
+      }),
+    ]);
     const balance = wallet?.balance ?? 0;
+
+    if (rule?.redeemActivationCoins != null && wallet?.activatedAt == null) {
+      const threshold = rule.redeemActivationCoins;
+      if (balance < threshold) {
+        throw apiError(
+          422,
+          'REDEEM_WALLET_LOCKED',
+          'Reach the coin threshold before redeeming at this business.',
+          { coinsNeeded: threshold - balance, balance, threshold },
+        );
+      }
+
+      // Threshold was lowered below this customer's existing balance: activate now.
+      const activatedAt = new Date();
+      const activated = await this.prisma.coinWallet.updateMany({
+        where: { customerId: user.sub, businessId: service.businessId, activatedAt: null },
+        data: { activatedAt },
+      });
+      if (activated.count === 1) {
+        await this.prisma.auditLog.create({
+          data: auditData({
+            actorId: user.sub,
+            action: 'wallet.activated',
+            entity: 'customer',
+            entityId: user.sub,
+            metadata: {
+              businessId: service.businessId,
+              customerId: user.sub,
+              trigger: 'threshold_check_on_redeem_request',
+              threshold,
+              balance,
+              activatedAt: activatedAt.toISOString(),
+            },
+          }),
+        });
+      }
+    }
 
     if (balance < service.priceCoins) {
       throw apiError(422, 'INSUFFICIENT_BALANCE', 'Not enough coins for this service.');
@@ -156,6 +210,62 @@ export class RedemptionService {
 
     try {
       outcome = await this.prisma.$transaction(async (tx) => {
+        const rule = await tx.coinRule.findUnique({
+          where: { businessId: binding.businessId },
+          select: { redeemActivationCoins: true },
+        });
+        if (rule?.redeemActivationCoins != null) {
+          const threshold = rule.redeemActivationCoins;
+          const walletCheck = await tx.coinWallet.findUnique({
+            where: {
+              customerId_businessId: {
+                customerId: redemption.customerId,
+                businessId: binding.businessId,
+              },
+            },
+            select: { balance: true, activatedAt: true },
+          });
+          if (walletCheck?.activatedAt == null) {
+            const currentBalance = walletCheck?.balance ?? 0;
+            if (currentBalance < threshold) {
+              throw apiError(
+                422,
+                'REDEEM_WALLET_LOCKED',
+                'Reach the coin threshold before redeeming at this business.',
+                { coinsNeeded: threshold - currentBalance, balance: currentBalance, threshold },
+              );
+            }
+
+            const activated = await tx.coinWallet.updateMany({
+              where: {
+                customerId: redemption.customerId,
+                businessId: binding.businessId,
+                activatedAt: null,
+              },
+              data: { activatedAt: now },
+            });
+            if (activated.count === 1) {
+              await tx.auditLog.create({
+                data: auditData({
+                  actorId: binding.staffUserId,
+                  action: 'wallet.activated',
+                  entity: 'customer',
+                  entityId: redemption.customerId,
+                  metadata: {
+                    businessId: binding.businessId,
+                    customerId: redemption.customerId,
+                    trigger: 'threshold_check_on_redeem_confirm',
+                    threshold,
+                    balance: currentBalance,
+                    redemptionId: redemption.id,
+                    activatedAt: now.toISOString(),
+                  },
+                }),
+              });
+            }
+          }
+        }
+
         // Single-use: only one transaction can move PENDING -> USED.
         const claimed = await tx.redemption.updateMany({
           where: { id: redemption.id, status: 'PENDING', expiresAt: { gt: now } },
@@ -313,6 +423,291 @@ export class RedemptionService {
       }
     }
     throw new Error('could not allocate a unique redemption code');
+  }
+
+  /**
+   * POST /staff/redemptions/phone-request — sends a 6-digit OTP to an
+   * app-less/unclaimed customer who has a wallet at this business.
+   */
+  async requestPhoneRedemption(
+    user: AuthUser,
+    input: PhoneRedemptionRequestInput,
+  ): Promise<PhoneRedemptionOtpResponse> {
+    const binding = await requireStaffBinding(this.prisma, user);
+    if (!this.otp) throw new Error('OtpService is not configured.');
+
+    const [service, customer] = await Promise.all([
+      this.prisma.service.findFirst({
+        where: { id: input.serviceId, businessId: binding.businessId, status: 'ACTIVE' },
+      }),
+      this.prisma.user.findUnique({
+        where: { phone: input.phone },
+        select: { id: true, role: true, status: true },
+      }),
+    ]);
+
+    if (!service) throw apiError(404, 'SERVICE_NOT_FOUND', 'Service not found.');
+    if (!customer || customer.role !== 'CLIENT') {
+      throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
+    }
+    if (customer.status !== 'ACTIVE') {
+      throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+    }
+
+    const [wallet, rule] = await Promise.all([
+      this.prisma.coinWallet.findUnique({
+        where: {
+          customerId_businessId: { customerId: customer.id, businessId: binding.businessId },
+        },
+        select: { balance: true, activatedAt: true },
+      }),
+      this.prisma.coinRule.findUnique({
+        where: { businessId: binding.businessId },
+        select: { redeemActivationCoins: true },
+      }),
+    ]);
+
+    if (!wallet) {
+      throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
+    }
+
+    if (rule?.redeemActivationCoins != null && wallet.activatedAt == null) {
+      const threshold = rule.redeemActivationCoins;
+      if (wallet.balance < threshold) {
+        throw apiError(
+          422,
+          'REDEEM_WALLET_LOCKED',
+          'Reach the coin threshold before redeeming at this business.',
+          { coinsNeeded: threshold - wallet.balance, balance: wallet.balance, threshold },
+        );
+      }
+      const activatedAt = new Date();
+      await this.prisma.coinWallet.updateMany({
+        where: { customerId: customer.id, businessId: binding.businessId, activatedAt: null },
+        data: { activatedAt },
+      });
+    }
+
+    if (wallet.balance < service.priceCoins) {
+      throw apiError(
+        422,
+        'INSUFFICIENT_COINS',
+        `Customer needs ${service.priceCoins} coins (balance is ${wallet.balance}).`,
+      );
+    }
+
+    if (service.stock !== null && service.stock <= 0) {
+      throw apiError(422, 'SERVICE_OUT_OF_STOCK', 'This service is out of stock.');
+    }
+
+    await this.otp.requestRedeemOtp(input.phone);
+
+    await this.prisma.auditLog.create({
+      data: auditData({
+        actorId: binding.staffUserId,
+        action: 'redemption.phone_otp_requested',
+        entity: 'service',
+        entityId: service.id,
+        metadata: {
+          businessId: binding.businessId,
+          customerId: customer.id,
+          phone: maskPhone(input.phone),
+        },
+      }),
+    });
+
+    return { sent: true, expiresInSeconds: this.otp.ttlSeconds };
+  }
+
+  /**
+   * POST /staff/redemptions/phone-confirm — verifies the SMS OTP and atomically
+   * debits coins + decrements stock + appends the REDEEM ledger row.
+   */
+  async confirmPhoneRedemption(
+    user: AuthUser,
+    input: PhoneRedemptionConfirmInput,
+  ): Promise<RedemptionConfirmResponse> {
+    const binding = await requireStaffBinding(this.prisma, user);
+    if (!this.otp) throw new Error('OtpService is not configured.');
+
+    const prior = await this.prisma.transaction.findUnique({
+      where: {
+        businessId_idempotencyKey: {
+          businessId: binding.businessId,
+          idempotencyKey: input.idempotencyKey,
+        },
+      },
+      select: { id: true, coins: true, referenceId: true, createdAt: true, customerId: true },
+    });
+    if (prior && prior.referenceId) {
+      const existingRedemption = await this.prisma.redemption.findUnique({
+        where: { id: prior.referenceId },
+        include: { service: { select: { name: true } } },
+      });
+      if (existingRedemption) {
+        return this.replayConfirm(prior, existingRedemption, binding.businessId);
+      }
+    }
+
+    const [service, customer] = await Promise.all([
+      this.prisma.service.findFirst({
+        where: { id: input.serviceId, businessId: binding.businessId, status: 'ACTIVE' },
+      }),
+      this.prisma.user.findUnique({
+        where: { phone: input.phone },
+        select: { id: true, role: true, status: true, smsOptOut: true, claimedAt: true },
+      }),
+    ]);
+
+    if (!service) throw apiError(404, 'SERVICE_NOT_FOUND', 'Service not found.');
+    if (!customer || customer.role !== 'CLIENT') {
+      throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
+    }
+    if (customer.status !== 'ACTIVE') {
+      throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+    }
+
+    await this.otp.verify(input.phone, input.code, 'REDEEM');
+
+    const now = new Date();
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const [wallet, rule] = await Promise.all([
+        tx.coinWallet.findUnique({
+          where: {
+            customerId_businessId: { customerId: customer.id, businessId: binding.businessId },
+          },
+          select: { balance: true, activatedAt: true },
+        }),
+        tx.coinRule.findUnique({
+          where: { businessId: binding.businessId },
+          select: { redeemActivationCoins: true },
+        }),
+      ]);
+
+      if (!wallet) {
+        throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
+      }
+
+      if (rule?.redeemActivationCoins != null && wallet.activatedAt == null) {
+        const threshold = rule.redeemActivationCoins;
+        if (wallet.balance < threshold) {
+          throw apiError(
+            422,
+            'REDEEM_WALLET_LOCKED',
+            'Reach the coin threshold before redeeming at this business.',
+            { coinsNeeded: threshold - wallet.balance, balance: wallet.balance, threshold },
+          );
+        }
+        await tx.coinWallet.updateMany({
+          where: { customerId: customer.id, businessId: binding.businessId, activatedAt: null },
+          data: { activatedAt: now },
+        });
+      }
+
+      const debited = await tx.coinWallet.updateMany({
+        where: {
+          customerId: customer.id,
+          businessId: binding.businessId,
+          balance: { gte: service.priceCoins },
+        },
+        data: { balance: { decrement: service.priceCoins } },
+      });
+      if (debited.count !== 1) {
+        throw apiError(
+          422,
+          'INSUFFICIENT_COINS',
+          `Customer no longer has ${service.priceCoins} coins.`,
+        );
+      }
+
+      if (service.stock !== null) {
+        const decremented = await tx.service.updateMany({
+          where: { id: service.id, stock: { gt: 0 } },
+          data: { stock: { decrement: 1 } },
+        });
+        if (decremented.count !== 1) {
+          throw apiError(422, 'SERVICE_OUT_OF_STOCK', 'This service is out of stock.');
+        }
+      }
+
+      const redemption = await tx.redemption.create({
+        data: {
+          customerId: customer.id,
+          businessId: binding.businessId,
+          serviceId: service.id,
+          staffId: binding.staffUserId,
+          code: generateRedemptionCode(),
+          priceCoins: service.priceCoins,
+          status: 'USED',
+          expiresAt: now,
+          usedAt: now,
+        },
+      });
+
+      const transaction = await tx.transaction.create({
+        data: {
+          type: 'REDEEM',
+          customerId: customer.id,
+          businessId: binding.businessId,
+          staffId: binding.staffUserId,
+          coins: -service.priceCoins,
+          referenceId: redemption.id,
+          idempotencyKey: input.idempotencyKey,
+        },
+      });
+
+      const after = await tx.coinWallet.findUniqueOrThrow({
+        where: {
+          customerId_businessId: { customerId: customer.id, businessId: binding.businessId },
+        },
+        select: { balance: true },
+      });
+
+      await tx.auditLog.create({
+        data: auditData({
+          actorId: binding.staffUserId,
+          action: 'redemption.used',
+          entity: 'redemption',
+          entityId: redemption.id,
+          metadata: {
+            businessId: binding.businessId,
+            customerId: customer.id,
+            serviceId: service.id,
+            coins: service.priceCoins,
+            method: 'phone_otp',
+            phone: maskPhone(input.phone),
+          },
+        }),
+      });
+
+      return {
+        redemptionId: redemption.id,
+        transactionId: transaction.id,
+        balanceAfter: after.balance,
+      };
+    });
+
+    void this.push.notifyUser(customer.id, {
+      title: 'Service redeemed',
+      body: `${service.name} (-${service.priceCoins} coins)`,
+      data: { type: 'redemption_used', businessId: binding.businessId },
+    });
+
+    if (this.sms && !customer.smsOptOut && customer.claimedAt == null) {
+      void this.sms.sendSMS(
+        input.phone,
+        `Redeemed ${service.name} (-${service.priceCoins} coins). Remaining balance: ${outcome.balanceAfter} coins.`,
+      );
+    }
+
+    return {
+      redemptionId: outcome.redemptionId,
+      transactionId: outcome.transactionId,
+      coins: -service.priceCoins,
+      serviceName: service.name,
+      balanceAfter: outcome.balanceAfter,
+      confirmedAt: now.toISOString(),
+    };
   }
 
   private async replayRequest(

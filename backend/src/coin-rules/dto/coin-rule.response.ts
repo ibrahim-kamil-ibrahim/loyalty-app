@@ -29,6 +29,13 @@ export class CoinRuleResponse {
     nullable: true,
   })
   maxWalletBalance!: number | null;
+  @ApiPropertyOptional({
+    type: Number,
+    example: 1000,
+    description: 'Coins a wallet must reach before it can redeem (sticky); null = no threshold.',
+    nullable: true,
+  })
+  redeemActivationCoins!: number | null;
   @ApiProperty() active!: boolean;
   @ApiProperty() createdAt!: string;
 }
@@ -43,6 +50,7 @@ export function coinRuleLimitSnapshot(rule: CoinRule) {
     minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
     maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
     maxWalletBalance: rule.maxWalletBalance,
+    redeemActivationCoins: rule.redeemActivationCoins,
   };
 }
 
@@ -57,6 +65,7 @@ export function toCoinRuleResponse(rule: CoinRule): CoinRuleResponse {
     minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
     maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
     maxWalletBalance: rule.maxWalletBalance,
+    redeemActivationCoins: rule.redeemActivationCoins,
     active: rule.active,
     createdAt: rule.createdAt.toISOString(),
   };

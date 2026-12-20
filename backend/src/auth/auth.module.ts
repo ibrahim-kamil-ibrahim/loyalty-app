@@ -46,6 +46,6 @@ import { TokenService } from './token.service.js';
       },
     },
   ],
-  exports: [TokenService],
+  exports: [TokenService, OtpService],
 })
 export class AuthModule {}

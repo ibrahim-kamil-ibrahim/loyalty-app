@@ -47,7 +47,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: TokenResponse })
   verifyOtp(@Body() input: VerifyOtpInput): Promise<TokenResponse> {
-    return this.auth.verifyOtp(input.phone, input.code);
+    return this.auth.verifyOtp(input.phone, input.code, input.acceptedTerms, input.language);
   }
 
   @Post('login')

@@ -1,7 +1,8 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { Matches } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, Matches } from 'class-validator';
 import { normalizeEthiopianPhone } from '../../common/phone.js';
+import { Language } from '../../generated/prisma/client.js';
 
 /** POST /auth/otp/verify — exchange a valid code for a token pair. */
 export class VerifyOtpInput {
@@ -15,4 +16,17 @@ export class VerifyOtpInput {
   @ApiProperty({ example: '483921', description: 'Six-digit code from the SMS.' })
   @Matches(/^\d{6}$/, { message: 'code must be exactly 6 digits' })
   code!: string;
+
+  @ApiPropertyOptional({
+    description: 'Required true when creating or claiming a CLIENT account.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  acceptedTerms?: boolean;
+
+  @ApiPropertyOptional({ enum: Language, description: 'Preferred language for new accounts.' })
+  @IsOptional()
+  @IsEnum(Language)
+  language?: Language;
 }

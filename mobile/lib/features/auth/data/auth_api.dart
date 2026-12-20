@@ -34,23 +34,33 @@ class AuthApi {
     );
   }
 
-  /// Self-service client sign-up (the API always creates a CLIENT).
-  Future<void> register({
-    required String fullName,
+  /// Request a 6-digit login/signup OTP for `phone`.
+  Future<void> requestOtp(String phone) async {
+    await _dio.post<void>('/api/v1/auth/otp/request', data: {'phone': phone});
+  }
+
+  /// Verify a 6-digit OTP; creates or claims a CLIENT account if needed.
+  Future<AuthSession> verifyOtp({
     required String phone,
-    required String password,
+    required String code,
+    required bool acceptedTerms,
     String? language,
-    String? email,
   }) async {
-    await _dio.post<void>('/api/v1/auth/register', data: {
-      'fullName': fullName,
-      'phone': phone,
-      'password': password,
-      'language': ?language,
-      // Optional: omitted entirely when blank so the API treats it as absent.
-      'email': ?email,
-      'acceptedTerms': true,
-    });
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/otp/verify',
+      data: {
+        'phone': phone,
+        'code': code,
+        'acceptedTerms': acceptedTerms,
+        'language': ?language,
+      },
+    );
+    final data = response.data!;
+    return AuthSession(
+      accessToken: data['accessToken'] as String,
+      refreshToken: data['refreshToken'] as String,
+      user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+    );
   }
 
   Future<AppUser> me() async {
@@ -58,12 +68,49 @@ class AuthApi {
     return AppUser.fromJson(response.data!);
   }
 
+  Future<AppUser> updateProfile({
+    String? fullName,
+    String? email,
+    String? bio,
+    String? language,
+  }) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/client/profile',
+      data: {
+        'fullName': ?fullName,
+        'email': ?email,
+        'bio': ?bio,
+        'language': ?language,
+      },
+    );
+    return AppUser.fromJson(response.data!);
+  }
+
+  Future<AppUser> uploadAvatar(String filePath) async {
+    final form = FormData.fromMap({
+      'file': await MultipartFile.fromFile(filePath),
+    });
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/client/profile/avatar',
+      data: form,
+    );
+    return AppUser.fromJson(response.data!);
+  }
+
+  Future<AppUser> deleteAvatar() async {
+    final response = await _dio.delete<Map<String, dynamic>>('/api/v1/client/profile/avatar');
+    return AppUser.fromJson(response.data!);
+  }
+
   /// Anonymize the signed-in account: personal data erased, sessions revoked,
-  /// pseudonymous ledger retained. The password re-proves ownership.
-  Future<void> deleteAccount({required String password}) async {
+  /// pseudonymous ledger retained. Password is required only for password accounts.
+  Future<void> deleteAccount({String? password}) async {
     await _dio.post<void>(
       '/api/v1/me/delete',
-      data: {'confirmation': 'DELETE', 'password': password},
+      data: {
+        'confirmation': 'DELETE',
+        if (password != null && password.isNotEmpty) 'password': password,
+      },
     );
   }
 }

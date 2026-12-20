@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/config/app_env.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/brand.dart';
@@ -44,11 +45,24 @@ class HomeScreen extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
           children: [
-            Text(
-              '${l10n.homeGreeting}${user == null ? '' : ' 👋'}',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: AppColors.ink.withValues(alpha: 0.6),
-              ),
+            Row(
+              children: [
+                _UserAvatar(
+                  avatarUrl: user?.avatarUrl,
+                  fullName: user?.fullName,
+                  phone: user?.phone,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _greetingText(l10n, user?.fullName, user == null),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.7),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 14),
             HeroPanel(
@@ -163,67 +177,119 @@ class _WalletCard extends StatelessWidget {
 
     return AppCard(
       onTap: () => context.push('/business/${wallet.businessId}'),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 48,
-            height: 48,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.navy,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              wallet.businessName.isEmpty ? '?' : wallet.businessName.substring(0, 1).toUpperCase(),
-              style: const TextStyle(
-                color: AppColors.gold,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  wallet.businessName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.navy,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  l10n.walletJoined(_shortDate(wallet.joinedAt)),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.45),
+                child: Text(
+                  wallet.businessName.isEmpty
+                      ? '?'
+                      : wallet.businessName.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(
+                    color: AppColors.gold,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '${wallet.balance}',
-                style: theme.textTheme.titleLarge?.copyWith(
-                  color: AppColors.navy,
-                  fontWeight: FontWeight.w800,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            wallet.businessName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        if (!wallet.isLocked && wallet.threshold != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.success.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              l10n.walletStatusActive,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.success,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      l10n.walletJoined(_shortDate(wallet.joinedAt)),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: AppColors.ink.withValues(alpha: 0.45),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              Text(
-                l10n.walletCoins,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: AppColors.ink.withValues(alpha: 0.45),
-                ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    '${wallet.balance}',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: AppColors.navy,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    l10n.walletCoins,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.45),
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, color: AppColors.navy.withValues(alpha: 0.3)),
             ],
           ),
-          const SizedBox(width: 4),
-          Icon(Icons.chevron_right_rounded, color: AppColors.navy.withValues(alpha: 0.3)),
+          if (wallet.isLocked) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: (wallet.balance / wallet.threshold!).clamp(0.0, 1.0),
+                minHeight: 7,
+                backgroundColor: AppColors.navy.withValues(alpha: 0.08),
+                color: AppColors.gold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              l10n.walletUnlockProgress(wallet.balance, wallet.threshold!),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppColors.ink.withValues(alpha: 0.65),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -263,6 +329,50 @@ class _OfflineBanner extends StatelessWidget {
           ),
           TextButton(onPressed: onRetry, child: Text(retryLabel)),
         ],
+      ),
+    );
+  }
+}
+
+String _greetingText(AppLocalizations l10n, String? fullName, bool isSignedOut) {
+  final trimmed = fullName?.trim();
+  if (trimmed != null && trimmed.isNotEmpty) {
+    return '${l10n.homeGreetingNamed(trimmed)} 👋';
+  }
+  return '${l10n.homeGreeting}${isSignedOut ? '' : ' 👋'}';
+}
+
+class _UserAvatar extends StatelessWidget {
+  const _UserAvatar({this.avatarUrl, this.fullName, this.phone});
+
+  final String? avatarUrl;
+  final String? fullName;
+  final String? phone;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = fullName?.trim();
+    final initial = (trimmed != null && trimmed.isNotEmpty ? trimmed : (phone ?? '?'))
+        .substring(0, 1)
+        .toUpperCase();
+    final resolved = avatarUrl != null && avatarUrl!.isNotEmpty
+        ? (avatarUrl!.startsWith('http') ? avatarUrl! : '${AppEnv.apiBaseUrl}$avatarUrl')
+        : null;
+
+    if (resolved != null) {
+      return CircleAvatar(
+        radius: 16,
+        backgroundColor: AppColors.navy,
+        backgroundImage: NetworkImage(resolved),
+      );
+    }
+
+    return CircleAvatar(
+      radius: 16,
+      backgroundColor: AppColors.navy,
+      child: Text(
+        initial,
+        style: const TextStyle(color: AppColors.gold, fontSize: 13, fontWeight: FontWeight.w800),
       ),
     );
   }

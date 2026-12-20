@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/phone.dart';
 import '../../../l10n/generated/app_localizations.dart';
+import '../domain/staff_models.dart';
 
 /// Full-screen camera for the client's identity QR.
 ///
@@ -41,7 +43,64 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
 
     _handled = true;
     HapticFeedback.mediumImpact();
-    context.pushReplacement('/staff/amount', extra: raw);
+    context.pushReplacement('/staff/amount', extra: EarnTarget(clientToken: raw));
+  }
+
+  Future<void> _enterPhone() async {
+    final l10n = AppLocalizations.of(context);
+    var phoneDraft = '';
+    String? error;
+
+    final phone = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(l10n.staffEnterPhoneTitle),
+          content: TextField(
+            autofocus: true,
+            keyboardType: TextInputType.phone,
+            onChanged: (value) => phoneDraft = value,
+            decoration: InputDecoration(
+              labelText: l10n.phoneLabel,
+              hintText: l10n.phonePlaceholder,
+              errorText: error,
+              prefixIcon: const Icon(Icons.phone_iphone_rounded),
+            ),
+            onSubmitted: (_) {
+              final normalized = normalizePhone(phoneDraft);
+              if (!ethiopianPhonePattern.hasMatch(normalized)) {
+                setDialogState(() => error = l10n.phoneInvalid);
+                return;
+              }
+              Navigator.of(dialogContext).pop(normalized);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(l10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () {
+                final normalized = normalizePhone(phoneDraft);
+                if (!ethiopianPhonePattern.hasMatch(normalized)) {
+                  setDialogState(() => error = l10n.phoneInvalid);
+                  return;
+                }
+                Navigator.of(dialogContext).pop(normalized);
+              },
+              child: Text(l10n.commonContinue),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (phone != null && mounted) {
+      _handled = true;
+      HapticFeedback.mediumImpact();
+      context.pushReplacement('/staff/amount', extra: EarnTarget(phone: phone));
+    }
   }
 
   @override
@@ -85,6 +144,12 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
                       style: const TextStyle(color: Colors.white60, fontSize: 13),
                     ),
                     const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _enterPhone,
+                      icon: const Icon(Icons.phone_iphone_rounded),
+                      label: Text(l10n.staffEnterPhoneInstead),
+                    ),
+                    const SizedBox(height: 8),
                     OutlinedButton(
                       onPressed: () => context.pop(),
                       style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
@@ -119,10 +184,21 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
                   style: const TextStyle(color: Colors.white70, fontSize: 13),
                 ),
                 const SizedBox(height: 14),
-                IconButton.filledTonal(
-                  tooltip: l10n.staffTorch,
-                  onPressed: () => _controller.toggleTorch(),
-                  icon: const Icon(Icons.flashlight_on_rounded),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: l10n.staffTorch,
+                      onPressed: () => _controller.toggleTorch(),
+                      icon: const Icon(Icons.flashlight_on_rounded),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: _enterPhone,
+                      icon: const Icon(Icons.phone_iphone_rounded),
+                      label: Text(l10n.staffEnterPhoneInstead),
+                    ),
+                  ],
                 ),
               ],
             ),

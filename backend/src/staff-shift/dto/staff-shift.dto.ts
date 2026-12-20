@@ -93,4 +93,16 @@ export class RedemptionLookupResponse {
   @ApiProperty() customerId!: string;
   @ApiProperty() customerPhone!: string;
   @ApiProperty() businessId!: string;
+  @ApiProperty({
+    example: false,
+    description: 'True when the customer wallet has not reached the business activation threshold.',
+  })
+  locked!: boolean;
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: null,
+    description: 'Coins still needed to unlock redeeming when locked; null otherwise.',
+  })
+  coinsNeeded!: number | null;
 }

@@ -5,9 +5,17 @@ import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from './client.controller.js';
-import { EarnResponse, RedemptionConfirmResponse } from './dto/coin-engine.responses.js';
+import {
+  EarnResponse,
+  PhoneRedemptionOtpResponse,
+  RedemptionConfirmResponse,
+} from './dto/coin-engine.responses.js';
 import { EarnInput } from './dto/earn.input.js';
-import { RedemptionConfirmInput } from './dto/redemption.input.js';
+import {
+  PhoneRedemptionConfirmInput,
+  PhoneRedemptionRequestInput,
+  RedemptionConfirmInput,
+} from './dto/redemption.input.js';
 import { EarnService } from './earn.service.js';
 import { RedemptionService } from './redemption.service.js';
 
@@ -42,5 +50,35 @@ export class StaffController {
     @Body() input: RedemptionConfirmInput,
   ): Promise<RedemptionConfirmResponse> {
     return this.redemptions.confirm(requireUser(request), input);
+  }
+
+  @Post('redemptions/phone-request')
+  @Roles(Role.STAFF)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    type: PhoneRedemptionOtpResponse,
+    description: 'Sends a 6-digit OTP to an app-less/unclaimed customer phone.',
+  })
+  requestPhoneRedemption(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: PhoneRedemptionRequestInput,
+  ): Promise<PhoneRedemptionOtpResponse> {
+    return this.redemptions.requestPhoneRedemption(requireUser(request), input);
+  }
+
+  @Post('redemptions/phone-confirm')
+  @Roles(Role.STAFF)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    type: RedemptionConfirmResponse,
+    description: 'Verifies OTP and deducts coins for a phone customer.',
+  })
+  confirmPhoneRedemption(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: PhoneRedemptionConfirmInput,
+  ): Promise<RedemptionConfirmResponse> {
+    return this.redemptions.confirmPhoneRedemption(requireUser(request), input);
   }
 }

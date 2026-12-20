@@ -31,14 +31,19 @@ business. Contact the platform administrator."
    first rule applies): ETB per coin (100 = 100 ETB → 1 coin), base
    multiplier (1.00 = no bonus; campaigns can raise it), coin expiry days
    (0 = never expire), daily limit per customer (0 = none), Active checkbox
-   ("Inactive rules stop all earning."). Three **optional earn limits** (leave
-   empty for no limit): **Minimum purchase (ETB)** — a sale below this earns no
-   coins; **Max coins per transaction** — caps the coins from a single earn;
+   ("Inactive rules stop all earning."). Optional limits (leave empty for no
+   limit): **Minimum purchase (ETB)** — a sale below this earns no coins;
+   **Max coins per transaction** — caps the coins from a single earn;
    **Max wallet balance (coins)** — caps a customer's balance at your business
-   (earns are trimmed, and rejected once the wallet is full). A live **Example
-   calculator** shows the coins after the minimum-purchase gate and the
-   per-transaction cap (`floor(amount ÷ rate × multiplier)`, then capped), and
-   says when the amount is below the minimum or the award was capped.
+   (earns are trimmed, and rejected once the wallet is full); and **Coins
+   needed before redeeming (activation threshold)** (`redeemActivationCoins`) —
+   locks redeeming until the balance reaches the threshold, then activates
+   permanently (sticky). A live helper estimates the ETB spend needed
+   (`threshold × etbPerCoin`, ignoring campaigns/multipliers), warns if
+   `coinExpiryDays` is short relative to the threshold, and blocks saving if
+   `maxWalletBalance < threshold`. A live **Example calculator** mirrors
+   `evaluateEarn()` (minimum purchase, per-transaction cap, wallet room, and
+   daily limit).
    Actions: **Save rule**; **Delete rule** (confirm: "Earning will stop until
    you create a new rule.").
    Endpoints: `GET|POST /businesses/{id}/coin-rules`,
@@ -49,9 +54,10 @@ business. Contact the platform administrator."
    (service with thumbnail/initial and description, price in coins, stock
    "Unlimited"/"No stock left", status) with cursor pagination.
    Actions: **New service**; row/click opens a drawer with Name,
-   Description, Price (integer ≥ 1), Stock (empty = unlimited), Status, and —
-   for existing services — **Image upload** (PNG/JPEG/WebP up to 5 MB) with
-   preview. **Delete** is blocked for services with redemptions (deactivate
+   Description, Price (integer ≥ 1), Stock (empty = unlimited), Status, a
+   display-only **Price helper** (`ceil(serviceEtb ÷ (returnRate × etbPerCoin))`
+   and reference return %), and — for existing services — **Image upload**
+   (PNG/JPEG/WebP up to 5 MB) with preview. **Delete** is blocked for services with redemptions (deactivate
    instead: "Customers will no longer see it.").
    Endpoints: `GET|POST /businesses/{id}/services`,
    `PATCH|DELETE /businesses/{id}/services/{serviceId}`,
@@ -72,12 +78,17 @@ business. Contact the platform administrator."
    `POST /businesses/{id}/staff/{staffId}/reset-password`.
 
 6. **Customers** — `/en/owner/customers`
-   "Everyone who joined your business." Search by phone + table (phone,
-   language, balance in coins, joined) with cursor pagination. Row click →
-   detail drawer (id, phone, email, language, balance, joined) plus the
-   customer's last 10 transactions. Read-only — customers join from the
-   mobile app.
+   "Everyone who joined your business." Search by phone + table (name or
+   masked phone fallback, **"App not installed"** badge when unclaimed, phone,
+   language, balance in coins, Locked/Active status badge and `balance / threshold`
+   activation progress, joined) with cursor pagination. Row click → detail
+   drawer (id, phone, email, app status, SMS alerts status, language, balance,
+   activation state, joined) plus the customer's last 10 transactions, an
+   **Activate wallet** action (`ConfirmDialog` with required reason, audit-logged,
+   no ledger row), and an **Opt out of SMS / Re-enable SMS** toggle.
    Endpoints: `GET /businesses/{id}/customers`,
+   `POST /businesses/{id}/customers/{customerId}/activate-wallet`,
+   `POST /businesses/{id}/customers/{customerId}/sms-opt-out`,
    `GET /businesses/{id}/transactions?customerId=`.
 
 7. **Transactions** — `/en/owner/transactions`

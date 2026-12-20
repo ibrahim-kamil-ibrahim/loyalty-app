@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { deleteUploadedFile } from '../uploads.js';
 import type { DeleteAccountInput } from './dto/delete-account.input.js';
 
 /**
@@ -59,6 +60,9 @@ export class PrivacyService {
         data: {
           phone: `deleted:${user.sub}`,
           email: null,
+          fullName: null,
+          bio: null,
+          avatarUrl: null,
           passwordHash: null,
           status: 'DELETED',
           deletedAt: new Date(),
@@ -69,6 +73,8 @@ export class PrivacyService {
       // Top-level phone fields in this user's audit entries are personal data.
       await tx.$executeRaw`UPDATE audit_logs SET metadata = metadata - 'phone' WHERE actor_id = ${user.sub}::uuid`;
     });
+
+    await deleteUploadedFile(row.avatarUrl);
 
     this.audit.record({
       actorId: user.sub,

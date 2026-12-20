@@ -5,6 +5,7 @@ import '../../../core/widgets/brand.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../domain/rejected_earn.dart';
 import '../domain/staff_models.dart';
+import '../domain/unlocked_earn.dart';
 
 /// Maps a stable server earn-rejection code to a localised reason; returns null
 /// for an unknown code so the caller can fall back to the server message.
@@ -454,6 +455,82 @@ class RejectedEarnsCard extends StatelessWidget {
             onPressed: () => onAcknowledge(item),
             icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.danger),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Offline earns that crossed the customer's redeem activation threshold on sync.
+class UnlockedEarnsCard extends StatelessWidget {
+  const UnlockedEarnsCard({
+    super.key,
+    required this.unlocked,
+    required this.onAcknowledge,
+    required this.onClear,
+  });
+
+  final List<UnlockedEarn> unlocked;
+  final ValueChanged<UnlockedEarn> onAcknowledge;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: AppColors.success.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.success.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.lock_open_rounded, size: 18, color: AppColors.success),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.staffUnlockedTitle,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.success,
+                  ),
+                ),
+              ),
+              TextButton(onPressed: onClear, child: Text(l10n.staffRejectedClear)),
+            ],
+          ),
+          const SizedBox(height: 2),
+          for (final item in unlocked)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${l10n.staffUnlockedRow(item.amountEtb)}'
+                      '${item.clientLabel.isEmpty ? '' : ' · ${l10n.staffClient} ${item.clientLabel}'}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.ink,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: l10n.staffRejectedDismiss,
+                    onPressed: () => onAcknowledge(item),
+                    icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.success),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

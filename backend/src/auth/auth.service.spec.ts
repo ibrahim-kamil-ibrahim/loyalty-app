@@ -9,6 +9,7 @@ import type { OtpService } from './otp.service.js';
 import type { TokenService } from './token.service.js';
 
 const userCreate = vi.fn();
+const userUpdate = vi.fn();
 const userFindUnique = vi.fn();
 const userFindFirst = vi.fn();
 const refreshTokenCreate = vi.fn();
@@ -22,7 +23,12 @@ const auditRecord = vi.fn();
 
 const service = new AuthService(
   {
-    user: { create: userCreate, findUnique: userFindUnique, findFirst: userFindFirst },
+    user: {
+      create: userCreate,
+      update: userUpdate,
+      findUnique: userFindUnique,
+      findFirst: userFindFirst,
+    },
     refreshToken: {
       create: refreshTokenCreate,
       findUnique: refreshTokenFindUnique,
@@ -41,10 +47,15 @@ const baseUser = {
   id: 'user-1',
   phone: '+251911123456',
   email: 'owner@historyhotel.et',
-  fullName: 'Ibrahim Kamil',
+  fullName: 'Ibrahim Kamil' as string | null,
+  bio: null as string | null,
+  avatarUrl: null as string | null,
   role: Role.OWNER,
   status: 'ACTIVE' as const,
   language: 'EN' as const,
+  phoneVerifiedAt: new Date('2026-01-01T00:00:00.000Z') as Date | null,
+  claimedAt: new Date('2026-01-01T00:00:00.000Z') as Date | null,
+  createdByBusinessId: null as string | null,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   passwordHash: '' as string | null,
 };
@@ -62,6 +73,7 @@ beforeAll(async () => {
 beforeEach(() => {
   for (const mock of [
     userCreate,
+    userUpdate,
     userFindUnique,
     userFindFirst,
     refreshTokenCreate,
@@ -321,7 +333,7 @@ describe('AuthService.verifyOtp', () => {
 
     const result = await service.verifyOtp(baseUser.phone, '123456');
 
-    expect(otpVerify).toHaveBeenCalledWith(baseUser.phone, '123456');
+    expect(otpVerify).toHaveBeenCalledWith(baseUser.phone, '123456', 'LOGIN');
     expect(result).toMatchObject({ accessToken: 'access-token', tokenType: 'Bearer' });
     expect(result.user).toMatchObject({ role: Role.STAFF });
     expect(auditRecord).toHaveBeenCalledWith(
@@ -329,6 +341,72 @@ describe('AuthService.verifyOtp', () => {
         action: 'auth.login',
         metadata: { method: 'otp', role: Role.STAFF },
       }),
+    );
+  });
+
+  it('creates a CLIENT with null fullName when verifying OTP for a new phone with acceptedTerms', async () => {
+    otpVerify.mockResolvedValue(undefined);
+    userFindUnique.mockResolvedValue(null);
+    userCreate.mockResolvedValue({
+      ...baseUser,
+      id: 'new-client-1',
+      role: Role.CLIENT,
+      fullName: null,
+      passwordHash: null,
+    });
+
+    const result = await service.verifyOtp('+251911999888', '123456', true, 'AM');
+
+    expect(userCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        phone: '+251911999888',
+        fullName: null,
+        passwordHash: null,
+        role: 'CLIENT',
+        status: 'ACTIVE',
+        language: 'AM',
+      }),
+    });
+    expect(result.user.fullName).toBeNull();
+  });
+
+  it('rejects new-user OTP verification without acceptedTerms', async () => {
+    otpVerify.mockResolvedValue(undefined);
+    userFindUnique.mockResolvedValue(null);
+
+    await expectApiError(
+      () => service.verifyOtp('+251911999888', '123456', false),
+      422,
+      'TERMS_REQUIRED',
+    );
+    expect(userCreate).not.toHaveBeenCalled();
+  });
+
+  it('claims an unclaimed CLIENT when acceptedTerms is true', async () => {
+    otpVerify.mockResolvedValue(undefined);
+    const unclaimed = {
+      ...baseUser,
+      id: 'unclaimed-1',
+      role: Role.CLIENT,
+      fullName: null,
+      claimedAt: null,
+      createdByBusinessId: 'biz-1',
+    };
+    userFindUnique.mockResolvedValue(unclaimed);
+    userUpdate.mockResolvedValue({ ...unclaimed, claimedAt: new Date() });
+
+    await service.verifyOtp(unclaimed.phone, '123456', true);
+
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: 'unclaimed-1' },
+      data: expect.objectContaining({
+        claimedAt: expect.any(Date),
+        phoneVerifiedAt: expect.any(Date),
+        consentedAt: expect.any(Date),
+      }),
+    });
+    expect(auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'user.claimed', entityId: 'unclaimed-1' }),
     );
   });
 
@@ -341,7 +419,7 @@ describe('AuthService.verifyOtp', () => {
 
   it('refuses to sign in a deleted or suspended account', async () => {
     otpVerify.mockResolvedValue(undefined);
-    userFindUnique.mockResolvedValue(null);
+    userFindUnique.mockResolvedValue({ ...baseUser, status: 'SUSPENDED' });
 
     await expectApiError(
       () => service.verifyOtp(baseUser.phone, '123456'),

@@ -39,19 +39,57 @@ class StaffApi {
   }
 
   Future<EarnResult> earn({
-    required String clientToken,
+    String? clientToken,
+    String? phone,
     required String amountEtb,
     required String idempotencyKey,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/staff/earn',
       data: {
-        'clientToken': clientToken,
+        'clientToken': ?clientToken,
+        'phone': ?phone,
         'amountEtb': amountEtb,
         'idempotencyKey': idempotencyKey,
       },
     );
     return EarnResult.fromJson(response.data!);
+  }
+
+  Future<List<StaffServiceItem>> services() async {
+    final response = await _dio.get<List<dynamic>>('/api/v1/staff/services');
+    return (response.data ?? const [])
+        .map((row) => StaffServiceItem.fromJson(row as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<int> requestPhoneRedemption({
+    required String phone,
+    required String serviceId,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/staff/redemptions/phone-request',
+      data: {'phone': phone, 'serviceId': serviceId},
+    );
+    return (response.data?['expiresInSeconds'] as int?) ?? 300;
+  }
+
+  Future<RedemptionResult> confirmPhoneRedemption({
+    required String phone,
+    required String serviceId,
+    required String code,
+    required String idempotencyKey,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/staff/redemptions/phone-confirm',
+      data: {
+        'phone': phone,
+        'serviceId': serviceId,
+        'code': code,
+        'idempotencyKey': idempotencyKey,
+      },
+    );
+    return RedemptionResult.fromJson(response.data!);
   }
 }
 
@@ -96,13 +134,36 @@ class StaffRepository {
       mapDioErrors(() => _api.confirm(code, idempotencyKey));
 
   Future<EarnResult> earn({
-    required String clientToken,
+    String? clientToken,
+    String? phone,
     required String amountEtb,
     required String idempotencyKey,
   }) =>
       mapDioErrors(() => _api.earn(
             clientToken: clientToken,
+            phone: phone,
             amountEtb: amountEtb,
+            idempotencyKey: idempotencyKey,
+          ));
+
+  Future<List<StaffServiceItem>> services() => mapDioErrors(() => _api.services());
+
+  Future<int> requestPhoneRedemption({
+    required String phone,
+    required String serviceId,
+  }) =>
+      mapDioErrors(() => _api.requestPhoneRedemption(phone: phone, serviceId: serviceId));
+
+  Future<RedemptionResult> confirmPhoneRedemption({
+    required String phone,
+    required String serviceId,
+    required String code,
+    required String idempotencyKey,
+  }) =>
+      mapDioErrors(() => _api.confirmPhoneRedemption(
+            phone: phone,
+            serviceId: serviceId,
+            code: code,
             idempotencyKey: idempotencyKey,
           ));
 }

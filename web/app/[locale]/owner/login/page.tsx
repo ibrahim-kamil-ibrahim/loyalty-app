@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { Link, useRouter } from '@/i18n/navigation';
 import { login, logout } from '@/lib/api/auth';
+import { ApiError } from '@/lib/api/client';
 import { LocaleSwitcher } from '@/components/locale-switcher';
 import { Alert, Button, Field, Input, Spinner } from '@/components/admin/ui';
 
@@ -30,8 +31,12 @@ export default function OwnerLoginPage() {
         return;
       }
       router.replace('/owner');
-    } catch {
-      setError(t('invalid'));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(t('invalid'));
+      } else {
+        setError('Cannot reach the API server. Make sure the backend is running.');
+      }
     } finally {
       setBusy(false);
     }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/brand.dart';
@@ -64,6 +65,9 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
       });
       _startTimers();
     } catch (error) {
+      if (error is ApiException && error.code == 'REDEEM_WALLET_LOCKED') {
+        ref.invalidate(walletsControllerProvider);
+      }
       if (mounted) setState(() => _error = messageForError(context, error));
     } finally {
       if (mounted) setState(() => _requesting = false);
@@ -153,6 +157,8 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
               serviceName: name,
               priceCoins: price,
               balance: wallet?.balance,
+              locked: wallet?.isLocked ?? false,
+              coinsToActivate: wallet?.remainingToActivate ?? 0,
               requesting: _requesting,
               error: _error,
               onConfirm: _requestCode,
@@ -189,6 +195,8 @@ class _ConfirmView extends StatelessWidget {
     required this.serviceName,
     required this.priceCoins,
     required this.balance,
+    required this.locked,
+    required this.coinsToActivate,
     required this.requesting,
     required this.error,
     required this.onConfirm,
@@ -197,6 +205,8 @@ class _ConfirmView extends StatelessWidget {
   final String serviceName;
   final int priceCoins;
   final int? balance;
+  final bool locked;
+  final int coinsToActivate;
   final bool requesting;
   final String? error;
   final VoidCallback onConfirm;
@@ -257,13 +267,40 @@ class _ConfirmView extends StatelessWidget {
             color: AppColors.ink.withValues(alpha: 0.6),
           ),
         ),
+        if (locked) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.goldSoft,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFF6B4C00)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    l10n.redeemLockedExplanation(coinsToActivate),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF6B4C00),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (error != null) ...[
           const SizedBox(height: 12),
           Text(error!, style: const TextStyle(color: AppColors.danger)),
         ],
         const SizedBox(height: 20),
         FilledButton(
-          onPressed: requesting || (after != null && after < 0) ? null : onConfirm,
+          onPressed: requesting || locked || (after != null && after < 0) ? null : onConfirm,
           child: requesting
               ? const SizedBox(
                   width: 22,

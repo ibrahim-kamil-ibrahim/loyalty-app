@@ -10,6 +10,13 @@ String messageForError(BuildContext context, Object error) {
   if (error is ApiException) {
     if (error.isNetworkError) return l10n.errorNetwork;
     if (error.isUnauthorized) return l10n.errorSessionExpired;
+    if (error.code == 'REDEEM_WALLET_LOCKED') {
+      final coinsNeeded = error.details?['coinsNeeded'];
+      if (coinsNeeded is int && coinsNeeded > 0) {
+        return l10n.redeemLockedServer(coinsNeeded);
+      }
+      return l10n.redeemLockedServerGeneric;
+    }
     return error.message;
   }
   return l10n.errorUnexpected;

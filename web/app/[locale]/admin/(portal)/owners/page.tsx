@@ -7,7 +7,7 @@ import { deleteOwner, listCustomers, registerOwner, resetOwnerPassword, updateOw
 import type { AdminCustomer } from '@/lib/api/types';
 import { useRevealedPassword } from '@/lib/hooks/use-revealed-password';
 import { useAction, usePaged } from '@/lib/hooks/use-api';
-import { formatDate } from '@/lib/utils';
+import { formatDate, maskPhone } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
@@ -152,7 +152,9 @@ function OwnersPage() {
       header: t('fullName'),
       render: (owner) => (
         <div>
-          <p className="font-semibold text-foreground/90">{owner.fullName ?? '—'}</p>
+          <p className="font-semibold text-foreground/90">
+            {owner.fullName ?? maskPhone(owner.phone)}
+          </p>
           <p className="text-xs text-foreground/45">{owner.phone}</p>
         </div>
       ),
@@ -235,7 +237,7 @@ function OwnersPage() {
 
       <Drawer
         open={selected !== null}
-        title={selected?.fullName ?? selected?.phone ?? ''}
+        title={selected?.fullName ?? (selected ? maskPhone(selected.phone) : '')}
         subtitle={t('detail')}
         onClose={() => setSelected(null)}
         footer={

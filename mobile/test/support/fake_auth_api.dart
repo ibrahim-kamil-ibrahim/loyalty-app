@@ -24,7 +24,7 @@ class FakeAuthApi extends AuthApi {
       );
 
   @override
-  Future<void> deleteAccount({required String password}) async {
+  Future<void> deleteAccount({String? password}) async {
     final error = deleteError;
     if (error != null) throw error;
     deletePasswords.add(password);

@@ -74,17 +74,94 @@ export class AuthService {
     return { sent: true };
   }
 
-  /** Exchanges a valid code for a token pair. */
-  async verifyOtp(phone: string, code: string): Promise<TokenResponse> {
-    await this.otp.verify(phone, code);
+  /** Exchanges a valid code for a token pair, creating or claiming a CLIENT when needed. */
+  async verifyOtp(
+    phone: string,
+    code: string,
+    acceptedTerms?: boolean,
+    language?: Language,
+  ): Promise<TokenResponse> {
+    await this.otp.verify(phone, code, 'LOGIN');
 
-    const user = await this.prisma.user.findUnique({ where: { phone } });
-    if (!user || user.status !== 'ACTIVE') {
+    const now = new Date();
+    let user = await this.prisma.user.findUnique({ where: { phone } });
+
+    if (!user) {
+      if (acceptedTerms !== true) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'TERMS_REQUIRED',
+          'You must accept the Terms of Use and Privacy Policy to create an account.',
+        );
+      }
+
+      user = await this.prisma.user.create({
+        data: {
+          phone,
+          fullName: null,
+          passwordHash: null,
+          role: 'CLIENT',
+          status: 'ACTIVE',
+          language: language ?? 'EN',
+          phoneVerifiedAt: now,
+          claimedAt: now,
+          consentedAt: now,
+          consentVersion: CONSENT_VERSION,
+        },
+      });
+
+      this.audit.record({
+        actorId: user.id,
+        action: 'user.registered',
+        entity: 'user',
+        entityId: user.id,
+        metadata: { role: user.role, language: user.language, method: 'otp' },
+      });
+    } else if (user.status !== 'ACTIVE') {
       throw apiError(
         HttpStatus.FORBIDDEN,
         'ACCOUNT_UNAVAILABLE',
         'This account cannot sign in.',
       );
+    } else if (user.claimedAt == null) {
+      if (user.role !== 'CLIENT') {
+        throw apiError(
+          HttpStatus.FORBIDDEN,
+          'ACCOUNT_UNAVAILABLE',
+          'This account cannot sign in.',
+        );
+      }
+      if (acceptedTerms !== true) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'TERMS_REQUIRED',
+          'You must accept the Terms of Use and Privacy Policy to claim your account.',
+        );
+      }
+
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          claimedAt: now,
+          phoneVerifiedAt: now,
+          consentedAt: now,
+          consentVersion: CONSENT_VERSION,
+          ...(language ? { language } : {}),
+        },
+      });
+
+      this.audit.record({
+        actorId: user.id,
+        action: 'user.claimed',
+        entity: 'user',
+        entityId: user.id,
+        metadata: { method: 'otp', createdByBusinessId: user.createdByBusinessId },
+      });
+    } else if (!user.phoneVerifiedAt) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { phoneVerifiedAt: now },
+      });
     }
 
     this.audit.record({
@@ -209,6 +286,9 @@ export class AuthService {
     id: string;
     phone: string;
     email: string | null;
+    fullName?: string | null;
+    bio?: string | null;
+    avatarUrl?: string | null;
     role: Role;
     status: UserStatus;
     language: Language;

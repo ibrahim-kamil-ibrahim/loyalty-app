@@ -76,6 +76,9 @@ describe('PrivacyService.deleteAccount', () => {
       data: expect.objectContaining({
         phone: 'deleted:user-1',
         email: null,
+        fullName: null,
+        bio: null,
+        avatarUrl: null,
         passwordHash: null,
         status: 'DELETED',
         deletedAt: expect.any(Date),

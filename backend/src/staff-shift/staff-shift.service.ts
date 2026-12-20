@@ -130,6 +130,27 @@ export class StaffShiftService {
       throw apiError(403, 'TENANT_ISOLATION', 'This redemption belongs to another business.');
     }
 
+    const [rule, wallet] = await Promise.all([
+      this.prisma.coinRule.findUnique({
+        where: { businessId: redemption.businessId },
+        select: { redeemActivationCoins: true },
+      }),
+      this.prisma.coinWallet.findUnique({
+        where: {
+          customerId_businessId: {
+            customerId: redemption.customerId,
+            businessId: redemption.businessId,
+          },
+        },
+        select: { balance: true, activatedAt: true },
+      }),
+    ]);
+
+    const threshold = rule?.redeemActivationCoins ?? null;
+    const balance = wallet?.balance ?? 0;
+    const locked = threshold != null && wallet?.activatedAt == null && balance < threshold;
+    const coinsNeeded = locked ? Math.max(0, threshold - balance) : null;
+
     return {
       code: redemption.code,
       status: redemption.status,
@@ -139,6 +160,24 @@ export class StaffShiftService {
       customerId: redemption.customer.id,
       customerPhone: redemption.customer.phone,
       businessId: redemption.businessId,
+      locked,
+      coinsNeeded,
     };
+  }
+
+  async services(user: AuthUser) {
+    const binding = await requireStaffBinding(this.prisma, user);
+    return this.prisma.service.findMany({
+      where: { businessId: binding.businessId, status: 'ACTIVE' },
+      orderBy: [{ priceCoins: 'asc' }, { name: 'asc' }],
+      select: {
+        id: true,
+        businessId: true,
+        name: true,
+        description: true,
+        priceCoins: true,
+        stock: true,
+      },
+    });
   }
 }

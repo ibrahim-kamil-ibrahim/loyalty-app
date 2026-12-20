@@ -1,5 +1,5 @@
-import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { open, unlink } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 
 /** Where uploaded service images live (served at /uploads, git-ignored). */
 export const UPLOADS_DIR = join(process.cwd(), 'uploads');
@@ -12,6 +12,15 @@ export const ALLOWED_IMAGE_TYPES: Record<string, string> = {
 };
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+/** Deletes a previously uploaded file under `/uploads/<filename>` if present. */
+export async function deleteUploadedFile(url: string | null | undefined): Promise<void> {
+  if (!url || !url.startsWith('/uploads/')) return;
+  const filename = basename(url);
+  if (!filename || filename === '.' || filename === '..') return;
+  await unlink(join(UPLOADS_DIR, filename)).catch(() => undefined);
+}
 
 /**
  * Checks the real file signature, not just the client-declared MIME type:

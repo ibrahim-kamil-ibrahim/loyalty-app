@@ -13,6 +13,8 @@ abstract final class PrefKeys {
   static const staffShiftCache = 'cache.staff_shift';
   static const pendingEarns = 'staff.pending_earns';
   static const rejectedEarns = 'staff.rejected_earns';
+  static const unlockedEarns = 'staff.unlocked_earns';
   static const consentAccepted = 'consent.accepted';
   static const consentVersion = 'consent.version';
+  static const namePromptDismissed = 'profile.name_prompt_dismissed';
 }

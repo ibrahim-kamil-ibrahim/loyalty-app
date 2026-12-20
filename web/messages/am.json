@@ -362,6 +362,7 @@
     "no": "አይ",
     "statuses": {
       "ACTIVE": "ንቁ",
+      "LOCKED": "ተቆልፏል",
       "PENDING": "በመጠባበቅ",
       "SUSPENDED": "ተሰቅሏል",
       "USED": "ተጠቅሟል",
@@ -504,7 +505,19 @@
       "noLimit": "ገደብ የለም",
       "calcBelowMin": "ከዝቅተኛ ግዢ በታች — ይህ ግዢ ኮይን አያገኝም።",
       "calcCappedTransaction": "በአንድ ግዢ ከፍተኛው ኮይን ተገድቧል።",
-      "calcWalletNote": "የዋሌት ሚዛን ገደብ ኮይን ሲከፈል ለእያንዳንዱ ደንበኛ ይሠራል።"
+      "calcWalletNote": "የዋሌት ሚዛን ገደብ ኮይን ሲከፈል ለእያንዳንዱ ደንበኛ ይሠራል።",
+      "redeemActivationCoins": "ለመቀየር የሚያስፈልጉ ኮይኖች (የማንቂያ ገደብ)",
+      "redeemActivationHint": "ባዶ = ገደብ የለም። አንዴ ከተደረሰ መቀየር በቋሚነት ይከፈታል።",
+      "activationSpendHelper": "ደንበኛው ይህን ለመድረስ ወደ {etb} ብር ማውጣት አለበት (ዘመቻዎችን እና መሰረታዊ ብዜትን ሳይጨምር)።",
+      "activationExpiryWarning": "ኮይኖች ከ{days} ቀናት በኋላ ያልቃሉ — ደንበኞች {threshold} ኮይን ከመድረሳቸው በፊት የቆዩ ኮይኖች ሊያልቁ ይችላሉ።",
+      "maxWalletBelowThreshold": "ከፍተኛው የዋሌት ሚዛን ቢያንስ ከማንቂያ ገደቡ ጋር እኩል ወይም የበለጠ መሆን አለበት።",
+      "maxCoinsAboveWallet": "በአንድ ግዢ ከፍተኛው ኮይን ከከፍተኛው የዋሌት ሚዛን መብለጥ አይችልም።",
+      "calcWalletBalance": "የአሁኑ የዋሌት ሚዛን (ኮይን)",
+      "calcEarnedToday": "ዛሬ የተገኘ (ኮይን)",
+      "calcCappedWallet": "በከፍተኛው የዋሌት ሚዛን ተገድቧል።",
+      "calcWalletFull": "ዋሌቱ ሞልቷል — ይህ ግዢ ኮይን አያስገኝም።",
+      "calcCappedDaily": "በቀን ገደብ ተገድቧል።",
+      "calcDailyLimit": "የቀን ገደብ ተደርሷል — ይህ ግዢ ኮይን አያስገኝም።"
     },
     "services": {
       "title": "አገልግሎቶች",
@@ -540,7 +553,14 @@
       "editTitle": "አገልግሎት አርትዕ",
       "createTitle": "አዲስ አገልግሎት",
       "description": "መግለጫ",
-      "descriptionPlaceholder": "ደንበኛው ምን ያገኛል?"
+      "descriptionPlaceholder": "ደንበኛው ምን ያገኛል?",
+      "priceHelperTitle": "የዋጋ አጋዥ (ለማሳየት ብቻ)",
+      "priceHelperEtb": "የአገልግሎት ዋጋ (ብር)",
+      "priceHelperReturn": "የታሰበ ተመላሽ (%)",
+      "priceHelperSuggested": "የሚመከር ዋጋ፦ {coins} ኮይን",
+      "priceHelperRefReturn": "በ{coins} ኮይን የሚኖረው ተመላሽ፦ {pct}%",
+      "priceHelperUse": "{coins} ተጠቀም",
+      "priceHelperNoRule": "የሚመከር ዋጋ ለማስላት የኮይን ህግ ይፍጠሩ።"
     },
     "staff": {
       "title": "ሰራተኞች",
@@ -593,7 +613,26 @@
       "emptyBody": "ደንበኞች ንግድዎን ሲቀላቀሉ እዚህ ይታያሉ።",
       "searchPlaceholder": "በስልክ ፈልግ",
       "recentHistory": "የቅርብ ግብይቶች",
-      "coins": "ኮይኖች"
+      "coins": "ኮይኖች",
+      "status": "የመቀየር ሁኔታ",
+      "progress": "ማንቂያ",
+      "noThreshold": "ገደብ የለም",
+      "activate": "ዋሌት አንቃ",
+      "activateTitle": "ለ{phone} መቀየርን ማንቃት?",
+      "activateBody": "ኮይን ሳይጨምሩ ለዚህ ደንበኛ መቀየርን በቋሚነት ይከፍታል።",
+      "activateReason": "ምክንያት (ግዴታ)",
+      "activateReasonPlaceholder": "ለምሳሌ VIP እንግዳ ወይም በእጅ ማረጋገጫ",
+      "activateReasonError": "ምክንያት ያስገቡ (ቢያንስ 3 ፊደላት)።",
+      "activatedToast": "የደንበኛው ዋሌት ነቅቷል።",
+      "unclaimed": "መተግበሪያ አልተጫነም",
+      "appInstalled": "መተግበሪያ ተጭኗል",
+      "appStatus": "የመተግበሪያ ሁኔታ",
+      "smsStatus": "የSMS ማሳወቂያዎች",
+      "smsEnabled": "በርቷል",
+      "smsOptedOut": "ተቋርጧል",
+      "smsOptOut": "SMS አቁም",
+      "smsOptIn": "SMS መልሰህ አብራ",
+      "smsOptOutToast": "የSMS ምርጫ ተዘምኗል።"
     },
     "transactions": {
       "title": "ግብይቶች",

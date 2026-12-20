@@ -11,6 +11,7 @@ import {
 } from '@/lib/api/owner';
 import { useBusiness } from '@/lib/business/business-provider';
 import { useAction, useApi } from '@/lib/hooks/use-api';
+import { formatNumber } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { PageHeader } from '@/components/admin/page-header';
 import { ErrorBlock, LoadingBlock } from '@/components/admin/states';
@@ -124,14 +125,31 @@ function CoinRuleForm({
     bonusMultiplier: rule?.bonusMultiplier ?? '1.00',
     coinExpiryDays: String(rule?.coinExpiryDays ?? 0),
     dailyLimitPerCustomer: String(rule?.dailyLimitPerCustomer ?? 0),
-    // Optional earn limits: empty string = no limit (null on the wire).
+    // Optional earn limits & threshold: empty string = none (null on the wire).
     minPurchaseEtb: rule?.minPurchaseEtb ?? '',
     maxCoinsPerTransaction:
       rule?.maxCoinsPerTransaction != null ? String(rule.maxCoinsPerTransaction) : '',
     maxWalletBalance: rule?.maxWalletBalance != null ? String(rule.maxWalletBalance) : '',
+    redeemActivationCoins:
+      rule?.redeemActivationCoins != null ? String(rule.redeemActivationCoins) : '',
     active: rule?.active ?? true,
   });
   const [exampleEtb, setExampleEtb] = useState('250');
+  const [exampleWallet, setExampleWallet] = useState('0');
+  const [exampleEarnedToday, setExampleEarnedToday] = useState('0');
+
+  const maxWalletNum =
+    form.maxWalletBalance !== '' && /^\d+$/.test(form.maxWalletBalance)
+      ? Number(form.maxWalletBalance)
+      : null;
+  const maxCoinsNum =
+    form.maxCoinsPerTransaction !== '' && /^\d+$/.test(form.maxCoinsPerTransaction)
+      ? Number(form.maxCoinsPerTransaction)
+      : null;
+  const thresholdNum =
+    form.redeemActivationCoins !== '' && /^\d+$/.test(form.redeemActivationCoins)
+      ? Number(form.redeemActivationCoins)
+      : null;
 
   const errors = {
     etbPerCoin: DECIMAL_12_2.test(form.etbPerCoin) ? null : t('etbHint'),
@@ -142,22 +160,39 @@ function CoinRuleForm({
       form.minPurchaseEtb === '' || DECIMAL_12_2_POSITIVE.test(form.minPurchaseEtb)
         ? null
         : t('minPurchaseHint'),
-    maxCoinsPerTransaction: optionalPositiveInt(
+    maxCoinsPerTransaction: !optionalPositiveInt(
       form.maxCoinsPerTransaction,
       MAX_COINS_PER_TRANSACTION,
     )
+      ? t('maxCoinsHint')
+      : maxCoinsNum !== null && maxWalletNum !== null && maxCoinsNum > maxWalletNum
+        ? t('maxCoinsAboveWallet')
+        : null,
+    maxWalletBalance: !optionalPositiveInt(form.maxWalletBalance, MAX_WALLET_BALANCE)
+      ? t('maxWalletHint')
+      : maxWalletNum !== null && thresholdNum !== null && maxWalletNum < thresholdNum
+        ? t('maxWalletBelowThreshold')
+        : null,
+    redeemActivationCoins: optionalPositiveInt(form.redeemActivationCoins, MAX_WALLET_BALANCE)
       ? null
-      : t('maxCoinsHint'),
-    maxWalletBalance: optionalPositiveInt(form.maxWalletBalance, MAX_WALLET_BALANCE)
-      ? null
-      : t('maxWalletHint'),
+      : t('redeemActivationHint'),
   };
   const valid = Object.values(errors).every((error) => error === null);
 
-  // Live example, mirroring the server's evaluateEarn(): the minimum-purchase
-  // gate, floor(amount / rate * multiplier), then the per-transaction cap. The
-  // wallet-balance cap depends on the customer's current balance, so it is not
-  // applied here (the note under the result explains it).
+  const estimatedSpendEtb = useMemo(() => {
+    const rate = Number(form.etbPerCoin);
+    if (thresholdNum === null || thresholdNum < 1 || !Number.isFinite(rate) || rate <= 0) {
+      return null;
+    }
+    return thresholdNum * rate;
+  }, [form.etbPerCoin, thresholdNum]);
+
+  const expiryDaysNum = /^\d+$/.test(form.coinExpiryDays) ? Number(form.coinExpiryDays) : 0;
+  const showExpiryWarning =
+    thresholdNum !== null && thresholdNum >= 1 && expiryDaysNum > 0;
+
+  // Live example, mirroring the server's evaluateEarn() in coin-math.ts:
+  // min purchase -> floor(amount / rate * multiplier) -> per-tx cap -> wallet room -> daily limit.
   const example = useMemo(() => {
     const amount = Number(exampleEtb);
     const rate = Number(form.etbPerCoin);
@@ -168,26 +203,63 @@ function CoinRuleForm({
 
     const min = form.minPurchaseEtb === '' ? null : Number(form.minPurchaseEtb);
     if (min !== null && amount < min) {
-      return { coins: 0, belowMin: true, cappedBy: null as string | null };
+      return { coins: 0, reason: 'belowMin' as const };
     }
 
     let coins = Math.floor((amount / rate) * multiplier);
-    let cappedBy: string | null = null;
+    if (coins <= 0) {
+      return { coins: 0, reason: 'tooSmall' as const };
+    }
+
+    let reason:
+      | 'maxCoinsPerTransaction'
+      | 'maxWalletBalance'
+      | 'walletFull'
+      | 'dailyLimit'
+      | 'dailyLimitReached'
+      | null = null;
 
     const maxCoins =
       form.maxCoinsPerTransaction === '' ? null : Number(form.maxCoinsPerTransaction);
     if (maxCoins !== null && coins > maxCoins) {
       coins = maxCoins;
-      cappedBy = 'maxCoinsPerTransaction';
+      reason = 'maxCoinsPerTransaction';
     }
 
-    return { coins, belowMin: false, cappedBy };
+    const maxWallet =
+      form.maxWalletBalance === '' ? null : Number(form.maxWalletBalance);
+    if (maxWallet !== null) {
+      const currentWallet = Math.max(0, Number(exampleWallet) || 0);
+      const room = maxWallet - currentWallet;
+      if (room <= 0) return { coins: 0, reason: 'walletFull' as const };
+      if (coins > room) {
+        coins = room;
+        reason = 'maxWalletBalance';
+      }
+    }
+
+    const dailyLimit = Number(form.dailyLimitPerCustomer) || 0;
+    if (dailyLimit > 0) {
+      const earnedToday = Math.max(0, Number(exampleEarnedToday) || 0);
+      const remaining = dailyLimit - earnedToday;
+      if (remaining <= 0) return { coins: 0, reason: 'dailyLimitReached' as const };
+      if (coins > remaining) {
+        coins = remaining;
+        reason = 'dailyLimit';
+      }
+    }
+
+    return { coins, reason };
   }, [
     exampleEtb,
+    exampleWallet,
+    exampleEarnedToday,
     form.etbPerCoin,
     form.bonusMultiplier,
     form.minPurchaseEtb,
     form.maxCoinsPerTransaction,
+    form.maxWalletBalance,
+    form.dailyLimitPerCustomer,
   ]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -203,6 +275,8 @@ function CoinRuleForm({
       maxCoinsPerTransaction:
         form.maxCoinsPerTransaction === '' ? null : Number(form.maxCoinsPerTransaction),
       maxWalletBalance: form.maxWalletBalance === '' ? null : Number(form.maxWalletBalance),
+      redeemActivationCoins:
+        form.redeemActivationCoins === '' ? null : Number(form.redeemActivationCoins),
       active: form.active,
     };
 
@@ -306,7 +380,34 @@ function CoinRuleForm({
               onChange={(event) => setForm({ ...form, maxWalletBalance: event.target.value })}
             />
           </Field>
+          <Field
+            label={t('redeemActivationCoins')}
+            hint={
+              estimatedSpendEtb !== null
+                ? t('activationSpendHelper', { etb: formatNumber(estimatedSpendEtb) })
+                : t('redeemActivationHint')
+            }
+            error={errors.redeemActivationCoins}
+            htmlFor="redeemActivationCoins"
+          >
+            <Input
+              id="redeemActivationCoins"
+              inputMode="numeric"
+              placeholder={t('noLimit')}
+              value={form.redeemActivationCoins}
+              onChange={(event) => setForm({ ...form, redeemActivationCoins: event.target.value })}
+            />
+          </Field>
         </div>
+
+        {showExpiryWarning ? (
+          <Alert tone="warning">
+            {t('activationExpiryWarning', {
+              days: expiryDaysNum,
+              threshold: thresholdNum ?? 0,
+            })}
+          </Alert>
+        ) : null}
 
         <label className="flex items-center gap-2 text-sm font-medium text-foreground/75">
           <input
@@ -341,6 +442,31 @@ function CoinRuleForm({
             />
           </Field>
 
+          {form.maxWalletBalance !== '' || Number(form.dailyLimitPerCustomer) > 0 ? (
+            <div className="grid grid-cols-2 gap-2">
+              {form.maxWalletBalance !== '' ? (
+                <Field label={t('calcWalletBalance')} htmlFor="exampleWallet">
+                  <Input
+                    id="exampleWallet"
+                    inputMode="numeric"
+                    value={exampleWallet}
+                    onChange={(event) => setExampleWallet(event.target.value)}
+                  />
+                </Field>
+              ) : null}
+              {Number(form.dailyLimitPerCustomer) > 0 ? (
+                <Field label={t('calcEarnedToday')} htmlFor="exampleEarnedToday">
+                  <Input
+                    id="exampleEarnedToday"
+                    inputMode="numeric"
+                    value={exampleEarnedToday}
+                    onChange={(event) => setExampleEarnedToday(event.target.value)}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="rounded-xl bg-brand-soft/60 p-4 text-center">
             <p className="text-[11px] font-semibold tracking-wider text-brand/60 uppercase">
               {t('calculatorCoins')}
@@ -350,14 +476,18 @@ function CoinRuleForm({
             </p>
           </div>
 
-          {example?.belowMin ? (
+          {example?.reason === 'belowMin' ? (
             <Alert tone="warning">{t('calcBelowMin')}</Alert>
-          ) : example?.cappedBy === 'maxCoinsPerTransaction' ? (
+          ) : example?.reason === 'walletFull' ? (
+            <Alert tone="warning">{t('calcWalletFull')}</Alert>
+          ) : example?.reason === 'dailyLimitReached' ? (
+            <Alert tone="warning">{t('calcDailyLimit')}</Alert>
+          ) : example?.reason === 'maxCoinsPerTransaction' ? (
             <Alert tone="info">{t('calcCappedTransaction')}</Alert>
-          ) : null}
-
-          {form.maxWalletBalance !== '' ? (
-            <p className="text-xs text-foreground/50">{t('calcWalletNote')}</p>
+          ) : example?.reason === 'maxWalletBalance' ? (
+            <Alert tone="info">{t('calcCappedWallet')}</Alert>
+          ) : example?.reason === 'dailyLimit' ? (
+            <Alert tone="info">{t('calcCappedDaily')}</Alert>
           ) : null}
         </div>
       </section>

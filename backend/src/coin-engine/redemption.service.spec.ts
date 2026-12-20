@@ -1,10 +1,15 @@
 import type { AuthUser } from '../common/auth.types.js';
 import { expectApiError } from '../common/testing/expect-api-error.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { OtpService } from '../auth/otp.service.js';
+import type { SmsService } from '../sms/sms.service.js';
 import { RedemptionService } from './redemption.service.js';
 import type { PushService } from '../push/push.service.js';
 
 const serviceFindUnique = vi.fn();
+const serviceFindFirst = vi.fn();
+const userFindUnique = vi.fn();
+const businessFindUnique = vi.fn();
 const redemptionFindUnique = vi.fn();
 const redemptionCreate = vi.fn();
 const redemptionUpdateMany = vi.fn();
@@ -15,18 +20,27 @@ const serviceUpdateMany = vi.fn();
 const txCreate = vi.fn();
 const auditCreate = vi.fn();
 const staffFindFirst = vi.fn();
+const coinRuleFindUnique = vi.fn();
 const transactionRunner = vi.fn();
 
 const txMock = {
-  redemption: { updateMany: redemptionUpdateMany },
-  coinWallet: { updateMany: walletUpdateMany, findUnique: walletFindUnique },
+  coinRule: { findUnique: coinRuleFindUnique },
+  redemption: { create: redemptionCreate, updateMany: redemptionUpdateMany },
+  coinWallet: {
+    updateMany: walletUpdateMany,
+    findUnique: walletFindUnique,
+    findUniqueOrThrow: walletFindUnique,
+  },
   service: { updateMany: serviceUpdateMany },
   transaction: { create: txCreate },
   auditLog: { create: auditCreate },
 };
 
 const prisma = {
-  service: { findUnique: serviceFindUnique },
+  service: { findUnique: serviceFindUnique, findFirst: serviceFindFirst },
+  user: { findUnique: userFindUnique },
+  business: { findUnique: businessFindUnique },
+  coinRule: { findUnique: coinRuleFindUnique },
   redemption: {
     findUnique: redemptionFindUnique,
     create: redemptionCreate,
@@ -34,12 +48,21 @@ const prisma = {
   },
   transaction: { findUnique: priorTxFindUnique },
   coinWallet: { findUnique: walletFindUnique, updateMany: walletUpdateMany },
+  auditLog: { create: auditCreate },
   staff: { findFirst: staffFindFirst },
   $transaction: transactionRunner,
 } as unknown as PrismaService;
 
 const pushNotify = vi.fn();
-const service = new RedemptionService(prisma, { notifyUser: pushNotify } as unknown as PushService);
+const requestRedeemOtp = vi.fn();
+const otpVerify = vi.fn();
+const smsSend = vi.fn();
+const service = new RedemptionService(
+  prisma,
+  { notifyUser: pushNotify } as unknown as PushService,
+  { requestRedeemOtp, verify: otpVerify, ttlSeconds: 300 } as unknown as OtpService,
+  { sendSMS: smsSend } as unknown as SmsService,
+);
 
 const client: AuthUser = { sub: 'client-1', role: 'CLIENT', phone: '+251911000011' };
 const staff: AuthUser = { sub: 'staff-user-1', role: 'STAFF', phone: '+251911000003' };
@@ -75,8 +98,9 @@ beforeEach(() => {
   vi.clearAllMocks();
 
   serviceFindUnique.mockResolvedValue(serviceRow);
+  coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: null });
   redemptionFindUnique.mockResolvedValue(null);
-  walletFindUnique.mockResolvedValue({ balance: 30 });
+  walletFindUnique.mockResolvedValue({ balance: 30, activatedAt: null });
   redemptionCreate.mockResolvedValue(redemptionRow());
 
   staffFindFirst.mockResolvedValue({ businessId: 'business-1' });
@@ -352,5 +376,219 @@ describe('RedemptionService.confirm', () => {
     const result = await service.confirm(staff, { code: 'K7M2PQX4TA', idempotencyKey: 'confirm-key-1' });
 
     expect(result).toMatchObject({ transactionId: 'tx-winner', coins: -25 });
+  });
+});
+
+describe('RedemptionService — redeem activation threshold', () => {
+  it('request rejects with REDEEM_WALLET_LOCKED and coinsNeeded when wallet is locked and below threshold', async () => {
+    coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 200 });
+    walletFindUnique.mockResolvedValue({ balance: 50, activatedAt: null });
+
+    let caught: unknown;
+    try {
+      await service.request(client, { serviceId: 'service-1', idempotencyKey: 'locked-1' });
+    } catch (e) {
+      caught = e;
+    }
+    expect((caught as { getStatus: () => number }).getStatus()).toBe(422);
+    expect((caught as { getResponse: () => unknown }).getResponse()).toMatchObject({
+      code: 'REDEEM_WALLET_LOCKED',
+      coinsNeeded: 150,
+      balance: 50,
+      threshold: 200,
+    });
+    expect(redemptionCreate).not.toHaveBeenCalled();
+  });
+
+  it('request auto-activates and succeeds when threshold was lowered below current balance', async () => {
+    coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 20 });
+    walletFindUnique.mockResolvedValue({ balance: 30, activatedAt: null });
+    walletUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.request(client, {
+      serviceId: 'service-1',
+      idempotencyKey: 'lowered-1',
+    });
+
+    expect(result).toMatchObject({ code: 'K7M2PQX4TA', balance: 30 });
+    expect(walletUpdateMany).toHaveBeenCalledWith({
+      where: { customerId: 'client-1', businessId: 'business-1', activatedAt: null },
+      data: { activatedAt: expect.any(Date) },
+    });
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'wallet.activated',
+        entity: 'customer',
+        entityId: 'client-1',
+      }),
+    });
+  });
+
+  it('request succeeds when wallet is already activated even if balance is below threshold (sticky)', async () => {
+    coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 200 });
+    walletFindUnique.mockResolvedValue({
+      balance: 30,
+      activatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+
+    const result = await service.request(client, {
+      serviceId: 'service-1',
+      idempotencyKey: 'sticky-1',
+    });
+
+    expect(result).toMatchObject({ code: 'K7M2PQX4TA', balance: 30 });
+  });
+
+  it('confirm rejects with REDEEM_WALLET_LOCKED and leaves code PENDING when wallet is locked', async () => {
+    redemptionFindUnique.mockResolvedValue(redemptionRow());
+    coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 200 });
+    walletFindUnique.mockResolvedValue({ balance: 50, activatedAt: null });
+
+    let caught: unknown;
+    try {
+      await service.confirm(staff, { code: 'K7M2PQX4TA' });
+    } catch (e) {
+      caught = e;
+    }
+    expect((caught as { getStatus: () => number }).getStatus()).toBe(422);
+    expect((caught as { getResponse: () => unknown }).getResponse()).toMatchObject({
+      code: 'REDEEM_WALLET_LOCKED',
+      coinsNeeded: 150,
+    });
+    expect(redemptionUpdateMany).not.toHaveBeenCalled();
+    expect(txCreate).not.toHaveBeenCalled();
+  });
+
+  it('confirm auto-activates and succeeds when threshold was lowered below current balance', async () => {
+    redemptionFindUnique.mockResolvedValue(redemptionRow());
+    coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 20 });
+    walletFindUnique
+      .mockResolvedValueOnce({ balance: 30, activatedAt: null })
+      .mockResolvedValueOnce({ balance: 5 });
+
+    const result = await service.confirm(staff, { code: 'K7M2PQX4TA' });
+
+    expect(result).toMatchObject({ coins: -25, balanceAfter: 5 });
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'wallet.activated' }),
+    });
+  });
+
+  describe('phone redemption (unclaimed / no-app customer)', () => {
+    it('requestPhoneRedemption enforces tenant isolation (404 when customer has no wallet at staff business)', async () => {
+      serviceFindFirst.mockResolvedValue(serviceRow);
+      userFindUnique.mockResolvedValue({
+        id: 'client-other',
+        role: 'CLIENT',
+        status: 'ACTIVE',
+      });
+      walletFindUnique.mockResolvedValue(null);
+
+      await expectApiError(
+        () =>
+          service.requestPhoneRedemption(staff, {
+            phone: '+251911223344',
+            serviceId: 'service-1',
+          }),
+        404,
+        'CUSTOMER_NOT_FOUND',
+      );
+      expect(requestRedeemOtp).not.toHaveBeenCalled();
+    });
+
+    it('requestPhoneRedemption rejects locked wallet with REDEEM_WALLET_LOCKED', async () => {
+      serviceFindFirst.mockResolvedValue(serviceRow);
+      userFindUnique.mockResolvedValue({
+        id: 'client-1',
+        role: 'CLIENT',
+        status: 'ACTIVE',
+      });
+      walletFindUnique.mockResolvedValue({ balance: 120, activatedAt: null });
+      coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: 200 });
+
+      await expectApiError(
+        () =>
+          service.requestPhoneRedemption(staff, {
+            phone: '+251911000011',
+            serviceId: 'service-1',
+          }),
+        422,
+        'REDEEM_WALLET_LOCKED',
+        { coinsNeeded: 80, balance: 120, threshold: 200 },
+      );
+      expect(requestRedeemOtp).not.toHaveBeenCalled();
+    });
+
+    it('confirmPhoneRedemption verifies REDEEM OTP, debits wallet, and sends SMS unless opted out', async () => {
+      priorTxFindUnique.mockResolvedValue(null);
+      serviceFindFirst.mockResolvedValue(serviceRow);
+      userFindUnique.mockResolvedValue({
+        id: 'client-1',
+        role: 'CLIENT',
+        status: 'ACTIVE',
+        smsOptOut: false,
+        claimedAt: null,
+      });
+      otpVerify.mockResolvedValue(undefined);
+      walletFindUnique
+        .mockResolvedValueOnce({ balance: 100, activatedAt: new Date() })
+        .mockResolvedValueOnce({ balance: 75 });
+      coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: null });
+      walletUpdateMany.mockResolvedValue({ count: 1 });
+      redemptionCreate.mockResolvedValue({ id: 'redemption-phone-1' });
+      txCreate.mockResolvedValue({ id: 'tx-phone-1' });
+      businessFindUnique.mockResolvedValue({ name: 'History Hotel' });
+      smsSend.mockResolvedValue(undefined);
+
+      const result = await service.confirmPhoneRedemption(staff, {
+        phone: '+251911000011',
+        serviceId: 'service-1',
+        code: '123456',
+        idempotencyKey: 'phone-confirm-1',
+      });
+
+      expect(otpVerify).toHaveBeenCalledWith('+251911000011', '123456', 'REDEEM');
+      expect(result).toMatchObject({
+        redemptionId: 'redemption-phone-1',
+        transactionId: 'tx-phone-1',
+        coins: -25,
+        balanceAfter: 75,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(smsSend).toHaveBeenCalledWith(
+        '+251911000011',
+        expect.stringContaining('Redeemed Standard Room Night (-25 coins)'),
+      );
+    });
+
+    it('confirmPhoneRedemption skips SMS when customer has smsOptOut = true', async () => {
+      priorTxFindUnique.mockResolvedValue(null);
+      serviceFindFirst.mockResolvedValue(serviceRow);
+      userFindUnique.mockResolvedValue({
+        id: 'client-1',
+        role: 'CLIENT',
+        status: 'ACTIVE',
+        smsOptOut: true,
+        claimedAt: null,
+      });
+      otpVerify.mockResolvedValue(undefined);
+      walletFindUnique
+        .mockResolvedValueOnce({ balance: 100, activatedAt: new Date() })
+        .mockResolvedValueOnce({ balance: 75 });
+      coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: null });
+      walletUpdateMany.mockResolvedValue({ count: 1 });
+      redemptionCreate.mockResolvedValue({ id: 'redemption-phone-2' });
+      txCreate.mockResolvedValue({ id: 'tx-phone-2' });
+
+      await service.confirmPhoneRedemption(staff, {
+        phone: '+251911000011',
+        serviceId: 'service-1',
+        code: '123456',
+        idempotencyKey: 'phone-confirm-2',
+      });
+
+      await new Promise((r) => setTimeout(r, 0));
+      expect(smsSend).not.toHaveBeenCalled();
+    });
   });
 });

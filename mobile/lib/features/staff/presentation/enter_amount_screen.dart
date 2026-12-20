@@ -18,9 +18,11 @@ import 'staff_widgets.dart';
 /// Online: calls EARN and shows the server's coins. Offline (or a network
 /// failure): stores the earn with its idempotency key and shows "pending sync".
 class EnterAmountScreen extends ConsumerStatefulWidget {
-  const EnterAmountScreen({super.key, required this.clientToken});
+  const EnterAmountScreen({super.key, this.clientToken, this.phone})
+      : assert(clientToken != null || phone != null);
 
-  final String clientToken;
+  final String? clientToken;
+  final String? phone;
 
   @override
   ConsumerState<EnterAmountScreen> createState() => _EnterAmountScreenState();
@@ -66,6 +68,7 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
     try {
       final result = await ref.read(staffRepositoryProvider).earn(
             clientToken: widget.clientToken,
+            phone: widget.phone,
             amountEtb: amountEtb,
             idempotencyKey: newIdempotencyKey(),
           );
@@ -79,6 +82,7 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
       if (error.isNetworkError) {
         await ref.read(pendingSyncControllerProvider.notifier).enqueue(
               clientToken: widget.clientToken,
+              phone: widget.phone,
               amountEtb: amountEtb,
             );
         if (!mounted) return;
@@ -107,6 +111,26 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
         children: [
+          if (widget.phone != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.navy.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.phone_iphone_rounded, size: 18, color: AppColors.navy),
+                  const SizedBox(width: 8),
+                  Text(
+                    widget.phone!,
+                    style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.navy),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           Text(
             l10n.staffAmountLabel,
             style: theme.textTheme.labelLarge?.copyWith(

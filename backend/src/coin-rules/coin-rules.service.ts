@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import {
   MAX_COINS_PER_TRANSACTION,
+  MAX_REDEEM_ACTIVATION_COINS,
   MAX_WALLET_BALANCE,
   type CreateCoinRuleInput,
   type UpdateCoinRuleInput,
@@ -16,13 +17,14 @@ import {
   toCoinRuleResponse,
   type CoinRuleResponse,
 } from './dto/coin-rule.response.js';
+import { assertCoinLimitRelations } from './coin-rule-limits.js';
 
 /** Same rule as the DTO, enforced again here for non-HTTP callers. */
 const POSITIVE_DECIMAL_12_2 = /^(?=.*[1-9])\d{1,10}(\.\d{1,2})?$/;
 
 type LimitInput = Pick<
   CreateCoinRuleInput | UpdateCoinRuleInput,
-  'minPurchaseEtb' | 'maxCoinsPerTransaction' | 'maxWalletBalance'
+  'minPurchaseEtb' | 'maxCoinsPerTransaction' | 'maxWalletBalance' | 'redeemActivationCoins'
 >;
 
 /**
@@ -54,6 +56,7 @@ export class CoinRulesService {
   ): Promise<CoinRuleResponse> {
     await this.tenancy.assertBusinessAccess(user, businessId);
     this.assertLimits(input);
+    this.assertRelations(input, null);
 
     const existing = await this.prisma.coinRule.findUnique({ where: { businessId } });
     if (existing) {
@@ -81,6 +84,9 @@ export class CoinRulesService {
           : {}),
         ...(input.maxWalletBalance !== undefined
           ? { maxWalletBalance: input.maxWalletBalance }
+          : {}),
+        ...(input.redeemActivationCoins !== undefined
+          ? { redeemActivationCoins: input.redeemActivationCoins }
           : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
       },
@@ -110,6 +116,9 @@ export class CoinRulesService {
     await this.tenancy.assertBusinessAccess(user, businessId);
     this.assertLimits(input);
     const before = await this.requireRule(businessId, ruleId);
+    // Cross-field checks use the EFFECTIVE values (input merged over the stored
+    // rule), so updating just one limit still validates against the others.
+    this.assertRelations(input, before);
 
     const rule = await this.prisma.coinRule.update({ where: { id: ruleId }, data: input });
 
@@ -147,7 +156,8 @@ export class CoinRulesService {
   }
 
   private assertLimits(input: LimitInput): void {
-    const { minPurchaseEtb, maxCoinsPerTransaction, maxWalletBalance } = input;
+    const { minPurchaseEtb, maxCoinsPerTransaction, maxWalletBalance, redeemActivationCoins } =
+      input;
 
     if (minPurchaseEtb != null && !POSITIVE_DECIMAL_12_2.test(minPurchaseEtb)) {
       throw apiError(
@@ -180,6 +190,38 @@ export class CoinRulesService {
         `maxWalletBalance must be an integer between 1 and ${MAX_WALLET_BALANCE}.`,
       );
     }
+    if (
+      redeemActivationCoins != null &&
+      (!Number.isInteger(redeemActivationCoins) ||
+        redeemActivationCoins < 1 ||
+        redeemActivationCoins > MAX_REDEEM_ACTIVATION_COINS)
+    ) {
+      throw apiError(
+        422,
+        'INVALID_COIN_LIMIT',
+        `redeemActivationCoins must be an integer between 1 and ${MAX_REDEEM_ACTIVATION_COINS}.`,
+      );
+    }
+  }
+
+  /**
+   * Cross-field consistency over the EFFECTIVE limits: a field present in the
+   * input (even as null) wins, otherwise the stored value (create has none).
+   */
+  private assertRelations(input: LimitInput, existing: CoinRule | null): void {
+    const effective = (
+      key: 'maxCoinsPerTransaction' | 'maxWalletBalance' | 'redeemActivationCoins',
+    ): number | null => {
+      const value = input[key];
+      if (value !== undefined) return value;
+      return existing ? existing[key] : null;
+    };
+
+    assertCoinLimitRelations({
+      maxCoinsPerTransaction: effective('maxCoinsPerTransaction'),
+      maxWalletBalance: effective('maxWalletBalance'),
+      redeemActivationCoins: effective('redeemActivationCoins'),
+    });
   }
 
   private async requireRule(businessId: string, ruleId: string): Promise<CoinRule> {

@@ -21,12 +21,16 @@ class AppUser {
     required this.language,
     this.email,
     this.fullName,
+    this.bio,
+    this.avatarUrl,
   });
 
   final String id;
   final String phone;
   final String? email;
   final String? fullName;
+  final String? bio;
+  final String? avatarUrl;
   final UserRole role;
   final String status;
   final String language;
@@ -36,6 +40,8 @@ class AppUser {
         phone: json['phone'] as String,
         email: json['email'] as String?,
         fullName: json['fullName'] as String?,
+        bio: json['bio'] as String?,
+        avatarUrl: json['avatarUrl'] as String?,
         role: UserRole.fromApi(json['role'] as String),
         status: json['status'] as String? ?? 'ACTIVE',
         language: json['language'] as String? ?? 'EN',
@@ -46,6 +52,8 @@ class AppUser {
         'phone': phone,
         'email': email,
         'fullName': fullName,
+        'bio': bio,
+        'avatarUrl': avatarUrl,
         'role': role.name,
         'status': status,
         'language': language,
@@ -59,6 +67,8 @@ class AppUser {
       phone: json['phone'] as String,
       email: json['email'] as String?,
       fullName: json['fullName'] as String?,
+      bio: json['bio'] as String?,
+      avatarUrl: json['avatarUrl'] as String?,
       role: UserRole.values.firstWhere((role) => role.name == roleName, orElse: () => UserRole.client),
       status: json['status'] as String? ?? 'ACTIVE',
       language: json['language'] as String? ?? 'EN',

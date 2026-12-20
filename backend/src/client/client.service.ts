@@ -6,6 +6,7 @@ import { pageSize, toPage, decodeCursor, cursorWhere, type Page } from '../commo
 import { toBusinessResponse, type BusinessResponse } from '../businesses/dto/business.response.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { toUserResponse, type UserProfile } from '../auth/dto/user.response.js';
+import { deleteUploadedFile } from '../uploads.js';
 import type {
   ClientBusinessQuery,
   ClientCatalogQuery,
@@ -97,15 +98,33 @@ export class ClientService {
     const rows = await this.prisma.coinWallet.findMany({
       where: { customerId: user.sub },
       orderBy: [{ createdAt: 'desc' }],
-      include: { business: { select: { id: true, name: true } } },
+      include: {
+        business: {
+          select: {
+            id: true,
+            name: true,
+            coinRule: { select: { redeemActivationCoins: true } },
+          },
+        },
+      },
     });
 
-    return rows.map((row) => ({
-      businessId: row.businessId,
-      businessName: row.business.name,
-      balance: row.balance,
-      joinedAt: row.createdAt.toISOString(),
-    }));
+    return rows.map((row) => {
+      const threshold = row.business.coinRule?.redeemActivationCoins ?? null;
+      const activated = threshold == null || row.activatedAt != null;
+      const coinsToActivate =
+        threshold == null ? null : activated ? 0 : Math.max(0, threshold - row.balance);
+
+      return {
+        businessId: row.businessId,
+        businessName: row.business.name,
+        balance: row.balance,
+        joinedAt: row.createdAt.toISOString(),
+        activated,
+        threshold,
+        coinsToActivate,
+      };
+    });
   }
 
   async catalog(
@@ -211,12 +230,18 @@ export class ClientService {
   }
 
   async updateProfile(user: AuthUser, input: UpdateProfileInput): Promise<UserProfile> {
+    const fields = Object.entries(input)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key);
+
     try {
       const updated = await this.prisma.user.update({
         where: { id: user.sub },
         data: {
-          ...(input.language ? { language: input.language } : {}),
-          ...(input.email ? { email: input.email } : {}),
+          ...(input.language !== undefined ? { language: input.language } : {}),
+          ...(input.fullName !== undefined ? { fullName: input.fullName } : {}),
+          ...(input.email !== undefined ? { email: input.email } : {}),
+          ...(input.bio !== undefined ? { bio: input.bio } : {}),
         },
       });
 
@@ -225,7 +250,7 @@ export class ClientService {
         action: 'user.profile_updated',
         entity: 'user',
         entityId: user.sub,
-        metadata: { fields: Object.keys(input) },
+        metadata: { fields },
       });
 
       return toUserResponse(updated);
@@ -235,5 +260,55 @@ export class ClientService {
       }
       throw error;
     }
+  }
+
+  async setAvatar(user: AuthUser, avatarUrl: string): Promise<UserProfile> {
+    const previous = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+      select: { avatarUrl: true },
+    });
+
+    const updated = await this.prisma.user.update({
+      where: { id: user.sub },
+      data: { avatarUrl },
+    });
+
+    if (previous?.avatarUrl && previous.avatarUrl !== avatarUrl) {
+      await deleteUploadedFile(previous.avatarUrl);
+    }
+
+    this.audit.record({
+      actorId: user.sub,
+      action: 'user.avatar_updated',
+      entity: 'user',
+      entityId: user.sub,
+      metadata: { hasAvatar: true },
+    });
+
+    return toUserResponse(updated);
+  }
+
+  async deleteAvatar(user: AuthUser): Promise<UserProfile> {
+    const previous = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+      select: { avatarUrl: true },
+    });
+
+    const updated = await this.prisma.user.update({
+      where: { id: user.sub },
+      data: { avatarUrl: null },
+    });
+
+    await deleteUploadedFile(previous?.avatarUrl);
+
+    this.audit.record({
+      actorId: user.sub,
+      action: 'user.avatar_deleted',
+      entity: 'user',
+      entityId: user.sub,
+      metadata: { hasAvatar: false },
+    });
+
+    return toUserResponse(updated);
   }
 }

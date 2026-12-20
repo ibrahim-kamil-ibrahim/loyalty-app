@@ -1,6 +1,8 @@
+import type { ConfigService } from '@nestjs/config';
 import type { AuthUser } from '../common/auth.types.js';
 import { expectApiError } from '../common/testing/expect-api-error.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { SmsService } from '../sms/sms.service.js';
 import type { ClientQrService } from './client-qr.service.js';
 import { EarnService } from './earn.service.js';
 import type { FraudService } from './fraud.service.js';
@@ -8,8 +10,11 @@ import type { PushService } from '../push/push.service.js';
 
 const staffFindFirst = vi.fn();
 const userFindUnique = vi.fn();
+const userCreate = vi.fn();
+const userCount = vi.fn();
 const txFindUnique = vi.fn();
 const walletFindUnique = vi.fn();
+const businessFindUnique = vi.fn();
 const transactionRunner = vi.fn();
 
 const coinRuleFindUnique = vi.fn();
@@ -24,6 +29,7 @@ const auditFindFirst = vi.fn();
 const verify = vi.fn();
 const evaluateEarn = vi.fn();
 const pushNotify = vi.fn();
+const smsSend = vi.fn();
 
 const txMock = {
   coinRule: { findUnique: coinRuleFindUnique },
@@ -35,10 +41,11 @@ const txMock = {
 
 const prisma = {
   staff: { findFirst: staffFindFirst },
-  user: { findUnique: userFindUnique },
+  user: { findUnique: userFindUnique, create: userCreate, count: userCount },
   transaction: { findUnique: txFindUnique },
   coinWallet: { findUnique: walletFindUnique },
-  auditLog: { findFirst: auditFindFirst },
+  business: { findUnique: businessFindUnique },
+  auditLog: { findFirst: auditFindFirst, create: auditCreate },
   $transaction: transactionRunner,
 } as unknown as PrismaService;
 
@@ -47,6 +54,8 @@ const service = new EarnService(
   { verify } as unknown as ClientQrService,
   { evaluateEarn } as unknown as FraudService,
   { notifyUser: pushNotify } as unknown as PushService,
+  { sendSMS: smsSend } as unknown as SmsService,
+  { get: () => undefined } as unknown as ConfigService,
 );
 
 const staff: AuthUser = { sub: 'staff-user-1', role: 'STAFF', phone: '+251911000003' };
@@ -56,7 +65,17 @@ beforeEach(() => {
 
   staffFindFirst.mockResolvedValue({ businessId: 'business-1' });
   verify.mockReturnValue({ clientId: 'client-1' });
-  userFindUnique.mockResolvedValue({ role: 'CLIENT', status: 'ACTIVE' });
+  userFindUnique.mockResolvedValue({
+    id: 'client-1',
+    role: 'CLIENT',
+    status: 'ACTIVE',
+    phone: '+251911000009',
+    claimedAt: new Date('2026-01-01T00:00:00.000Z'),
+    smsOptOut: false,
+  });
+  userCount.mockResolvedValue(0);
+  businessFindUnique.mockResolvedValue({ name: 'History Hotel' });
+  smsSend.mockResolvedValue(undefined);
   txFindUnique.mockResolvedValue(null);
   walletFindUnique.mockResolvedValue({ balance: 20 });
 
@@ -404,6 +423,212 @@ describe('EarnService', () => {
     await expect(service.earn(staff, input)).resolves.toMatchObject({
       coins: 20,
       fraudFlags: [],
+      activatedNow: false,
     });
+  });
+
+  it('unlocks redeeming (activatedNow: true) and writes wallet.activated audit when balance reaches threshold', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+      redeemActivationCoins: 200,
+    });
+    txWalletFindUnique.mockResolvedValue({ balance: 180, activatedAt: null });
+    walletUpsert.mockResolvedValue({ balance: 200 });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({ coins: 20, balanceAfter: 200, activatedNow: true });
+    expect(walletUpsert).toHaveBeenCalledWith({
+      where: { customerId_businessId: { customerId: 'client-1', businessId: 'business-1' } },
+      create: {
+        customerId: 'client-1',
+        businessId: 'business-1',
+        balance: 20,
+        activatedAt: expect.any(Date),
+      },
+      update: {
+        balance: { increment: 20 },
+        activatedAt: expect.any(Date),
+      },
+    });
+    expect(auditCreate).toHaveBeenCalledTimes(2);
+    expect(auditCreate).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'wallet.activated',
+          entity: 'customer',
+          entityId: 'client-1',
+        }),
+      }),
+    );
+  });
+
+  it('stays locked (activatedNow: false) when balance is threshold - 1', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+      redeemActivationCoins: 200,
+    });
+    txWalletFindUnique.mockResolvedValue({ balance: 179, activatedAt: null });
+    walletUpsert.mockResolvedValue({ balance: 199 });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({ coins: 20, balanceAfter: 199, activatedNow: false });
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not re-activate an already activated wallet even if balance dropped to 0', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+      redeemActivationCoins: 200,
+    });
+    txWalletFindUnique.mockResolvedValue({
+      balance: 0,
+      activatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+    walletUpsert.mockResolvedValue({ balance: 20 });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({ coins: 20, balanceAfter: 20, activatedNow: false });
+    expect(auditCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('idempotent earn replay preserves activatedNow: true without re-activating', async () => {
+    txFindUnique.mockResolvedValue({
+      id: 'tx-0',
+      type: 'EARN',
+      coins: 20,
+      customerId: 'client-1',
+      amountEtb: '2000.00',
+    });
+    walletFindUnique.mockResolvedValue({ balance: 200 });
+    auditFindFirst.mockResolvedValue({ metadata: { cappedBy: null, activatedNow: true } });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({
+      transactionId: 'tx-0',
+      multiplier: 'replayed',
+      activatedNow: true,
+    });
+    expect(transactionRunner).not.toHaveBeenCalled();
+  });
+
+  it('earns by phone for a new customer, creating an unclaimed CLIENT and sending welcome SMS', async () => {
+    userFindUnique.mockResolvedValue(null);
+    userCreate.mockResolvedValue({
+      id: 'client-unclaimed-1',
+      role: 'CLIENT',
+      status: 'ACTIVE',
+      phone: '+251911223344',
+      claimedAt: null,
+      smsOptOut: false,
+    });
+
+    const result = await service.earn(staff, {
+      phone: '+251911223344',
+      amountEtb: '2000.00',
+      idempotencyKey: 'earn-phone-1',
+    });
+
+    expect(result).toMatchObject({ coins: 20, transactionId: 'tx-1' });
+    expect(userCreate).toHaveBeenCalledWith({
+      data: {
+        phone: '+251911223344',
+        fullName: null,
+        passwordHash: null,
+        role: 'CLIENT',
+        status: 'ACTIVE',
+        claimedAt: null,
+        createdByBusinessId: 'business-1',
+        createdByUserId: 'staff-user-1',
+      },
+      select: { id: true, role: true, status: true, phone: true, claimedAt: true, smsOptOut: true },
+    });
+    // Wait a microtask for fire-and-forget sendEarnSms
+    await new Promise((r) => setTimeout(r, 0));
+    expect(smsSend).toHaveBeenCalledWith(
+      '+251911223344',
+      expect.stringContaining('You earned 20 coins'),
+    );
+  });
+
+  it('rejects earn by phone if the phone belongs to a non-CLIENT role', async () => {
+    userFindUnique.mockResolvedValue({
+      id: 'staff-2',
+      role: 'STAFF',
+      status: 'ACTIVE',
+      phone: '+251911223344',
+      claimedAt: new Date(),
+      smsOptOut: false,
+    });
+
+    await expectApiError(
+      () =>
+        service.earn(staff, {
+          phone: '+251911223344',
+          amountEtb: '2000.00',
+          idempotencyKey: 'earn-phone-non-client',
+        }),
+      422,
+      'INVALID_CUSTOMER_PHONE',
+    );
+    expect(userCreate).not.toHaveBeenCalled();
+  });
+
+  it('enforces STAFF_NEW_PHONES_PER_DAY cap when creating unclaimed users', async () => {
+    userFindUnique.mockResolvedValue(null);
+    userCount.mockResolvedValue(50);
+
+    await expectApiError(
+      () =>
+        service.earn(staff, {
+          phone: '+251911223344',
+          amountEtb: '2000.00',
+          idempotencyKey: 'earn-phone-cap',
+        }),
+      429,
+      'STAFF_NEW_PHONES_DAILY_CAP',
+    );
+    expect(userCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not send SMS when an unclaimed customer has smsOptOut enabled', async () => {
+    userFindUnique.mockResolvedValue({
+      id: 'client-unclaimed-2',
+      role: 'CLIENT',
+      status: 'ACTIVE',
+      phone: '+251911223344',
+      claimedAt: null,
+      smsOptOut: true,
+    });
+
+    await service.earn(staff, {
+      phone: '+251911223344',
+      amountEtb: '2000.00',
+      idempotencyKey: 'earn-phone-optout',
+    });
+
+    expect(smsSend).not.toHaveBeenCalled();
   });
 });

@@ -778,6 +778,111 @@ describeWithDb('platform flows (e2e)', () => {
     expect(uncapped.body).toMatchObject({ coins: 10, cappedBy: null });
   });
 
+  it('redeem activation threshold: lock -> earn -> unlock -> redeem (sticky)', async () => {
+    // Register a fresh client so their wallet starts with activatedAt = null.
+    const lockedReg = await api()
+      .post('/api/v1/auth/register')
+      .send({
+        fullName: 'Threshold Client',
+        phone: '+251900000088',
+        password: '123456',
+        acceptedTerms: true,
+      })
+      .expect(201);
+    const lockedToken = lockedReg.body.accessToken as string;
+
+    const ruleId = (
+      await api()
+        .get(`/api/v1/businesses/${businessId}/coin-rules`)
+        .set(as(ownerToken))
+        .expect(200)
+    ).body[0].id as string;
+    const ruleUrl = `/api/v1/businesses/${businessId}/coin-rules/${ruleId}`;
+
+    // Set threshold = 15 coins (etbPerCoin = 100.00).
+    await api()
+      .patch(ruleUrl)
+      .set(as(ownerToken))
+      .send({ redeemActivationCoins: 15 })
+      .expect(200);
+
+    await api().post(`/api/v1/client/businesses/${businessId}/join`).set(as(lockedToken)).expect(201);
+
+    const qr = (await api().get('/api/v1/client/qr').set(as(lockedToken)).expect(200)).body
+      .token as string;
+
+    // Earn 10 coins (< 15): wallet remains locked.
+    const earn1 = await api()
+      .post('/api/v1/staff/earn')
+      .set(as(staffToken))
+      .send({ clientToken: qr, amountEtb: '1000.00', idempotencyKey: 'e2e-thresh-1' })
+      .expect(201);
+    expect(earn1.body).toMatchObject({ coins: 10, balanceAfter: 10, activatedNow: false });
+
+    // Client wallets endpoint reports locked + coinsToActivate = 5.
+    const walletsBefore = await api()
+      .get('/api/v1/client/wallets')
+      .set(as(lockedToken))
+      .expect(200);
+    expect(walletsBefore.body[0]).toMatchObject({
+      balance: 10,
+      activated: false,
+      threshold: 15,
+      coinsToActivate: 5,
+    });
+
+    // Redeem request is rejected while locked (assuming a 5-coin service exists or created).
+    const service = await api()
+      .post(`/api/v1/businesses/${businessId}/services`)
+      .set(as(ownerToken))
+      .send({ name: 'Threshold Espresso', priceCoins: 5 })
+      .expect(201);
+
+    const lockedRedeem = await api()
+      .post('/api/v1/client/redemptions')
+      .set(as(lockedToken))
+      .send({ serviceId: service.body.id, idempotencyKey: 'e2e-thresh-redeem-locked' })
+      .expect(422);
+    expect(lockedRedeem.body).toMatchObject({
+      code: 'REDEEM_WALLET_LOCKED',
+      coinsNeeded: 5,
+    });
+
+    // Earn 5 more coins -> crosses threshold (15) -> unlocks!
+    const earn2 = await api()
+      .post('/api/v1/staff/earn')
+      .set(as(staffToken))
+      .send({ clientToken: qr, amountEtb: '500.00', idempotencyKey: 'e2e-thresh-2' })
+      .expect(201);
+    expect(earn2.body).toMatchObject({ coins: 5, balanceAfter: 15, activatedNow: true });
+
+    // Redeem now succeeds and confirms!
+    const req = await api()
+      .post('/api/v1/client/redemptions')
+      .set(as(lockedToken))
+      .send({ serviceId: service.body.id, idempotencyKey: 'e2e-thresh-redeem-ok' })
+      .expect(201);
+
+    const lookup = await api()
+      .get(`/api/v1/staff/redemptions/lookup?code=${req.body.code}`)
+      .set(as(staffToken))
+      .expect(200);
+    expect(lookup.body).toMatchObject({ locked: false, coinsNeeded: null });
+
+    await api()
+      .post('/api/v1/staff/redemptions/confirm')
+      .set(as(staffToken))
+      .send({ code: req.body.code, idempotencyKey: 'e2e-thresh-confirm-ok' })
+      .expect(201);
+
+    // Clear threshold for subsequent tests.
+    await api()
+      .patch(ruleUrl)
+      .set(as(ownerToken))
+      .send({ redeemActivationCoins: null })
+      .expect(200);
+  });
+
   it('privacy: device registration and account deletion anonymize the user', async () => {
     const deviceToken = 'e2e-device-token-1234567890';
 
@@ -852,5 +957,58 @@ describeWithDb('platform flows (e2e)', () => {
       .post('/api/v1/auth/register')
       .send({ phone: '+251911000099', role: 'SUPER_ADMIN' })
       .expect(400); // forbidNonWhitelisted: role is not part of the DTO
+  });
+
+  it('unclaimed customer: earn by phone -> claim via OTP -> see balance -> redeem', async () => {
+    const unclaimedPhone = '+251911887766';
+
+    // Staff awards coins by phone before the customer has the app.
+    const earnRes = await api()
+      .post('/api/v1/staff/earn')
+      .set(as(staffToken))
+      .send({
+        phone: unclaimedPhone,
+        amountEtb: '3000.00',
+        idempotencyKey: 'e2e-unclaimed-earn-1',
+      })
+      .expect(201);
+    expect(earnRes.body.coins).toBe(30);
+
+    // Customer later installs the app, requests OTP, and claims their account (no name required).
+    await api().post('/api/v1/auth/otp/request').send({ phone: unclaimedPhone }).expect(200);
+    const code = sms.lastCode(unclaimedPhone);
+
+    const claimRes = await api()
+      .post('/api/v1/auth/otp/verify')
+      .send({ phone: unclaimedPhone, code, acceptedTerms: true, language: 'EN' })
+      .expect(200);
+
+    expect(claimRes.body.user.fullName).toBeNull();
+    const claimedToken = claimRes.body.accessToken as string;
+
+    // Customer sees their previously earned balance.
+    const walletsRes = await api()
+      .get('/api/v1/client/wallets')
+      .set(as(claimedToken))
+      .expect(200);
+    expect(walletsRes.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ businessId, balance: 30 }),
+      ]),
+    );
+
+    // Customer redeems a service.
+    const redeemRes = await api()
+      .post('/api/v1/client/redemptions')
+      .set(as(claimedToken))
+      .send({ serviceId, idempotencyKey: 'e2e-unclaimed-redeem-1' })
+      .expect(201);
+    expect(redeemRes.body.code).toBeTruthy();
+
+    await api()
+      .post('/api/v1/staff/redemptions/confirm')
+      .set(as(staffToken))
+      .send({ code: redeemRes.body.code, idempotencyKey: 'e2e-unclaimed-confirm-1' })
+      .expect(200);
   });
 });

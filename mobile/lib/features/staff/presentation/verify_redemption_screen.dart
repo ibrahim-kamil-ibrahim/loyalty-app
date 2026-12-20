@@ -156,6 +156,12 @@ class _VerifyRedemptionScreenState extends ConsumerState<VerifyRedemptionScreen>
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => context.push('/staff/phone-redeem'),
+            icon: const Icon(Icons.phone_iphone_rounded),
+            label: Text(l10n.staffCustomerNoApp),
+          ),
         ],
       ),
     );

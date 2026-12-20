@@ -13,10 +13,11 @@ export type CoinRule = {
   bonusMultiplier: string;
   coinExpiryDays: number;
   dailyLimitPerCustomer: number;
-  /** Optional earn limits; null = no limit. */
+  /** Optional earn limits & redeem threshold; null = no limit / no threshold. */
   minPurchaseEtb: string | null;
   maxCoinsPerTransaction: number | null;
   maxWalletBalance: number | null;
+  redeemActivationCoins: number | null;
   active: boolean;
   createdAt: string;
 };
@@ -47,10 +48,27 @@ export type StaffMember = {
   };
 };
 
+export type CustomerWalletState = {
+  balance: number;
+  activated: boolean;
+  threshold: number | null;
+  coinsToActivate: number | null;
+};
+
 export type CustomerWallet = {
-  customer: { id: string; phone: string; email: string | null; language: 'EN' | 'AM' | 'OM' };
+  customer: {
+    id: string;
+    phone: string;
+    fullName: string | null;
+    displayName: string;
+    email: string | null;
+    language: 'EN' | 'AM' | 'OM';
+    claimed: boolean;
+    smsOptOut: boolean;
+  };
   balance: number;
   joinedAt: string;
+  wallet: CustomerWalletState;
 };
 
 export type LedgerRow = {
@@ -128,11 +146,12 @@ export function listCoinRules(businessId: string): Promise<CoinRule[]> {
   );
 }
 
-/** Optional earn limits shared by create/update; omit (or null) = no limit. */
+/** Optional earn limits & threshold shared by create/update; omit (or null) = none. */
 export type CoinRuleLimitsInput = {
   minPurchaseEtb?: string | null;
   maxCoinsPerTransaction?: number | null;
   maxWalletBalance?: number | null;
+  redeemActivationCoins?: number | null;
 };
 
 export function createCoinRule(
@@ -352,6 +371,44 @@ export function listBusinessCustomers(
       }),
     ),
   );
+}
+
+export function activateCustomerWallet(
+  businessId: string,
+  customerId: string,
+  reason: string,
+): Promise<CustomerWallet> {
+  return withReauth(async () =>
+    unwrap<CustomerWallet>(
+      await backend.POST('/api/v1/businesses/{businessId}/customers/{customerId}/activate-wallet', {
+        params: { path: { businessId, customerId } },
+        body: { reason },
+      }),
+    ),
+  );
+}
+
+export async function setCustomerSmsOptOut(
+  businessId: string,
+  customerId: string,
+  optOut: boolean,
+): Promise<CustomerWallet> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/businesses/${businessId}/customers/${customerId}/sms-opt-out`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ optOut }),
+      },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as CustomerWallet;
+  });
 }
 
 export function listBusinessTransactions(

@@ -11,15 +11,17 @@ import 'package:loyalty/features/staff/domain/staff_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeStaffRepository extends StaffRepository {
-  _FakeStaffRepository(SharedPreferences prefs, {this.failure})
+  _FakeStaffRepository(SharedPreferences prefs, {this.failure, this.activatedNow = false})
       : super(StaffApi(Dio()), prefs);
 
   final ApiException? failure;
+  final bool activatedNow;
   final List<String> syncedKeys = [];
 
   @override
   Future<EarnResult> earn({
-    required String clientToken,
+    String? clientToken,
+    String? phone,
     required String amountEtb,
     required String idempotencyKey,
   }) async {
@@ -30,6 +32,7 @@ class _FakeStaffRepository extends StaffRepository {
       coins: 10,
       amountEtb: amountEtb,
       balanceAfter: 10,
+      activatedNow: activatedNow,
     );
   }
 }
@@ -194,5 +197,26 @@ void main() {
 
     expect(second.read(pendingSyncControllerProvider), hasLength(1));
     expect(second.read(pendingSyncControllerProvider).single.amountEtb, '250.00');
+  });
+
+  test('records an unlocked notice when a synced offline earn activates the wallet', () async {
+    final prefs = await _prefs();
+    final repository = _FakeStaffRepository(prefs, activatedNow: true);
+    final container = _container(prefs, repository);
+    await _settle(container);
+
+    final notifier = container.read(pendingSyncControllerProvider.notifier);
+    await notifier.enqueue(clientToken: _fakeClientToken(), amountEtb: '400.00');
+    await notifier.sync();
+
+    expect(container.read(pendingSyncControllerProvider), isEmpty);
+    final unlocked = container.read(unlockedEarnControllerProvider);
+    expect(unlocked, hasLength(1));
+    expect(unlocked.single.amountEtb, '400.00');
+
+    await container
+        .read(unlockedEarnControllerProvider.notifier)
+        .acknowledge(unlocked.single.idempotencyKey);
+    expect(container.read(unlockedEarnControllerProvider), isEmpty);
   });
 }

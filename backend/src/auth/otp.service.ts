@@ -1,16 +1,23 @@
 import { createHash, randomInt } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { apiError } from '../common/api-error.js';
 import { durationToSeconds } from '../common/duration.js';
+import { startOfDayAddis } from '../coin-engine/addis-time.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SMS_PROVIDER, type SmsProvider } from './sms/sms.provider.js';
+
+export type OtpPurpose = 'LOGIN' | 'REDEEM';
 
 /** Wrong guesses a code survives before it is burned. */
 export const MAX_OTP_ATTEMPTS = 5;
 /** Codes a phone number may request per window (silently ignored beyond). */
 export const OTP_REQUESTS_PER_WINDOW = 5;
 export const OTP_REQUEST_WINDOW_MS = 10 * 60 * 1_000;
+/** Redeem-by-phone OTP cooldown and hourly cap. */
+export const REDEEM_OTP_COOLDOWN_MS = 60 * 1_000;
+export const REDEEM_OTP_HOURLY_CAP = 5;
+export const REDEEM_OTP_HOUR_MS = 60 * 60 * 1_000;
 
 /**
  * Phone + one-time-code flow used by clients and staff.
@@ -21,7 +28,8 @@ export const OTP_REQUEST_WINDOW_MS = 10 * 60 * 1_000;
  */
 @Injectable()
 export class OtpService {
-  private readonly ttlSeconds: number;
+  readonly ttlSeconds: number;
+  private readonly dailyCap: number;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -29,11 +37,13 @@ export class OtpService {
     config: ConfigService,
   ) {
     this.ttlSeconds = durationToSeconds(config.get<string>('OTP_TTL_SECONDS'), 300);
+    const rawCap = Number(config.get<string>('SMS_OTP_DAILY_CAP') ?? '1000');
+    this.dailyCap = Number.isFinite(rawCap) && rawCap > 0 ? Math.floor(rawCap) : 1000;
   }
 
   /**
-   * Issues and sends a code. Always resolves for unknown/suspended accounts —
-   * callers must not be able to probe which phone numbers are registered.
+   * Issues and sends a LOGIN/SIGNUP code. Always resolves for unknown/suspended
+   * accounts — callers must not be able to probe which phone numbers exist.
    */
   async request(phone: string): Promise<void> {
     const user = await this.prisma.user.findUnique({
@@ -41,7 +51,7 @@ export class OtpService {
       select: { status: true },
     });
 
-    if (!user || user.status !== 'ACTIVE') {
+    if (user && user.status !== 'ACTIVE') {
       // Deliberately silent: no row, no message, same response as success.
       return;
     }
@@ -49,30 +59,95 @@ export class OtpService {
     // Per-phone cap on top of the per-IP throttling: stops SMS bombing a
     // number from many IPs. Silent for the same enumeration-safety reason.
     const recent = await this.prisma.otpCode.count({
-      where: { phone, createdAt: { gte: new Date(Date.now() - OTP_REQUEST_WINDOW_MS) } },
+      where: {
+        phone,
+        purpose: 'LOGIN',
+        createdAt: { gte: new Date(Date.now() - OTP_REQUEST_WINDOW_MS) },
+      },
     });
     if (recent >= OTP_REQUESTS_PER_WINDOW) return;
 
+    const todayCount = await this.prisma.otpCode.count({
+      where: { createdAt: { gte: startOfDayAddis(new Date()) } },
+    });
+    if (todayCount >= this.dailyCap) return;
+
+    await this.issueAndSend(phone, 'LOGIN');
+  }
+
+  /**
+   * Issues and sends a transactional REDEEM OTP for an app-less/unclaimed
+   * customer. Enforces 60s cooldown, 5/hour per phone, and global daily cap.
+   */
+  async requestRedeemOtp(phone: string): Promise<void> {
+    const now = Date.now();
+    const latest = await this.prisma.otpCode.findFirst({
+      where: { phone, purpose: 'REDEEM' },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (latest && now - latest.createdAt.getTime() < REDEEM_OTP_COOLDOWN_MS) {
+      throw apiError(
+        HttpStatus.TOO_MANY_REQUESTS,
+        'OTP_COOLDOWN',
+        'Please wait 60 seconds before requesting another redemption code.',
+      );
+    }
+
+    const hourlyCount = await this.prisma.otpCode.count({
+      where: {
+        phone,
+        purpose: 'REDEEM',
+        createdAt: { gte: new Date(now - REDEEM_OTP_HOUR_MS) },
+      },
+    });
+    if (hourlyCount >= REDEEM_OTP_HOURLY_CAP) {
+      throw apiError(
+        HttpStatus.TOO_MANY_REQUESTS,
+        'OTP_RATE_LIMITED',
+        'Too many redemption code requests for this phone. Try again later.',
+      );
+    }
+
+    const todayCount = await this.prisma.otpCode.count({
+      where: { createdAt: { gte: startOfDayAddis(new Date()) } },
+    });
+    if (todayCount >= this.dailyCap) {
+      throw apiError(
+        HttpStatus.TOO_MANY_REQUESTS,
+        'SMS_DAILY_CAP_REACHED',
+        'Daily SMS OTP limit reached. Try again tomorrow.',
+      );
+    }
+
+    await this.issueAndSend(phone, 'REDEEM');
+  }
+
+  private async issueAndSend(phone: string, purpose: OtpPurpose): Promise<void> {
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
 
     await this.prisma.otpCode.create({
       data: {
         phone,
+        purpose,
         codeHash: this.hash(phone, code),
         expiresAt: new Date(Date.now() + this.ttlSeconds * 1_000),
       },
     });
 
-    await this.sms.send(
-      phone,
-      `Your loyalty verification code is ${code}. Valid for ${Math.round(this.ttlSeconds / 60)} minutes.`,
-    );
+    const minutes = Math.round(this.ttlSeconds / 60);
+    const body =
+      purpose === 'REDEEM'
+        ? `Your loyalty redemption code is ${code}. Share it with staff to confirm. Valid for ${minutes} minutes.`
+        : `Your loyalty verification code is ${code}. Valid for ${minutes} minutes.`;
+
+    await this.sms.send(phone, body);
   }
 
-  /** Validates and burns the newest code for `phone`. Throws 422 on failure. */
-  async verify(phone: string, code: string): Promise<void> {
+  /** Validates and burns the newest code for `phone` and `purpose`. Throws 422 on failure. */
+  async verify(phone: string, code: string, purpose: OtpPurpose = 'LOGIN'): Promise<void> {
     const latest = await this.prisma.otpCode.findFirst({
-      where: { phone, used: false },
+      where: { phone, purpose, used: false },
       orderBy: { createdAt: 'desc' },
     });
 
@@ -93,7 +168,7 @@ export class OtpService {
       });
       if (updated.attempts >= MAX_OTP_ATTEMPTS) {
         await this.prisma.otpCode.updateMany({
-          where: { phone, used: false },
+          where: { phone, purpose, used: false },
           data: { used: true },
         });
         throw apiError(
@@ -114,9 +189,9 @@ export class OtpService {
       throw apiError(422, 'OTP_INVALID', 'Verification code is invalid or already used.');
     }
 
-    // Burn any older outstanding codes for this phone.
+    // Burn any older outstanding codes for this phone and purpose.
     await this.prisma.otpCode.updateMany({
-      where: { phone, used: false },
+      where: { phone, purpose, used: false },
       data: { used: true },
     });
   }

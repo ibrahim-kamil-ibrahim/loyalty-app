@@ -1,11 +1,11 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import { CustomersService } from './customers.service.js';
-import { CustomerQuery } from './dto/customer.query.js';
+import { ActivateWalletInput, CustomerQuery, SmsOptOutInput } from './dto/customer.query.js';
 
 /** Owner: who has joined the business, with their balance. */
 @ApiTags('customers')
@@ -22,5 +22,33 @@ export class CustomersController {
     @Query() query: CustomerQuery,
   ) {
     return this.customers.list(requireUser(request), businessId, query);
+  }
+
+  /**
+   * Manually mark one customer's wallet redeem-active. Sets activatedAt, writes
+   * no ledger row, requires a reason, and is audit-logged + tenant-checked.
+   */
+  @Post(':customerId/activate-wallet')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'The updated customer wallet state.' })
+  activateWallet(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() input: ActivateWalletInput,
+  ) {
+    return this.customers.activateWallet(requireUser(request), businessId, customerId, input);
+  }
+
+  @Post(':customerId/sms-opt-out')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Updates SMS opt-out preference for this customer.' })
+  setSmsOptOut(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() input: SmsOptOutInput,
+  ) {
+    return this.customers.setSmsOptOut(requireUser(request), businessId, customerId, input);
   }
 }

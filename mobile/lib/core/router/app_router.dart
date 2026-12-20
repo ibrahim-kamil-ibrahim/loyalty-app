@@ -7,7 +7,6 @@ import '../../features/auth/application/locale_controller.dart';
 import '../../features/auth/domain/app_user.dart';
 import '../../features/auth/presentation/language_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
-import '../../features/auth/presentation/signup_screen.dart';
 import '../../features/auth/presentation/splash_screen.dart';
 import '../../features/consent/application/consent_controller.dart';
 import '../../features/consent/presentation/consent_screen.dart';
@@ -26,6 +25,7 @@ import '../../features/staff/domain/staff_models.dart';
 import '../../features/staff/presentation/client_scan_screen.dart';
 import '../../features/staff/presentation/earn_success_screen.dart';
 import '../../features/staff/presentation/enter_amount_screen.dart';
+import '../../features/staff/presentation/phone_redeem_screen.dart';
 import '../../features/staff/presentation/redemption_confirm_screen.dart';
 import '../../features/staff/presentation/redemption_success_screen.dart';
 import '../../features/staff/presentation/shift_history_screen.dart';
@@ -74,9 +74,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       if (user == null) {
-        if (location == '/login' ||
-            location == '/signup' ||
-            location.startsWith('/policy')) {
+        if (location == '/login' || location.startsWith('/policy')) {
           return null;
         }
         return '/login';
@@ -84,10 +82,8 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       if (user.role == UserRole.staff) return location.startsWith('/staff') ? null : '/staff';
 
-      // A client never sees staff mode or the login screens.
-      if (location == '/login' ||
-          location == '/signup' ||
-          location.startsWith('/staff')) {
+      // A client never sees staff mode or the login screen.
+      if (location == '/login' || location.startsWith('/staff')) {
         return '/home';
       }
       return null;
@@ -101,15 +97,22 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => PolicyScreen(doc: state.pathParameters['doc'] ?? 'terms'),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
-      GoRoute(path: '/signup', builder: (context, state) => const SignupScreen()),
       GoRoute(path: '/staff', builder: (context, state) => const StaffHomeScreen()),
       GoRoute(path: '/staff/scan', builder: (context, state) => const ClientScanScreen()),
       GoRoute(
         path: '/staff/amount',
-        builder: (context, state) => state.extra is String
-            ? EnterAmountScreen(clientToken: state.extra! as String)
-            : const StaffHomeScreen(),
+        builder: (context, state) {
+          final extra = state.extra;
+          if (extra is EarnTarget) {
+            return EnterAmountScreen(clientToken: extra.clientToken, phone: extra.phone);
+          }
+          if (extra is String) {
+            return EnterAmountScreen(clientToken: extra);
+          }
+          return const StaffHomeScreen();
+        },
       ),
+      GoRoute(path: '/staff/phone-redeem', builder: (context, state) => const PhoneRedeemScreen()),
       GoRoute(
         path: '/staff/success',
         builder: (context, state) => EarnSuccessScreen(

@@ -321,5 +321,81 @@
   "confirmPasswordLabel": "Confirm password",
   "passwordsMismatch": "The passwords do not match.",
   "passwordSixDigits": "Use exactly 6 digits.",
-  "signupCreated": "Account created. Sign in with your phone number and password."
+  "signupCreated": "Account created. Sign in with your phone number and password.",
+  "walletUnlockProgress": "{balance} / {threshold} coins to unlock redeeming",
+  "@walletUnlockProgress": {
+    "placeholders": {
+      "balance": { "type": "int" },
+      "threshold": { "type": "int" }
+    }
+  },
+  "walletStatusActive": "Active",
+  "redeemLockedExplanation": "Collect {coins} more coins to unlock redeeming here.",
+  "@redeemLockedExplanation": {
+    "placeholders": {
+      "coins": { "type": "int" }
+    }
+  },
+  "redeemLockedServer": "Redeeming is locked. Collect {coins} more coins to unlock.",
+  "@redeemLockedServer": {
+    "placeholders": {
+      "coins": { "type": "int" }
+    }
+  },
+  "redeemLockedServerGeneric": "Redeeming is locked until you reach the activation threshold.",
+  "staffRedeemLocked": "Wallet locked: customer needs {coins} more coins to unlock redeeming.",
+  "@staffRedeemLocked": {
+    "placeholders": {
+      "coins": { "type": "int" }
+    }
+  },
+  "staffCustomerUnlocked": "Customer unlocked redeeming!",
+  "staffUnlockedTitle": "Unlocked by synced earns",
+  "staffUnlockedRow": "{amount} ETB — customer unlocked redeeming!",
+  "@staffUnlockedRow": {
+    "placeholders": {
+      "amount": { "type": "String" }
+    }
+  },
+  "commonContinue": "Continue",
+  "commonCoins": "coins",
+  "otpLoginSubtitle": "Enter your phone number to receive a 6-digit verification code.",
+  "otpCodeLabel": "Verification code",
+  "otpCodeHint": "6-digit code",
+  "otpCodeInvalid": "Enter the 6-digit code.",
+  "otpSendButton": "Send verification code",
+  "otpVerifyButton": "Verify & continue",
+  "otpChangePhone": "Change phone number",
+  "loginUsePassword": "Sign in with password (Staff)",
+  "loginUseOtp": "Sign in with SMS code",
+  "homeGreetingNamed": "Hi, {name}",
+  "@homeGreetingNamed": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "profileAddNamePrompt": "Add your name so businesses can greet you.",
+  "profileEditSection": "Personal info",
+  "profileBioLabel": "Bio",
+  "profileBioHint": "Short note (only visible to you)",
+  "profileBioTooLong": "Bio must be 160 characters or fewer.",
+  "profileNameTooLong": "Name must be 80 characters or fewer.",
+  "profileEmailOptionalHint": "Optional — leave blank to remove",
+  "profileSave": "Save profile",
+  "profileSaved": "Profile saved.",
+  "profileAvatarChange": "Photo",
+  "profileAvatarGallery": "Choose from gallery",
+  "profileAvatarCamera": "Take a photo",
+  "profileAvatarRemove": "Remove photo",
+  "profileAvatarPickError": "Could not load the selected photo.",
+  "profileDeletePasswordOptionalHint": "Required only for password accounts",
+  "staffEnterPhoneInstead": "Enter phone number instead",
+  "staffEnterPhoneTitle": "Customer phone number",
+  "staffCustomerNoApp": "Customer has no app (redeem by phone)",
+  "staffPhoneRedeemTitle": "Redeem by phone",
+  "staffPhoneRedeemSubtitle": "Send a 6-digit SMS confirmation code to the customer.",
+  "staffPhoneRedeemServiceLabel": "Reward / service",
+  "staffPhoneRedeemNoServices": "No active services available.",
+  "staffPhoneRedeemSendOtp": "Send confirmation code",
+  "staffPhoneRedeemConfirm": "Confirm redemption"
 }

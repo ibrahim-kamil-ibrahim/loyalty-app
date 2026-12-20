@@ -484,6 +484,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/businesses/{businessId}/customers/{customerId}/activate-wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CustomersController_activateWallet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/businesses/{businessId}/transactions": {
         parameters: {
             query?: never;
@@ -1121,6 +1137,11 @@ export interface components {
             cappedBy: string | null;
             /** @example [] */
             fraudFlags: ("EARN_VELOCITY" | "HIGH_EARN_AMOUNT")[];
+            /**
+             * @description True when this earn unlocked redeeming for the customer wallet.
+             * @example false
+             */
+            activatedNow: boolean;
         };
         RedemptionConfirmInput: {
             /**
@@ -1220,6 +1241,11 @@ export interface components {
              * @example 500
              */
             maxWalletBalance?: number | null;
+            /**
+             * @description Coins a wallet must reach before it can redeem (sticky); null = no threshold.
+             * @example 1000
+             */
+            redeemActivationCoins?: number | null;
             active: boolean;
             createdAt: string;
         };
@@ -1259,6 +1285,11 @@ export interface components {
              * @example 500
              */
             maxWalletBalance?: number | null;
+            /**
+             * @description Coins a wallet must reach before it can redeem (sticky once reached). 1..10000000 (empty = no threshold).
+             * @example 1000
+             */
+            redeemActivationCoins?: number | null;
             /** @default true */
             active: boolean;
         };
@@ -1284,6 +1315,11 @@ export interface components {
              * @example 500
              */
             maxWalletBalance?: number | null;
+            /**
+             * @description Coins a wallet must reach before it can redeem (sticky once reached). 1..10000000 (null = no threshold).
+             * @example 1000
+             */
+            redeemActivationCoins?: number | null;
             active?: boolean;
         };
         CreateServiceInput: {
@@ -1500,6 +1536,23 @@ export interface components {
             customerId: string;
             customerPhone: string;
             businessId: string;
+            /**
+             * @description True when the customer wallet has not reached the business activation threshold.
+             * @example false
+             */
+            locked: boolean;
+            /**
+             * @description Coins still needed to unlock redeeming when locked; null otherwise.
+             * @example null
+             */
+            coinsNeeded?: number | null;
+        };
+        ActivateWalletInput: {
+            /**
+             * @description Why this wallet is being activated (recorded in the audit log).
+             * @example Customer verified in person; activating early at the owner’s discretion.
+             */
+            reason: string;
         };
         ReportBucketResponse: {
             /** @example 2026-12-01 */
@@ -1720,6 +1773,21 @@ export interface components {
             /** @example 30 */
             balance: number;
             joinedAt: string;
+            /**
+             * @description True when redeeming is unlocked for this wallet (or no threshold is set).
+             * @example true
+             */
+            activated: boolean;
+            /**
+             * @description Coins required to unlock redeeming at this business; null = no threshold.
+             * @example 200
+             */
+            threshold?: number | null;
+            /**
+             * @description Coins still needed to unlock redeeming (0 once active; null when no threshold).
+             * @example 0
+             */
+            coinsToActivate?: number | null;
         };
         UpdateProfileInput: {
             /** @enum {string} */
@@ -2726,6 +2794,31 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Cursor-paginated customers with balances. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CustomersController_activateWallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                businessId: string;
+                customerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateWalletInput"];
+            };
+        };
+        responses: {
+            /** @description The updated customer wallet state. */
             200: {
                 headers: {
                     [name: string]: unknown;

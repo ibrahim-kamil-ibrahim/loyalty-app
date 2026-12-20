@@ -34,3 +34,9 @@ export function formatDateTime(iso: string | null | undefined): string {
 export function toDateInput(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
+
+/** Mask a phone number for display fallback when fullName is null. */
+export function maskPhone(phone: string): string {
+  if (phone.length <= 6) return phone;
+  return `${phone.slice(0, 6)}***${phone.slice(-2)}`;
+}

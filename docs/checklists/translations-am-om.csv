@@ -208,3 +208,25 @@ confirmPasswordLabel,Confirm password,የይለፍ ቃል ያረጋግጡ,Jecha 
 passwordsMismatch,The passwords do not match.,የይለፍ ቃላቱ አይመሳሰሉም።,Jechoonni darbii wal hin fakkaatan.,
 passwordSixDigits,Use exactly 6 digits.,በትክክል 6 አሃዞች ይጠቀሙ።,Lakkoofsa 6 qofa fayyadami.,
 signupCreated,Account created. Sign in with your phone number and password.,መለያ ተፈጥሯል። በስልክ ቁጥርዎ እና በይለፍ ቃልዎ ይግቡ።,Herregni uumame. Lakkoofsa bilbila fi jecha darbii keetiin seeni.,
+walletUnlockProgress,{balance} / {threshold} coins to unlock redeeming,መቀየርን ለመክፈት {balance} / {threshold} ኮይኖች,Fayyadama banuuf koo'inii {balance} / {threshold},draft for native review; contains {balance} and {threshold} placeholders
+walletStatusActive,Active,ንቁ,Hojjechaa jira,draft for native review
+redeemLockedExplanation,Collect {coins} more coins to unlock redeeming here.,እዚህ መቀየርን ለመክፈት {coins} ተጨማሪ ኮይኖችን ይሰብስቡ።,Asitti fayyadama banuuf koo'inii dabalataa {coins} walitti qabi.,draft for native review; contains {coins} placeholder
+redeemLockedServer,Redeeming is locked. Collect {coins} more coins to unlock.,መቀየር ተቆልፏል። ለመክፈት {coins} ተጨማሪ ኮይኖችን ይሰብስቡ።,Fayyadamni cufameera. Banuuf koo'inii dabalataa {coins} walitti qabi.,draft for native review; contains {coins} placeholder
+redeemLockedServerGeneric,Redeeming is locked until you reach the activation threshold.,የማንቂያ ደረጃውን እስኪደርሱ ድረስ መቀየር ተቆልፏል።,Hanga daangaa banumsaa geessutti fayyadamni cufameera.,draft for native review
+staffRedeemLocked,Wallet locked: customer needs {coins} more coins to unlock redeeming.,ቦርሳው ተቆልፏል፡ ደንበኛው መቀየርን ለመክፈት {coins} ተጨማሪ ኮይኖች ያስፈልጉታል።,Walletiin cufameera: maamilli fayyadama banuuf koo'inii dabalataa {coins} barbaada.,draft for native review; contains {coins} placeholder
+staffCustomerUnlocked,Customer unlocked redeeming!,ደንበኛው መቀየርን ከፍቷል!,Maamilli fayyadama baneera!,draft for native review
+staffUnlockedTitle,Unlocked by synced earns,በተመሳሰሉ ኮይኖች ተከፍቷል,Koo'inii wal-simsiifameen baname,draft for native review
+staffUnlockedRow,{amount} ETB — customer unlocked redeeming!,{amount} ብር — ደንበኛው መቀየርን ከፍቷል!,Birrii {amount} — maamilli fayyadama baneera!,draft for native review; contains {amount} placeholder
+otpLoginSubtitle,Enter your phone number to receive a 6-digit verification code.,ባለ 6-አሃዝ ማረጋገጫ ኮድ ለመቀበል ስልክ ቁጥርዎን ያስገቡ።,Koodii mirkaneessaa dijiitii 6 argachuuf lakkoofsa bilbilaa kee galchi.,draft for native review
+otpCodeLabel,Verification code,የማረጋገጫ ኮድ,Koodii mirkaneessaa,draft for native review
+otpSendButton,Send verification code,የማረጋገጫ ኮድ ላክ,Koodii mirkaneessaa ergi,draft for native review
+otpVerifyButton,Verify & continue,አረጋግጥ እና ቀጥል,Mirkaneessiitii itti fufi,draft for native review
+homeGreetingNamed,"Hi, {name}","ሰላም፣ {name}","Akkam, {name}",draft for native review; contains {name} placeholder
+profileAddNamePrompt,Add your name so businesses can greet you.,ንግዶች በስም እንዲጠሩዎት ስምዎን ያክሉ።,Daldaltoonni maqaadhaan si waamuuf maqaa kee dabali.,draft for native review
+profileBioLabel,Bio,አጭር መግለጫ,Seenaa gabaabaa,draft for native review
+profileSave,Save profile,መገለጫ አስቀምጥ,Profaayilii olkaa'i,draft for native review
+profileSaved,Profile saved.,መገለጫ ተቀምጧል።,Profaayiliin olkaa'ameera.,draft for native review
+profileAvatarPickError,Could not load the selected photo.,የተመረጠውን ፎቶ መጫን አልተቻለም።,Suuraa filatame fe'uu hin dandeenye.,draft for native review
+staffEnterPhoneInstead,Enter phone number instead,በስልክ ቁጥር ያስገቡ,Bakka isaa lakkoofsa bilbilaa galchi,draft for native review
+staffCustomerNoApp,Customer has no app (redeem by phone),ደንበኛው መተግበሪያ የለውም (በስልክ ይቀይሩ),Maamilli appii hin qabu (bilbilaan fayyadami),draft for native review
+staffPhoneRedeemTitle,Redeem by phone,በስልክ መቀየር,Bilbilaan fayyadamuu,draft for native review

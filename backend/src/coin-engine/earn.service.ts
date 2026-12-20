@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { apiError } from '../common/api-error.js';
 import { auditData } from '../audit/audit.service.js';
 import type { AuthUser } from '../common/auth.types.js';
+import { maskPhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.service.js';
 import { startOfDayAddis } from './addis-time.js';
 import { evaluateEarn, type EarnRejectionCode } from './coin-math.js';
 import { ClientQrService, EARN_QR_GRACE_SECONDS } from './client-qr.service.js';
@@ -33,30 +36,121 @@ const REJECTION_MESSAGES: Record<EarnRejectionCode, string> = {
  */
 @Injectable()
 export class EarnService {
+  private readonly maxNewPhonesPerStaffPerDay: number;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly qr: ClientQrService,
     private readonly fraud: FraudService,
     private readonly push: PushService,
-  ) {}
+    private readonly sms: SmsService,
+    config: ConfigService,
+  ) {
+    const rawCap = Number(config.get<string>('STAFF_NEW_PHONES_PER_DAY') ?? '50');
+    this.maxNewPhonesPerStaffPerDay =
+      Number.isFinite(rawCap) && rawCap > 0 ? Math.floor(rawCap) : 50;
+  }
 
   async earn(user: AuthUser, input: EarnInput): Promise<EarnResponse> {
     const binding = await requireStaffBinding(this.prisma, user);
-    // Grace window: an earn captured offline still syncs after the 2-minute QR
-    // expired (see EARN_QR_GRACE_SECONDS).
-    const { clientId } = this.qr.verify(input.clientToken, {
-      graceSeconds: EARN_QR_GRACE_SECONDS,
-    });
-
-    const client = await this.prisma.user.findUnique({
-      where: { id: clientId },
-      select: { role: true, status: true },
-    });
-    if (!client || client.role !== 'CLIENT') {
-      throw apiError(404, 'CLIENT_NOT_FOUND', 'Client not found.');
+    if (!input.clientToken && !input.phone) {
+      throw apiError(422, 'EARN_CLIENT_REQUIRED', 'Provide either clientToken or phone.');
     }
-    if (client.status !== 'ACTIVE') {
-      throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+
+    let clientId: string;
+    let clientPhone: string;
+    let clientClaimedAt: Date | null;
+    let clientSmsOptOut: boolean;
+    let newlyCreatedUnclaimed = false;
+    const method: 'qr' | 'phone' = input.clientToken ? 'qr' : 'phone';
+
+    if (input.clientToken) {
+      // Grace window: an earn captured offline still syncs after the 2-minute QR
+      // expired (see EARN_QR_GRACE_SECONDS).
+      const verified = this.qr.verify(input.clientToken, {
+        graceSeconds: EARN_QR_GRACE_SECONDS,
+      });
+      clientId = verified.clientId;
+
+      const client = await this.prisma.user.findUnique({
+        where: { id: clientId },
+        select: { role: true, status: true, phone: true, claimedAt: true, smsOptOut: true },
+      });
+      if (!client || client.role !== 'CLIENT') {
+        throw apiError(404, 'CLIENT_NOT_FOUND', 'Client not found.');
+      }
+      if (client.status !== 'ACTIVE') {
+        throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+      }
+      clientPhone = client.phone;
+      clientClaimedAt = client.claimedAt;
+      clientSmsOptOut = client.smsOptOut;
+    } else {
+      const phone = input.phone!;
+      let client = await this.prisma.user.findUnique({
+        where: { phone },
+        select: { id: true, role: true, status: true, phone: true, claimedAt: true, smsOptOut: true },
+      });
+
+      if (!client) {
+        const createdToday = await this.prisma.user.count({
+          where: {
+            createdByUserId: binding.staffUserId,
+            createdAt: { gte: startOfDayAddis(new Date()) },
+          },
+        });
+        if (createdToday >= this.maxNewPhonesPerStaffPerDay) {
+          throw apiError(
+            429,
+            'STAFF_NEW_PHONES_DAILY_CAP',
+            'Daily new phone customer registration limit reached for this staff account.',
+          );
+        }
+
+        client = await this.prisma.user.create({
+          data: {
+            phone,
+            role: 'CLIENT',
+            status: 'ACTIVE',
+            passwordHash: null,
+            fullName: null,
+            claimedAt: null,
+            createdByBusinessId: binding.businessId,
+            createdByUserId: binding.staffUserId,
+          },
+          select: { id: true, role: true, status: true, phone: true, claimedAt: true, smsOptOut: true },
+        });
+        newlyCreatedUnclaimed = true;
+
+        await this.prisma.auditLog.create({
+          data: auditData({
+            actorId: binding.staffUserId,
+            action: 'user.unclaimed_created',
+            entity: 'user',
+            entityId: client.id,
+            metadata: {
+              businessId: binding.businessId,
+              phone: maskPhone(phone),
+            },
+          }),
+        });
+      } else {
+        if (client.role !== 'CLIENT') {
+          throw apiError(
+            422,
+            'INVALID_CUSTOMER_PHONE',
+            'Cannot award coins to this phone number.',
+          );
+        }
+        if (client.status !== 'ACTIVE') {
+          throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+        }
+      }
+
+      clientId = client.id;
+      clientPhone = client.phone;
+      clientClaimedAt = client.claimedAt;
+      clientSmsOptOut = client.smsOptOut;
     }
 
     // Fast path: the request was retried after it had already committed.
@@ -69,6 +163,7 @@ export class EarnService {
       multiplier: string;
       balanceAfter: number;
       cappedBy: string | null;
+      activatedNow: boolean;
     };
 
     try {
@@ -99,22 +194,22 @@ export class EarnService {
               ? String(campaign.multiplier)
               : String(rule.bonusMultiplier);
 
-            // Only read what the configured limits need (null limit = no read,
-            // behavior identical to before the limits existed).
-            const walletBalance =
-              rule.maxWalletBalance != null
-                ? (
-                    await tx.coinWallet.findUnique({
-                      where: {
-                        customerId_businessId: {
-                          customerId: clientId,
-                          businessId: binding.businessId,
-                        },
+            // Only read what the configured limits or activation threshold need
+            // (null limit & null threshold = no read).
+            const existingWallet =
+              rule.maxWalletBalance != null || rule.redeemActivationCoins != null
+                ? await tx.coinWallet.findUnique({
+                    where: {
+                      customerId_businessId: {
+                        customerId: clientId,
+                        businessId: binding.businessId,
                       },
-                      select: { balance: true },
-                    })
-                  )?.balance ?? 0
+                    },
+                    select: { balance: true, activatedAt: true },
+                  })
                 : null;
+            const walletBalance =
+              rule.maxWalletBalance != null ? (existingWallet?.balance ?? 0) : null;
 
             const earnedToday =
               rule.dailyLimitPerCustomer > 0
@@ -152,6 +247,12 @@ export class EarnService {
             }
             const { coins, cappedBy } = evaluation;
 
+            const balanceAfter = (existingWallet?.balance ?? 0) + coins;
+            const activatedNow =
+              rule.redeemActivationCoins != null &&
+              existingWallet?.activatedAt == null &&
+              balanceAfter >= rule.redeemActivationCoins;
+
             const wallet = await tx.coinWallet.upsert({
               where: {
                 customerId_businessId: {
@@ -159,8 +260,16 @@ export class EarnService {
                   businessId: binding.businessId,
                 },
               },
-              create: { customerId: clientId, businessId: binding.businessId, balance: coins },
-              update: { balance: { increment: coins } },
+              create: {
+                customerId: clientId,
+                businessId: binding.businessId,
+                balance: coins,
+                ...(activatedNow ? { activatedAt: now } : {}),
+              },
+              update: {
+                balance: { increment: coins },
+                ...(activatedNow ? { activatedAt: now } : {}),
+              },
             });
 
             const transaction = await tx.transaction.create({
@@ -185,13 +294,36 @@ export class EarnService {
                 metadata: {
                   businessId: binding.businessId,
                   customerId: clientId,
+                  method,
+                  ...(method === 'phone' ? { phone: maskPhone(clientPhone) } : {}),
                   coins,
                   amountEtb: input.amountEtb,
                   multiplier,
                   cappedBy,
+                  activatedNow,
                 },
               }),
             });
+
+            if (activatedNow) {
+              await tx.auditLog.create({
+                data: auditData({
+                  actorId: binding.staffUserId,
+                  action: 'wallet.activated',
+                  entity: 'customer',
+                  entityId: clientId,
+                  metadata: {
+                    businessId: binding.businessId,
+                    customerId: clientId,
+                    trigger: 'earn_threshold',
+                    threshold: rule.redeemActivationCoins,
+                    balanceAfter,
+                    transactionId: transaction.id,
+                    activatedAt: now.toISOString(),
+                  },
+                }),
+              });
+            }
 
             return {
               transactionId: transaction.id,
@@ -199,6 +331,7 @@ export class EarnService {
               multiplier,
               balanceAfter: wallet.balance,
               cappedBy,
+              activatedNow,
             };
           },
           { isolationLevel: 'Serializable' },
@@ -236,7 +369,35 @@ export class EarnService {
       data: { type: 'coins_earned', businessId: binding.businessId },
     });
 
+    if (!clientSmsOptOut && (newlyCreatedUnclaimed || clientClaimedAt == null)) {
+      void this.sendEarnSms(
+        clientPhone,
+        binding.businessId,
+        outcome.coins,
+        outcome.balanceAfter,
+        newlyCreatedUnclaimed,
+      );
+    }
+
     return { ...outcome, amountEtb: input.amountEtb, fraudFlags };
+  }
+
+  private async sendEarnSms(
+    phone: string,
+    businessId: string,
+    coins: number,
+    balanceAfter: number,
+    welcome: boolean,
+  ): Promise<void> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { name: true },
+    });
+    const bizName = business?.name ?? 'Loyalty Coin';
+    const message = welcome
+      ? `Welcome to ${bizName}! You earned ${coins} coins. Download the Loyalty Coin app to track & redeem. Terms: https://loyalty.oneco.solutions/legal/terms. Reply/ask support to opt out.`
+      : `${bizName}: +${coins} coins earned. Balance: ${balanceAfter} coins. Ask support to opt out of SMS.`;
+    await this.sms.sendSMS(phone, message);
   }
 
   private findByIdempotencyKey(businessId: string, idempotencyKey: string) {
@@ -277,7 +438,10 @@ export class EarnService {
       where: { action: 'coins.earned', entityId: transaction.id },
       select: { metadata: true },
     });
-    const recorded = audit?.metadata as { cappedBy?: unknown } | null | undefined;
+    const recorded = audit?.metadata as
+      | { cappedBy?: unknown; activatedNow?: unknown }
+      | null
+      | undefined;
 
     return {
       transactionId: transaction.id,
@@ -287,6 +451,7 @@ export class EarnService {
       balanceAfter: wallet?.balance ?? 0,
       cappedBy: typeof recorded?.cappedBy === 'string' ? recorded.cappedBy : null,
       fraudFlags: [],
+      activatedNow: recorded?.activatedNow === true,
     };
   }
 

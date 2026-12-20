@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import type { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { expectApiError } from '../common/testing/expect-api-error.js';
-import { MAX_OTP_ATTEMPTS, OTP_REQUESTS_PER_WINDOW, OtpService } from './otp.service.js';
+import {
+  MAX_OTP_ATTEMPTS,
+  OTP_REQUESTS_PER_WINDOW,
+  OtpService,
+  REDEEM_OTP_COOLDOWN_MS,
+  REDEEM_OTP_HOURLY_CAP,
+} from './otp.service.js';
 import type { SmsProvider } from './sms/sms.provider.js';
 
 const userFindUnique = vi.fn();
@@ -56,12 +62,15 @@ beforeEach(() => {
 });
 
 describe('OtpService.request', () => {
-  it('stays silent for an unknown phone number', async () => {
+  it('issues and sends LOGIN OTP for an unknown phone number to support signup without enumeration', async () => {
     userFindUnique.mockResolvedValue(null);
+    otpCodeCreate.mockResolvedValue({});
 
     await expect(service.request(phone)).resolves.toBeUndefined();
-    expect(otpCodeCreate).not.toHaveBeenCalled();
-    expect(smsSend).not.toHaveBeenCalled();
+    expect(otpCodeCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ phone, purpose: 'LOGIN' }),
+    });
+    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Your loyalty verification code is'));
   });
 
   it('stays silent for a suspended account', async () => {
@@ -80,7 +89,7 @@ describe('OtpService.request', () => {
     await service.request(phone);
 
     expect(otpCodeCount).toHaveBeenCalledWith({
-      where: { phone, createdAt: { gte: expect.any(Date) } },
+      where: { phone, purpose: 'LOGIN', createdAt: { gte: expect.any(Date) } },
     });
     expect(otpCodeCreate).not.toHaveBeenCalled();
     expect(smsSend).not.toHaveBeenCalled();
@@ -133,7 +142,7 @@ describe('OtpService.verify', () => {
     });
     // Older outstanding codes for the same phone are invalidated too.
     expect(otpCodeUpdateMany).toHaveBeenNthCalledWith(2, {
-      where: { phone, used: false },
+      where: { phone, purpose: 'LOGIN', used: false },
       data: { used: true },
     });
   });
@@ -159,7 +168,7 @@ describe('OtpService.verify', () => {
       'OTP_TOO_MANY_ATTEMPTS',
     );
     expect(otpCodeUpdateMany).toHaveBeenCalledWith({
-      where: { phone, used: false },
+      where: { phone, purpose: 'LOGIN', used: false },
       data: { used: true },
     });
   });
@@ -183,5 +192,39 @@ describe('OtpService.verify', () => {
 
     await expectApiError(() => service.verify(phone, '483921'), 422, 'OTP_INVALID');
     expect(otpCodeUpdateMany).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OtpService.requestRedeemOtp', () => {
+  it('enforces cooldown between redeem OTP requests', async () => {
+    otpCodeFindFirst.mockResolvedValue({
+      createdAt: new Date(Date.now() - (REDEEM_OTP_COOLDOWN_MS - 10_000)),
+    });
+
+    await expectApiError(() => service.requestRedeemOtp(phone), 429, 'OTP_COOLDOWN');
+    expect(otpCodeCreate).not.toHaveBeenCalled();
+  });
+
+  it('enforces hourly cap on redeem OTP requests', async () => {
+    otpCodeFindFirst.mockResolvedValue(null);
+    otpCodeCount.mockResolvedValueOnce(REDEEM_OTP_HOURLY_CAP);
+
+    await expectApiError(() => service.requestRedeemOtp(phone), 429, 'OTP_RATE_LIMITED');
+  });
+
+  it('stores REDEEM purpose code and sends redeem confirmation SMS', async () => {
+    otpCodeFindFirst.mockResolvedValue(null);
+    otpCodeCount.mockResolvedValue(0);
+    otpCodeCreate.mockResolvedValue({});
+
+    await service.requestRedeemOtp(phone);
+
+    expect(otpCodeCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ phone, purpose: 'REDEEM' }),
+    });
+    expect(smsSend).toHaveBeenCalledWith(
+      phone,
+      expect.stringContaining('Your loyalty redemption code is'),
+    );
   });
 });

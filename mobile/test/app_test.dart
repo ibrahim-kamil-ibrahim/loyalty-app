@@ -98,7 +98,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).first, '12345');
-    await tester.tap(find.text('Sign in'));
+    await tester.tap(find.text('Send verification code'));
     await tester.pump();
 
     expect(
@@ -107,86 +107,18 @@ void main() {
     );
   });
 
-  testWidgets('signup validates the phone before creating the account', (tester) async {
+  testWidgets('password toggle switches to password sign-in for staff', (tester) async {
     await pumpApp(
       tester,
       prefsValues: {'app.locale': 'en', 'consent.accepted': true},
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Create account'));
+    await tester.tap(find.text('Sign in with password (Staff)'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Create your account'), findsOneWidget);
-
-    await tester.enterText(find.byType(TextField).at(0), 'Selam Tesfaye');
-    await tester.enterText(find.byType(TextField).at(1), '12345');
-
-    final button = find.widgetWithText(FilledButton, 'Create account');
-    await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
-    await tester.tap(button);
-    await tester.pump();
-
-    expect(
-      find.text('Use a valid Ethiopian number, e.g. +251911123456.'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('signup rejects mismatched passwords', (tester) async {
-    await pumpApp(
-      tester,
-      prefsValues: {'app.locale': 'en', 'consent.accepted': true},
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Create account'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(TextField).at(0), 'Selam Tesfaye');
-    await tester.enterText(find.byType(TextField).at(1), '0911123456');
-    // Field 2 is the optional email — left blank on purpose.
-    await tester.enterText(find.byType(TextField).at(3), '123456');
-    await tester.enterText(find.byType(TextField).at(4), '654321');
-
-    final button = find.widgetWithText(FilledButton, 'Create account');
-    await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
-    await tester.tap(button);
-    await tester.pump();
-
-    expect(find.text('The passwords do not match.'), findsOneWidget);
-  });
-
-  testWidgets('signup rejects a malformed email but allows a blank one', (tester) async {
-    await pumpApp(
-      tester,
-      prefsValues: {'app.locale': 'en', 'consent.accepted': true},
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Create account'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(find.byType(TextField).at(0), 'Selam Tesfaye');
-    await tester.enterText(find.byType(TextField).at(1), '0911123456');
-    await tester.enterText(find.byType(TextField).at(2), 'not-an-email');
-
-    final button = find.widgetWithText(FilledButton, 'Create account');
-    await tester.ensureVisible(button);
-    await tester.pumpAndSettle();
-    await tester.tap(button);
-    await tester.pump();
-
-    expect(find.text('Enter a valid email address.'), findsOneWidget);
-
-    // Blank email is fine: validation moves on to the password.
-    await tester.enterText(find.byType(TextField).at(2), '');
-    await tester.tap(button);
-    await tester.pump();
-
-    expect(find.text('Use exactly 6 digits.'), findsOneWidget);
+    expect(find.text('Password'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
   });
 
   group('profile delete account', () {
@@ -201,6 +133,12 @@ void main() {
           of: find.byType(NavigationBar),
           matching: find.text('Profile'),
         ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Sign out'),
+        300,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.pumpAndSettle();
       expect(find.text('Sign out'), findsOneWidget);
@@ -242,7 +180,7 @@ void main() {
       expect(find.text('Sign out'), findsOneWidget);
     });
 
-    testWidgets('requires the password, then deletes and returns to sign-in', (tester) async {
+    testWidgets('deletes with password when provided and returns to sign-in', (tester) async {
       final api = FakeAuthApi();
       await pumpApp(
         tester,
@@ -254,12 +192,6 @@ void main() {
 
       await openProfile(tester);
       await openDeleteDialog(tester);
-
-      // Blank password: inline validation, nothing is sent.
-      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
-      await tester.pump();
-      expect(find.text('Enter your password to confirm.'), findsOneWidget);
-      expect(api.deletePasswords, isEmpty);
 
       await tester.enterText(dialogField(), '123456');
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));

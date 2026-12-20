@@ -362,6 +362,7 @@
     "no": "Lakki",
     "statuses": {
       "ACTIVE": "Socho'aa",
+      "LOCKED": "Cufamaa",
       "PENDING": "Eegaa jira",
       "SUSPENDED": "Dhaabbate",
       "USED": "Fayyadame",
@@ -504,7 +505,19 @@
       "noLimit": "daangaa hin jiru",
       "calcBelowMin": "Bitaa xiqqoo filate gadi aanaa — kun bitaan koo'inii hin argatu.",
       "calcCappedTransaction": "Koo'inii olaanaa irratti tokkoon dhaabbateera.",
-      "calcWalletNote": "Daangaan balansi waaletii yeroo koo'inii kennamu maamilaa akka tokkoof hojjeta."
+      "calcWalletNote": "Daangaan balansi waaletii yeroo koo'inii kennamu maamilaa akka tokkoof hojjeta.",
+      "redeemActivationCoins": "Koo'inii jijjiirraa dura barbaachisu (daangaa banumsaa)",
+      "redeemActivationHint": "Duwwaa = daangaan hin jiru. Erga ga'amee jijjiirraan dhaabbataan banama.",
+      "activationSpendHelper": "Maamilli kana ga'uuf gara ETB {etb} baasuu qaba (duula fi baay'isa bu'uuraa osoo hin dabalin).",
+      "activationExpiryWarning": "Koo'iniin guyyoota {days} booda xumurama — maamiltoonni daangaa {threshold} osoo hin ga'in koo'inii duraanii dhabuu danda'u.",
+      "maxWalletBelowThreshold": "Balansi waaletii ol'aanaan yoo xiqqaate daangaa banumsaa waliin walqixa ykn caaluu qaba.",
+      "maxCoinsAboveWallet": "Koo'iniin bittaa tokkoo balansi waaletii ol'aanaa caaluu hin danda'u.",
+      "calcWalletBalance": "Balansi waaletii ammaa (koo'inii)",
+      "calcEarnedToday": "Har'a argame (koo'inii)",
+      "calcCappedWallet": "Balansi waaletii ol'aanaadhaan daangeffame.",
+      "calcWalletFull": "Waaletiin guuteera — bitaan kun koo'inii hin kennu.",
+      "calcCappedDaily": "Daangaa guyyaatiin daangeffame.",
+      "calcDailyLimit": "Daangaan guyyaa ga'ameera — bitaan kun koo'inii hin kennu."
     },
     "services": {
       "title": "Tajaajila",
@@ -540,7 +553,14 @@
       "editTitle": "Tajaajila gulaali",
       "createTitle": "Tajaajila haaraa",
       "description": "Ibsa",
-      "descriptionPlaceholder": "Maamilli maal argata?"
+      "descriptionPlaceholder": "Maamilli maal argata?",
+      "priceHelperTitle": "Gargaaraa gatii (agarsiisa qofaaf)",
+      "priceHelperEtb": "Gatii tajaajilaa (ETB)",
+      "priceHelperReturn": "Deebii karoorfame (%)",
+      "priceHelperSuggested": "Gatii gorfame: koo'inii {coins}",
+      "priceHelperRefReturn": "Deebii koo'inii {coins} irratti: {pct}%",
+      "priceHelperUse": "{coins} fayyadami",
+      "priceHelperNoRule": "Gatii gorfame shallaguuf seera koo'inii uumi."
     },
     "staff": {
       "title": "Hojjettoota",
@@ -593,7 +613,26 @@
       "emptyBody": "Maamiltoonni yeroo daldala kee makaman asitti mul'atu.",
       "searchPlaceholder": "Bilbilaan barbaadi",
       "recentHistory": "Daldala dhihoo",
-      "coins": "koo'inii"
+      "coins": "koo'inii",
+      "status": "Haala jijjiirraa",
+      "progress": "Banumsa",
+      "noThreshold": "Daangaa hin qabu",
+      "activate": "Waaletii bani",
+      "activateTitle": "{phone}f jijjiirraa banuu?",
+      "activateBody": "Koo'inii osoo hin dabalin maamila kanaaf jijjiirraa dhaabbataan bana.",
+      "activateReason": "Sababa (dirqama)",
+      "activateReasonPlaceholder": "Fkn keessummaa VIP ykn mirkaneessa harkaa",
+      "activateReasonError": "Sababa galchi (yoo xiqqaate qubee 3).",
+      "activatedToast": "Waaletiin maamilaa banameera.",
+      "unclaimed": "App hin fe'amne",
+      "appInstalled": "App fe'ameera",
+      "appStatus": "Haala appii",
+      "smsStatus": "Ergaa SMS",
+      "smsEnabled": "Banaa",
+      "smsOptedOut": "Dhaabameera",
+      "smsOptOut": "SMS dhaabi",
+      "smsOptIn": "SMS deebisi",
+      "smsOptOutToast": "Filannoon SMS haaromfameera."
     },
     "transactions": {
       "title": "Daldala",

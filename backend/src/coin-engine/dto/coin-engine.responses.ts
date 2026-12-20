@@ -30,6 +30,11 @@ export class EarnResponse {
   cappedBy!: string | null;
   @ApiProperty({ enum: ['EARN_VELOCITY', 'HIGH_EARN_AMOUNT'], isArray: true, example: [] })
   fraudFlags!: string[];
+  @ApiProperty({
+    example: false,
+    description: 'True when this earn unlocked redeeming for the customer wallet.',
+  })
+  activatedNow!: boolean;
 }
 
 export class RedemptionRequestResponse {
@@ -52,6 +57,11 @@ export class RedemptionConfirmResponse {
   @ApiProperty({ example: 5, description: 'Cached wallet balance after the deduction.' })
   balanceAfter!: number;
   @ApiProperty() confirmedAt!: string;
+}
+
+export class PhoneRedemptionOtpResponse {
+  @ApiProperty() sent!: boolean;
+  @ApiProperty() expiresInSeconds!: number;
 }
 
 export class ExpirySummaryResponse {

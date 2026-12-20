@@ -19,17 +19,22 @@ export async function POST(): Promise<Response> {
     return Response.json({ error: 'NO_SESSION' }, { status: 401 });
   }
 
-  const upstream = await fetch(`${SERVER_API_URL}/api/v1/auth/refresh`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      // The production API redirects plain HTTP to HTTPS; this internal call
-      // comes from behind the TLS-terminating nginx, so identify it as such.
-      'x-forwarded-proto': 'https',
-    },
-    body: JSON.stringify({ refreshToken }),
-    cache: 'no-store',
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${SERVER_API_URL}/api/v1/auth/refresh`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // The production API redirects plain HTTP to HTTPS; this internal call
+        // comes from behind the TLS-terminating nginx, so identify it as such.
+        'x-forwarded-proto': 'https',
+      },
+      body: JSON.stringify({ refreshToken }),
+      cache: 'no-store',
+    });
+  } catch {
+    return Response.json({ error: 'BACKEND_UNAVAILABLE' }, { status: 503 });
+  }
 
   if (!upstream.ok) {
     jar.delete(REFRESH_COOKIE);

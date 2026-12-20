@@ -22,14 +22,20 @@ const REASON_PHRASES: Partial<Record<HttpStatus, string>> = {
 };
 
 /** Build the documented error envelope as a Nest `HttpException`. */
-export function apiError(status: HttpStatus, code: string, message: string): HttpException {
+export function apiError(
+  status: HttpStatus,
+  code: string,
+  message: string,
+  extra?: Record<string, unknown>,
+): HttpException {
   return new HttpException(
     {
+      ...extra,
       statusCode: status,
       error: REASON_PHRASES[status] ?? 'Error',
       code,
       message,
-    } satisfies ApiErrorBody,
+    } satisfies ApiErrorBody & Record<string, unknown>,
     status,
   );
 }

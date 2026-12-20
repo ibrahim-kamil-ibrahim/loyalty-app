@@ -70,6 +70,24 @@ void main() {
 
     expect(find.textContaining('limit reached'), findsNothing);
     expect(find.textContaining('coins for'), findsOneWidget);
+    expect(find.text('Customer unlocked redeeming!'), findsNothing);
+
+    await _letAutoReturnFire(tester);
+  });
+
+  testWidgets('shows unlocked banner when activatedNow is true', (tester) async {
+    await _pumpSuccess(
+      tester,
+      const EarnOutcome(
+        queued: false,
+        amountEtb: '1000.00',
+        coins: 25,
+        balanceAfter: 205,
+        activatedNow: true,
+      ),
+    );
+
+    expect(find.text('Customer unlocked redeeming!'), findsOneWidget);
 
     await _letAutoReturnFire(tester);
   });

@@ -361,7 +361,26 @@
       "emptyTitle": "እስካሁን የተፈጠረ ካርድ የለም",
       "emptyBody": "ለዚህ ንግድ ቤት ካርዶችን ለመፍጠር ከላይ ብዛት እና ዲዛይን ይምረጡ።",
       "printOne": "ካርድ አትም",
-      "unassigned": "ገና አልተሰጠም"
+      "unassigned": "ገና አልተሰጠም",
+      "frontDesignLabel": "የፊት ገጽ ዲዛይን (አማራጭ)",
+      "backDesignLabel": "የኋላ ገጽ ዲዛይን (አማራጭ)",
+      "uploadDesign": "ምስል ጫን",
+      "clearDesign": "አስወግድ",
+      "uploadSuccess": "የዲዛይን ምስሉ ተጭኗል።",
+      "frontSide": "ፊት",
+      "backSide": "ኋላ",
+      "printAll": "ሁሉንም አትም",
+      "deleteAll": "ሁሉንም ሰርዝ",
+      "editOne": "አስተካክል",
+      "deleteOne": "ሰርዝ",
+      "editCardTitle": "ካርድ አስተካክል",
+      "cardUpdatedToast": "ካርዱ ተስተካክሏል።",
+      "deleteOneTitle": "ካርድ ሰርዝ",
+      "deleteOneBody": "ካርድ {code}ን መሰረዝ ይፈልጋሉ? ይህን መመለስ አይቻልም።",
+      "deletedOneToast": "ካርዱ ተሰርዟል።",
+      "deleteAllTitle": "ያልተሰጡ ካርዶችን በሙሉ ሰርዝ",
+      "deleteAllBody": "ለዚህ ንግድ ቤት ያልተሰጡ ካርዶች በሙሉ ይሰረዛሉ። ንቁ የደንበኛ ካርዶች አይነኩም።",
+      "deletedAllToast": "{count} ያልተሰጡ ካርዶች ተሰርዘዋል።"
     }
   },
   "common": {

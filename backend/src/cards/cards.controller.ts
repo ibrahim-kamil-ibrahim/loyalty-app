@@ -1,18 +1,42 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
-import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Req,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBody, ApiConsumes, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { randomUUID } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
+import { diskStorage } from 'multer';
+import { apiError } from '../common/api-error.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Role } from '../generated/prisma/client.js';
+import { ALLOWED_IMAGE_TYPES, hasImageSignature, MAX_IMAGE_BYTES, UPLOADS_DIR } from '../uploads.js';
 import { CardsService } from './cards.service.js';
 import {
   AssignCardInput,
   AssignCardResponse,
+  DeleteCardsResponse,
   GenerateCardsInput,
   PhysicalCardResponse,
   TransferCoinsInput,
   TransferCoinsResponse,
+  UpdateAdminCardInput,
   UpdateCardStatusInput,
+  UploadCardDesignResponse,
 } from './dto/cards.dto.js';
 
 @ApiTags('cards')
@@ -31,6 +55,48 @@ export class CardsController {
     return this.cards.generateBatch(requireUser(request), businessId, input);
   }
 
+  @Post('admin/cards/upload-design')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: UPLOADS_DIR,
+        filename: (_request, file, callback) => {
+          callback(null, `card-${randomUUID()}${ALLOWED_IMAGE_TYPES[file.mimetype]}`);
+        },
+      }),
+      limits: { fileSize: MAX_IMAGE_BYTES },
+      fileFilter: (_request, file, callback) => {
+        if (!ALLOWED_IMAGE_TYPES[file.mimetype]) {
+          callback(new BadRequestException('Only PNG, JPEG or WebP images are allowed.'), false);
+          return;
+        }
+        callback(null, true);
+      },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOkResponse({ type: UploadCardDesignResponse })
+  async uploadDesign(
+    @UploadedFile() file?: Express.Multer.File,
+  ): Promise<UploadCardDesignResponse> {
+    if (!file) throw apiError(400, 'FILE_REQUIRED', 'Attach an image in the "file" field.');
+    const valid = await hasImageSignature(file.path, file.mimetype);
+    if (!valid) {
+      await unlink(file.path).catch(() => undefined);
+      throw apiError(400, 'INVALID_IMAGE', 'The file is not a valid PNG, JPEG or WebP image.');
+    }
+    return { imageUrl: `/uploads/${file.filename}` };
+  }
+
   @Get('admin/businesses/:businessId/cards')
   @Roles(Role.SUPER_ADMIN)
   @ApiOkResponse({ type: [PhysicalCardResponse] })
@@ -38,6 +104,39 @@ export class CardsController {
     @Param('businessId', ParseUUIDPipe) businessId: string,
   ): Promise<PhysicalCardResponse[]> {
     return this.cards.listForAdmin(businessId);
+  }
+
+  @Patch('admin/businesses/:businessId/cards/:cardId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: PhysicalCardResponse })
+  updateAdminCard(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('cardId', ParseUUIDPipe) cardId: string,
+    @Body() input: UpdateAdminCardInput,
+  ): Promise<PhysicalCardResponse> {
+    return this.cards.updateAdminCard(requireUser(request), businessId, cardId, input);
+  }
+
+  @Delete('admin/businesses/:businessId/cards/:cardId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: DeleteCardsResponse })
+  deleteAdminCard(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('cardId', ParseUUIDPipe) cardId: string,
+  ): Promise<DeleteCardsResponse> {
+    return this.cards.deleteAdminCard(requireUser(request), businessId, cardId);
+  }
+
+  @Delete('admin/businesses/:businessId/cards')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: DeleteCardsResponse })
+  deleteAllAdminCards(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ): Promise<DeleteCardsResponse> {
+    return this.cards.deleteAllAdminCards(requireUser(request), businessId);
   }
 
   @Get('businesses/:businessId/cards')

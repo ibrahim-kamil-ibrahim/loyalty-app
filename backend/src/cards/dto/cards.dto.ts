@@ -28,6 +28,52 @@ export class GenerateCardsInput {
   @IsOptional()
   @IsIn(CARD_DESIGN_TEMPLATES)
   designTemplate?: CardDesignTemplate;
+
+  @ApiPropertyOptional({ description: 'Uploaded front design image path (/uploads/...).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  frontImageUrl?: string;
+
+  @ApiPropertyOptional({ description: 'Uploaded back design image path (/uploads/...).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  backImageUrl?: string;
+}
+
+export class UpdateAdminCardInput {
+  @ApiPropertyOptional({ enum: CARD_DESIGN_TEMPLATES })
+  @IsOptional()
+  @IsIn(CARD_DESIGN_TEMPLATES)
+  designTemplate?: CardDesignTemplate;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  frontImageUrl?: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  backImageUrl?: string | null;
+
+  @ApiPropertyOptional({ enum: ['GENERATED', 'ACTIVE', 'DISABLED'] })
+  @IsOptional()
+  @IsIn(['GENERATED', 'ACTIVE', 'DISABLED'])
+  status?: 'GENERATED' | 'ACTIVE' | 'DISABLED';
+}
+
+export class UploadCardDesignResponse {
+  @ApiProperty()
+  imageUrl!: string;
+}
+
+export class DeleteCardsResponse {
+  @ApiProperty()
+  deletedCount!: number;
 }
 
 export class AssignCardInput {
@@ -98,6 +144,12 @@ export class PhysicalCardResponse {
 
   @ApiProperty({ enum: CARD_DESIGN_TEMPLATES })
   designTemplate!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  frontImageUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  backImageUrl!: string | null;
 
   @ApiProperty({ enum: ['GENERATED', 'ACTIVE', 'DISABLED'] })
   status!: string;

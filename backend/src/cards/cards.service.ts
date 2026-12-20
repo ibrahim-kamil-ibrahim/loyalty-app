@@ -13,10 +13,12 @@ import { TenancyService } from '../tenancy/tenancy.service.js';
 import type {
   AssignCardInput,
   AssignCardResponse,
+  DeleteCardsResponse,
   GenerateCardsInput,
   PhysicalCardResponse,
   TransferCoinsInput,
   TransferCoinsResponse,
+  UpdateAdminCardInput,
   UpdateCardStatusInput,
 } from './dto/cards.dto.js';
 
@@ -45,6 +47,8 @@ export class CardsService {
     }
 
     const designTemplate = input.designTemplate ?? 'navy-gold';
+    const frontImageUrl = input.frontImageUrl ?? null;
+    const backImageUrl = input.backImageUrl ?? null;
     const rows = Array.from({ length: input.count }, () => {
       const suffix = randomBytes(4).toString('hex').toUpperCase();
       return {
@@ -53,6 +57,8 @@ export class CardsService {
         cardCode: `LC-${suffix.slice(0, 4)}-${suffix.slice(4, 8)}`,
         qrToken: `LCARD:${randomBytes(18).toString('hex')}`,
         designTemplate,
+        frontImageUrl,
+        backImageUrl,
         createdById: actor.sub,
       };
     });
@@ -93,6 +99,100 @@ export class CardsService {
   async listForOwner(actor: AuthUser, businessId: string): Promise<PhysicalCardResponse[]> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     return this.listCards(businessId);
+  }
+
+  async updateAdminCard(
+    actor: AuthUser,
+    businessId: string,
+    cardId: string,
+    input: UpdateAdminCardInput,
+  ): Promise<PhysicalCardResponse> {
+    const existing = await this.prisma.physicalCard.findUnique({
+      where: { id: cardId },
+      select: { id: true, businessId: true },
+    });
+    if (!existing || existing.businessId !== businessId) {
+      throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found.');
+    }
+
+    const updated = await this.prisma.physicalCard.update({
+      where: { id: cardId },
+      data: {
+        ...(input.designTemplate !== undefined ? { designTemplate: input.designTemplate } : {}),
+        ...(input.frontImageUrl !== undefined ? { frontImageUrl: input.frontImageUrl } : {}),
+        ...(input.backImageUrl !== undefined ? { backImageUrl: input.backImageUrl } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+      },
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+      },
+    });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'card.admin_updated',
+      entity: 'physical_card',
+      entityId: cardId,
+      metadata: {
+        designTemplate: updated.designTemplate,
+        status: updated.status,
+      },
+    });
+
+    return toCardResponse(updated, null);
+  }
+
+  async deleteAdminCard(
+    actor: AuthUser,
+    businessId: string,
+    cardId: string,
+  ): Promise<DeleteCardsResponse> {
+    const existing = await this.prisma.physicalCard.findUnique({
+      where: { id: cardId },
+      select: { id: true, businessId: true, status: true, customerId: true },
+    });
+    if (!existing || existing.businessId !== businessId) {
+      throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found.');
+    }
+    if (existing.customerId && existing.status === 'ACTIVE') {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'CARD_ACTIVE_CANNOT_DELETE',
+        'Disable an active customer card before deleting it.',
+      );
+    }
+
+    await this.prisma.physicalCard.delete({ where: { id: cardId } });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'card.deleted',
+      entity: 'physical_card',
+      entityId: cardId,
+      metadata: { businessId },
+    });
+
+    return { deletedCount: 1 };
+  }
+
+  async deleteAllAdminCards(actor: AuthUser, businessId: string): Promise<DeleteCardsResponse> {
+    const result = await this.prisma.physicalCard.deleteMany({
+      where: {
+        businessId,
+        customerId: null,
+      },
+    });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'card.batch_deleted',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { deletedCount: result.count },
+    });
+
+    return { deletedCount: result.count };
   }
 
   async assignCard(
@@ -571,6 +671,8 @@ function toCardResponse(
     cardCode: string;
     qrToken: string;
     designTemplate: string;
+    frontImageUrl: string | null;
+    backImageUrl: string | null;
     status: string;
     customerId: string | null;
     assignedAt: Date | null;
@@ -587,6 +689,8 @@ function toCardResponse(
     cardCode: card.cardCode,
     qrToken: card.qrToken,
     designTemplate: card.designTemplate,
+    frontImageUrl: card.frontImageUrl,
+    backImageUrl: card.backImageUrl,
     status: card.status,
     customerId: card.customerId,
     customerName: card.customer?.fullName ?? null,

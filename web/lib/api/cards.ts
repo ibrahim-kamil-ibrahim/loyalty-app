@@ -10,6 +10,8 @@ export type PhysicalCard = {
   cardCode: string;
   qrToken: string;
   designTemplate: CardDesignTemplate;
+  frontImageUrl: string | null;
+  backImageUrl: string | null;
   status: PhysicalCardStatus;
   customerId: string | null;
   customerName: string | null;
@@ -50,11 +52,69 @@ export function listAdminCards(businessId: string): Promise<PhysicalCard[]> {
 
 export function generateAdminCards(
   businessId: string,
-  input: { count: number; designTemplate: CardDesignTemplate },
+  input: {
+    count: number;
+    designTemplate: CardDesignTemplate;
+    frontImageUrl?: string | null;
+    backImageUrl?: string | null;
+  },
 ): Promise<PhysicalCard[]> {
   return apiJson<PhysicalCard[]>(`/admin/businesses/${businessId}/cards/generate`, {
     method: 'POST',
+    body: JSON.stringify({
+      count: input.count,
+      designTemplate: input.designTemplate,
+      ...(input.frontImageUrl ? { frontImageUrl: input.frontImageUrl } : {}),
+      ...(input.backImageUrl ? { backImageUrl: input.backImageUrl } : {}),
+    }),
+  });
+}
+
+export async function uploadCardDesignImage(file: File): Promise<{ imageUrl: string }> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const form = new FormData();
+    form.append('file', file);
+    const res = await fetch(`${API_URL}/api/v1/admin/cards/upload-design`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    if (!res.ok) {
+      throw await errorFromResponse(res);
+    }
+    return (await res.json()) as { imageUrl: string };
+  });
+}
+
+export function updateAdminCard(
+  businessId: string,
+  cardId: string,
+  input: {
+    designTemplate?: CardDesignTemplate;
+    frontImageUrl?: string | null;
+    backImageUrl?: string | null;
+    status?: PhysicalCardStatus;
+  },
+): Promise<PhysicalCard> {
+  return apiJson<PhysicalCard>(`/admin/businesses/${businessId}/cards/${cardId}`, {
+    method: 'PATCH',
     body: JSON.stringify(input),
+  });
+}
+
+export function deleteAdminCard(
+  businessId: string,
+  cardId: string,
+): Promise<{ deletedCount: number }> {
+  return apiJson<{ deletedCount: number }>(`/admin/businesses/${businessId}/cards/${cardId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function deleteAllAdminCards(businessId: string): Promise<{ deletedCount: number }> {
+  return apiJson<{ deletedCount: number }>(`/admin/businesses/${businessId}/cards`, {
+    method: 'DELETE',
   });
 }
 

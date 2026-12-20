@@ -24,6 +24,8 @@ describe('CardsService', () => {
           createdRows.map((r) => ({
             ...r,
             designTemplate: 'navy-gold',
+            frontImageUrl: null,
+            backImageUrl: null,
             status: 'GENERATED',
             customerId: null,
             assignedAt: null,
@@ -111,5 +113,68 @@ describe('CardsService', () => {
       ]),
     });
     expect(sms.sendSMS).toHaveBeenCalled();
+  });
+
+  it('updateAdminCard updates design images and template', async () => {
+    const prisma = {
+      physicalCard: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'card-1', businessId: 'biz-1' }),
+        update: vi.fn().mockResolvedValue({
+          id: 'card-1',
+          businessId: 'biz-1',
+          cardCode: 'LC-1111-2222',
+          qrToken: 'LCARD:abc',
+          designTemplate: 'emerald-gold',
+          frontImageUrl: '/uploads/front.png',
+          backImageUrl: '/uploads/back.png',
+          status: 'GENERATED',
+          customerId: null,
+          assignedAt: null,
+          createdAt: new Date('2026-12-20T12:00:00Z'),
+          business: { name: 'History Hotel' },
+          customer: null,
+        }),
+      },
+    };
+    const audit = { record: vi.fn() };
+    const service = new CardsService(prisma as never, {} as never, audit as never, {} as never);
+
+    const updated = await service.updateAdminCard(adminActor, 'biz-1', 'card-1', {
+      designTemplate: 'emerald-gold',
+      frontImageUrl: '/uploads/front.png',
+      backImageUrl: '/uploads/back.png',
+    });
+
+    expect(updated.frontImageUrl).toBe('/uploads/front.png');
+    expect(updated.backImageUrl).toBe('/uploads/back.png');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'card.admin_updated', entityId: 'card-1' }),
+    );
+  });
+
+  it('deleteAdminCard blocks active customer cards and deleteAllAdminCards deletes unassigned only', async () => {
+    const prisma = {
+      physicalCard: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'card-1',
+          businessId: 'biz-1',
+          status: 'ACTIVE',
+          customerId: 'cust-1',
+        }),
+        deleteMany: vi.fn().mockResolvedValue({ count: 5 }),
+      },
+    };
+    const audit = { record: vi.fn() };
+    const service = new CardsService(prisma as never, {} as never, audit as never, {} as never);
+
+    await expect(service.deleteAdminCard(adminActor, 'biz-1', 'card-1')).rejects.toMatchObject({
+      status: 409,
+    });
+
+    const deletedAll = await service.deleteAllAdminCards(adminActor, 'biz-1');
+    expect(deletedAll.deletedCount).toBe(5);
+    expect(prisma.physicalCard.deleteMany).toHaveBeenCalledWith({
+      where: { businessId: 'biz-1', customerId: null },
+    });
   });
 });

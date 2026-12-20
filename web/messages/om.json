@@ -361,7 +361,26 @@
       "emptyTitle": "Kaardiin uumame hin jiru",
       "emptyBody": "Dhaabbata kanaaf kaardii uumuuf baay'inaa fi dizaayinii olii filadhu.",
       "printOne": "Kaardii maxxansi",
-      "unassigned": "Hin kennamne"
+      "unassigned": "Hin kennamne",
+      "frontDesignLabel": "Suuraa Dizaayinii Fuulduraa (Filannoo)",
+      "backDesignLabel": "Suuraa Dizaayinii Duubaa (Filannoo)",
+      "uploadDesign": "Suuraa Olkaa'i",
+      "clearDesign": "Haqi",
+      "uploadSuccess": "Suuraan dizaayinii olkaa'ameera.",
+      "frontSide": "Fuuldura",
+      "backSide": "Duuba",
+      "printAll": "Hunda Maxxansi",
+      "deleteAll": "Hunda Haqi",
+      "editOne": "Gulaali",
+      "deleteOne": "Haqi",
+      "editCardTitle": "Kaardii Gulaali",
+      "cardUpdatedToast": "Kaardiin gulaalameera.",
+      "deleteOneTitle": "Kaardii Haqi",
+      "deleteOneBody": "Kaardii {code} haquu barbaaddaa? Deebisuun hin danda'amu.",
+      "deletedOneToast": "Kaardiin haqameera.",
+      "deleteAllTitle": "Kaardiiwwan Hin Kennamne Hunda Haqi",
+      "deleteAllBody": "Kaardiiwwan dhaabbata kanaaf hin kennamne hundi ni haqamu. Kaardii maamilaa hojirra jiran hin tuqaman.",
+      "deletedAllToast": "Kaardiin hin kennamne {count} haqameera."
     }
   },
   "common": {

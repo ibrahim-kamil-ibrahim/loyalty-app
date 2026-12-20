@@ -361,7 +361,26 @@
       "emptyTitle": "No cards generated yet",
       "emptyBody": "Choose a quantity and design above to generate physical cards for this business.",
       "printOne": "Print card",
-      "unassigned": "Not assigned yet"
+      "unassigned": "Not assigned yet",
+      "frontDesignLabel": "Front Design Image (Optional)",
+      "backDesignLabel": "Back Design Image (Optional)",
+      "uploadDesign": "Upload Image",
+      "clearDesign": "Remove",
+      "uploadSuccess": "Design image uploaded.",
+      "frontSide": "Front",
+      "backSide": "Back",
+      "printAll": "Print All",
+      "deleteAll": "Delete All",
+      "editOne": "Edit",
+      "deleteOne": "Delete",
+      "editCardTitle": "Edit Card",
+      "cardUpdatedToast": "Card updated.",
+      "deleteOneTitle": "Delete Card",
+      "deleteOneBody": "Are you sure you want to delete card {code}? This cannot be undone.",
+      "deletedOneToast": "Card deleted.",
+      "deleteAllTitle": "Delete All Unassigned Cards",
+      "deleteAllBody": "This will delete all unassigned cards for this business. Active customer cards are kept.",
+      "deletedAllToast": "Deleted {count} unassigned cards."
     }
   },
   "common": {

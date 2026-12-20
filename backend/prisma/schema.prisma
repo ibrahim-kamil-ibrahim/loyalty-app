@@ -467,6 +467,8 @@ model PhysicalCard {
   cardCode       String             @unique @map("card_code") @db.VarChar(32)
   qrToken        String             @unique @map("qr_token") @db.VarChar(64)
   designTemplate String             @default("navy-gold") @map("design_template") @db.VarChar(40)
+  frontImageUrl  String?            @map("front_image_url")
+  backImageUrl   String?            @map("back_image_url")
   status         PhysicalCardStatus @default(GENERATED)
   customerId     String?            @map("customer_id") @db.Uuid
   customer       User?              @relation(fields: [customerId], references: [id], onDelete: SetNull)

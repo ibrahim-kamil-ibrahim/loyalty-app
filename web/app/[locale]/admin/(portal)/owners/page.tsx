@@ -5,12 +5,14 @@ import { useTranslations } from 'next-intl';
 import { Link } from '@/i18n/navigation';
 import { deleteOwner, listCustomers, registerOwner, resetOwnerPassword, updateOwner, type OwnerCreated } from '@/lib/api/admin';
 import type { AdminCustomer } from '@/lib/api/types';
+import { useRevealedPassword } from '@/lib/hooks/use-revealed-password';
 import { useAction, usePaged } from '@/lib/hooks/use-api';
 import { formatDate } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
 import { DetailRow, Drawer } from '@/components/admin/drawer';
+import { GeneratedPasswordAlert } from '@/components/admin/generated-password-alert';
 import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { Alert, Button, Field, Input } from '@/components/admin/ui';
@@ -37,9 +39,7 @@ function OwnersPage() {
   const [selected, setSelected] = useState<AdminCustomer | null>(null);
   const [form, setForm] = useState({ fullName: '', phone: '', email: '' });
   const [generated, setGenerated] = useState<{ phone: string; password: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-  /** Password generated in this session; only ever the value just issued. */
-  const [revealed, setRevealed] = useState<{ ownerId: string; password: string } | null>(null);
+  const { reveal, revealedFor, copy, copied } = useRevealedPassword();
   const [editing, setEditing] = useState<AdminCustomer | null>(null);
   const [editForm, setEditForm] = useState({
     fullName: '',
@@ -91,17 +91,10 @@ function OwnersPage() {
         ? { phone: owner.phone, password: owner.temporaryPassword }
         : null,
     );
-    setCopied(false);
     setNotice(t('registered'));
     setRegisterOpen(false);
     setForm({ fullName: '', phone: '', email: '' });
     paged.reload();
-  }
-
-  async function copyPassword(): Promise<void> {
-    if (!generated) return;
-    await navigator.clipboard.writeText(generated.password);
-    setCopied(true);
   }
 
   async function runEdit(): Promise<void> {
@@ -148,36 +141,9 @@ function OwnersPage() {
     const password = temporaryPassword;
     setGenerated({ phone: target.phone, password });
     // Keep the drawer open so the admin can read and copy it right there.
-    stashRevealed(target.id, password);
-    setRevealed({ ownerId: target.id, password });
-    setCopied(false);
+    reveal(target.id, password);
     setNotice(null);
     setResetting(null);
-  }
-
-  /** Survives reloads in this tab; cleared when the tab closes. */
-  function stashRevealed(ownerId: string, password: string): void {
-    try {
-      window.sessionStorage.setItem(`owner-pw:${ownerId}`, password);
-    } catch {
-      // Storage can be unavailable (private mode); the in-memory value still works.
-    }
-  }
-
-  function revealedFor(ownerId: string): string | null {
-    if (revealed?.ownerId === ownerId) return revealed.password;
-    try {
-      return window.sessionStorage.getItem(`owner-pw:${ownerId}`);
-    } catch {
-      return null;
-    }
-  }
-
-  async function copyRevealed(): Promise<void> {
-    const password = selected ? revealedFor(selected.id) : null;
-    if (!password) return;
-    await navigator.clipboard.writeText(password);
-    setCopied(true);
   }
 
   const columns: Column<AdminCustomer>[] = [
@@ -236,17 +202,10 @@ function OwnersPage() {
       />
 
       {generated ? (
-        <Alert tone="success" className="mb-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span>{t('generatedFor', { phone: generated.phone })}</span>
-            <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs">
-              {generated.password}
-            </code>
-            <Button size="sm" variant="secondary" onClick={() => void copyPassword()}>
-              {copied ? tCommon('copied') : tCommon('copy')}
-            </Button>
-          </div>
-        </Alert>
+        <GeneratedPasswordAlert
+          label={t('generatedFor', { phone: generated.phone })}
+          password={generated.password}
+        />
       ) : null}
 
       {notice ? (
@@ -262,10 +221,7 @@ function OwnersPage() {
         loading={paged.loading}
         error={paged.error}
         onRetry={paged.reload}
-        onRowClick={(owner) => {
-          if (revealed?.ownerId !== owner.id) setRevealed(null);
-          setSelected(owner);
-        }}
+        onRowClick={setSelected}
       />
 
       <PaginationBar
@@ -324,7 +280,7 @@ function OwnersPage() {
                   <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs">
                     {revealedFor(selected.id)}
                   </code>
-                  <Button size="sm" variant="secondary" onClick={() => void copyRevealed()}>
+                  <Button size="sm" variant="secondary" onClick={() => void copy(selected.id)}>
                     {copied ? tCommon('copied') : tCommon('copy')}
                   </Button>
                 </span>

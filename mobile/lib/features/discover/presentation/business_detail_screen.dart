@@ -316,11 +316,18 @@ class BusinessDetailScreen extends ConsumerWidget {
                             ),
                           ),
                           const SizedBox(width: 10),
-                          FilledButton.tonal(
-                            onPressed: wallet == null || service.outOfStock
-                                ? null
-                                : () => context.push('/redeem', extra: service),
-                            child: Text(l10n.redeemService),
+                          // The global button theme sets an infinite minimum
+                          // width, which would let the button claim the whole
+                          // row and squeeze the name column to ~1 character.
+                          // Pin it to a fixed width instead.
+                          SizedBox(
+                            width: 110,
+                            child: FilledButton.tonal(
+                              onPressed: wallet == null || service.outOfStock
+                                  ? null
+                                  : () => context.push('/redeem', extra: service),
+                              child: Text(l10n.redeemService),
+                            ),
                           ),
                         ],
                       ),

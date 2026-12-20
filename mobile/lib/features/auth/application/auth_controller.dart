@@ -48,12 +48,14 @@ class AuthController extends AsyncNotifier<AppUser?> {
     required String phone,
     required String password,
     String? language,
+    String? email,
   }) =>
       ref.read(authRepositoryProvider).register(
             fullName: fullName,
             phone: phone,
             password: password,
             language: language,
+            email: email,
           );
 
   Future<AppUser> login(String phone, String password) async {

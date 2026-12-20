@@ -40,12 +40,15 @@ class AuthApi {
     required String phone,
     required String password,
     String? language,
+    String? email,
   }) async {
     await _dio.post<void>('/api/v1/auth/register', data: {
       'fullName': fullName,
       'phone': phone,
       'password': password,
       'language': ?language,
+      // Optional: omitted entirely when blank so the API treats it as absent.
+      'email': ?email,
       'acceptedTerms': true,
     });
   }

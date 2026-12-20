@@ -135,8 +135,9 @@ void main() {
 
     await tester.enterText(find.byType(TextField).at(0), 'Selam Tesfaye');
     await tester.enterText(find.byType(TextField).at(1), '0911123456');
-    await tester.enterText(find.byType(TextField).at(2), '123456');
-    await tester.enterText(find.byType(TextField).at(3), '654321');
+    // Field 2 is the optional email — left blank on purpose.
+    await tester.enterText(find.byType(TextField).at(3), '123456');
+    await tester.enterText(find.byType(TextField).at(4), '654321');
 
     final button = find.widgetWithText(FilledButton, 'Create account');
     await tester.ensureVisible(button);
@@ -145,5 +146,35 @@ void main() {
     await tester.pump();
 
     expect(find.text('The passwords do not match.'), findsOneWidget);
+  });
+
+  testWidgets('signup rejects a malformed email but allows a blank one', (tester) async {
+    await pumpApp(
+      tester,
+      prefsValues: {'app.locale': 'en', 'consent.accepted': true},
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Create account'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(0), 'Selam Tesfaye');
+    await tester.enterText(find.byType(TextField).at(1), '0911123456');
+    await tester.enterText(find.byType(TextField).at(2), 'not-an-email');
+
+    final button = find.widgetWithText(FilledButton, 'Create account');
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pump();
+
+    expect(find.text('Enter a valid email address.'), findsOneWidget);
+
+    // Blank email is fine: validation moves on to the password.
+    await tester.enterText(find.byType(TextField).at(2), '');
+    await tester.tap(button);
+    await tester.pump();
+
+    expect(find.text('Use exactly 6 digits.'), findsOneWidget);
   });
 }

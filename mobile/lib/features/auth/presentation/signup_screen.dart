@@ -24,6 +24,7 @@ class SignupScreen extends ConsumerStatefulWidget {
 class _SignupScreenState extends ConsumerState<SignupScreen> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   bool _obscure = true;
@@ -35,6 +36,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
   void dispose() {
     _name.dispose();
     _phone.dispose();
+    _email.dispose();
     _password.dispose();
     _confirm.dispose();
     super.dispose();
@@ -44,6 +46,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     final l10n = AppLocalizations.of(context);
     final name = _name.text.trim();
     final phone = normalizePhone(_phone.text);
+    final email = _email.text.trim();
     final password = _password.text;
 
     if (name.length < 2) {
@@ -52,6 +55,11 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
     }
     if (!ethiopianPhonePattern.hasMatch(phone)) {
       setState(() => _error = l10n.phoneInvalid);
+      return;
+    }
+    // Email is optional; only validate it when the field is not blank.
+    if (email.isNotEmpty && !_emailPattern.hasMatch(email)) {
+      setState(() => _error = l10n.signupEmailInvalid);
       return;
     }
     if (!_sixDigits.hasMatch(password)) {
@@ -80,6 +88,8 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
             phone: phone,
             password: password,
             language: language,
+            // Blank stays null so the field is genuinely optional.
+            email: email.isEmpty ? null : email,
           );
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -87,7 +97,7 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
         _error = error.code == 'PHONE_ALREADY_REGISTERED'
             ? l10n.signupPhoneExists
             : error.isNetworkError
-                ? l10n.errorNetwork
+                ? '${l10n.errorNetwork}\n(${error.code}: ${error.message})'
                 : error.message;
       });
       return;
@@ -162,6 +172,18 @@ class _SignupScreenState extends ConsumerState<SignupScreen> {
                   decoration: InputDecoration(
                     hintText: l10n.phonePlaceholder,
                     prefixIcon: const Icon(Icons.phone_iphone_rounded),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                _Label(text: l10n.signupEmailLabel),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _email,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  autofillHints: const [AutofillHints.email],
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
                   ),
                 ),
                 const SizedBox(height: 18),
@@ -297,3 +319,4 @@ class _Label extends StatelessWidget {
 }
 
 final _sixDigits = RegExp(r'^\d{6}$');
+final _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');

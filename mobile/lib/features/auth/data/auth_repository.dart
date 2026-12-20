@@ -28,6 +28,7 @@ class AuthRepository {
     required String phone,
     required String password,
     String? language,
+    String? email,
   }) =>
       mapDioErrors(
         () => _api.register(
@@ -35,6 +36,7 @@ class AuthRepository {
           phone: phone,
           password: password,
           language: language,
+          email: email,
         ),
       );
 

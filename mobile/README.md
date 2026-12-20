@@ -50,9 +50,12 @@ test/                                  widget tests
 `flutter_secure_storage` (tokens), `mobile_scanner` + `qr_flutter` (QR codes),
 `connectivity_plus` (offline queue), `firebase_messaging` (push, optional).
 
-The API base URL defaults to `http://10.0.2.2:3001` on the Android emulator and
-`http://localhost:3001` elsewhere; override it at build time with
-`--dart-define=API_BASE_URL=https://pilot.example.et`. Plain HTTP is allowed on
-Android only for `10.0.2.2`/`localhost` (see
+The API base URL defaults to the production API
+(`https://loyalty.oneco.solutions`) — there is deliberately no
+localhost/emulator default. Override it at build time with
+`--dart-define=API_BASE_URL=…`; release builds use
+`https://loyalty.oneco.solutions/api/v1` (run `scripts/build-release.ps1`, see
+`../docs/android-release.md`). Plain HTTP is allowed on Android only for
+`10.0.2.2`/`localhost` (see
 `android/app/src/main/res/xml/network_security_config.xml`); every other host
 must use HTTPS.

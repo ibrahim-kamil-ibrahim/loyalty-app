@@ -25,7 +25,8 @@ keytool -genkey -v \
 
 ## 2. One-time: point Gradle at the keystore
 
-Create `mobile/android/key.properties` (git-ignored):
+Create `mobile/android/key.properties` (git-ignored — `*.jks`, `*.keystore`
+and `key.properties` are all ignored by this repo):
 
 ```properties
 storePassword=YOUR_STORE_PASSWORD
@@ -37,7 +38,19 @@ storeFile=/absolute/path/to/mobile/android/upload-keystore.jks
 `storeFile` may be absolute, or relative to `mobile/android/app/` (for example
 `../upload-keystore.jks`).
 
-Do not commit this file. On a CI runner, write it from a secret before building.
+Do not commit this file. On a CI runner either write it from a secret before
+building, or skip the file entirely and pass the same values as environment
+variables (they win over the file):
+
+| Variable | key.properties key |
+| --- | --- |
+| `ANDROID_KEYSTORE_PATH` | `storeFile` |
+| `ANDROID_KEYSTORE_PASSWORD` | `storePassword` |
+| `ANDROID_KEY_ALIAS` | `keyAlias` |
+| `ANDROID_KEY_PASSWORD` | `keyPassword` |
+
+Gradle fails fast with a clear message if a keystore path is configured but
+one of the passwords/alias is missing.
 
 ## 3. Set the app version
 
@@ -51,7 +64,19 @@ Increase `versionCode` for **every** upload; Play rejects a re-used code.
 
 ## 4. Build
 
-From `mobile/`:
+The API base URL is baked in with `--dart-define`; the release default is the
+production API (`https://loyalty.oneco.solutions`, `/api/v1` is accepted and
+trimmed automatically). There is deliberately no localhost/emulator default.
+
+Easiest — use the script (from the repo root or `mobile/`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File mobile\scripts\build-release.ps1            # universal APK
+powershell -File mobile\scripts\build-release.ps1 -Target appbundle                  # Play bundle
+powershell -File mobile\scripts\build-release.ps1 -SplitPerAbi                        # per-ABI APKs
+```
+
+Or by hand, from `mobile/`:
 
 ```bash
 flutter pub get
@@ -59,11 +84,11 @@ flutter gen-l10n
 
 # Universal APK (easy for pilot phones / direct install)
 flutter build apk --release \
-  --dart-define=API_BASE_URL=https://pilot.historyhotel.et
+  --dart-define=API_BASE_URL=https://loyalty.oneco.solutions/api/v1
 
 # App Bundle (required by Google Play)
 flutter build appbundle --release \
-  --dart-define=API_BASE_URL=https://pilot.historyhotel.et
+  --dart-define=API_BASE_URL=https://loyalty.oneco.solutions/api/v1
 ```
 
 Outputs:
@@ -84,7 +109,7 @@ the Firebase dart-defines to the build command (see the README section
 
 ```bash
 flutter build appbundle --release \
-  --dart-define=API_BASE_URL=https://pilot.historyhotel.et \
+  --dart-define=API_BASE_URL=https://loyalty.oneco.solutions/api/v1 \
   --dart-define=FCM_PROJECT_ID=… --dart-define=FCM_API_KEY=… \
   --dart-define=FCM_APP_ID=… --dart-define=FCM_SENDER_ID=…
 ```

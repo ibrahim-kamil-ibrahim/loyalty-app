@@ -133,12 +133,20 @@ and a 6-digit password. Roles are read from `/me`: a STAFF account lands in
 staff mode instead (scan client QR → amount → award, with an offline queue;
 verify redemption; shift history).
 
-The API base URL is chosen per platform (`10.0.2.2` on Android emulators,
-`localhost` on iOS simulators). Override for a real device:
+The API base URL defaults to the production API
+(`https://loyalty.oneco.solutions`) — there is no localhost/emulator default.
+To point a dev run at a local backend, override it explicitly (plain HTTP is
+only allowed for `10.0.2.2`/`localhost`, see
+`mobile/android/app/src/main/res/xml/network_security_config.xml`):
 
 ```bash
-flutter run --dart-define=API_BASE_URL=http://192.168.1.10:3001
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:3001
 ```
+
+Release builds are built with
+`--dart-define=API_BASE_URL=https://loyalty.oneco.solutions/api/v1` — use
+`mobile/scripts/build-release.ps1` or the commands in
+[`docs/android-release.md`](docs/android-release.md).
 
 ## Common commands
 

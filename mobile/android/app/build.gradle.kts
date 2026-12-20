@@ -7,17 +7,22 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Release signing is opt-in: when android/key.properties exists (see
-// docs/android-release.md), the release build is signed with that keystore;
+// Release signing is opt-in: android/key.properties or the ANDROID_KEYSTORE_*
+// environment variables (see docs/android-release.md) sign the release build;
 // otherwise it falls back to the debug keys so `flutter run --release` still
-// works for demos.
+// works for demos. Environment variables win over the file (CI / secrets).
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
         FileInputStream(keystorePropertiesFile).use { load(it) }
     }
 }
-val hasReleaseKeystore = keystorePropertiesFile.exists()
+fun signingValue(property: String, env: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(property)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = signingValue("storeFile", "ANDROID_KEYSTORE_PATH")
+val hasReleaseKeystore = releaseStoreFile != null
 
 android {
     namespace = "et.loyalty.loyalty"
@@ -45,11 +50,19 @@ android {
 
     signingConfigs {
         create("release") {
-            if (hasReleaseKeystore) {
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
+            if (releaseStoreFile != null) {
+                val alias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
+                val storePass = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
+                val keyPass = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
+                require(alias != null && storePass != null && keyPass != null) {
+                    "Release signing needs keyAlias/storePassword/keyPassword in " +
+                        "key.properties (or ANDROID_KEY_ALIAS/ANDROID_KEYSTORE_PASSWORD/" +
+                        "ANDROID_KEY_PASSWORD) once a keystore is configured."
+                }
+                keyAlias = alias
+                keyPassword = keyPass
+                storeFile = file(releaseStoreFile)
+                storePassword = storePass
             }
         }
     }

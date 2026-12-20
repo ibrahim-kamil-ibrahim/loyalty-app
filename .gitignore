@@ -36,6 +36,11 @@ mobile/ios/Flutter/ephemeral/
 **/.env.*
 !**/.env.example
 
+# Android release signing (never commit keystores or passwords)
+*.jks
+*.keystore
+mobile/android/key.properties
+
 # Logs
 *.log
 npm-debug.log*

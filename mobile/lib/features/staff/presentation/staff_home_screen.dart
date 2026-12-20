@@ -19,6 +19,7 @@ class StaffHomeScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final shift = ref.watch(staffShiftControllerProvider);
     final pending = ref.watch(pendingSyncControllerProvider);
+    final rejected = ref.watch(rejectedEarnControllerProvider);
     final online = ref.watch(onlineProvider).value ?? true;
 
     // As soon as connectivity returns, drain the offline earn queue.
@@ -53,6 +54,16 @@ class StaffHomeScreen extends ConsumerWidget {
               PendingSyncBanner(
                 count: pending.length,
                 onSync: () => ref.read(pendingSyncControllerProvider.notifier).sync(),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (rejected.isNotEmpty) ...[
+              RejectedEarnsCard(
+                rejected: rejected,
+                onAcknowledge: (item) => ref
+                    .read(rejectedEarnControllerProvider.notifier)
+                    .acknowledge(item.idempotencyKey),
+                onClear: () => ref.read(rejectedEarnControllerProvider.notifier).clear(),
               ),
               const SizedBox(height: 12),
             ],

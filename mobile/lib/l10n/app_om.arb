@@ -148,6 +148,26 @@
   "staffEarnQueuedBody": "Intarneetii hin jiru. Argamni kun ofumaan walitti makama.",
   "staffEarnPendingBadge": "Walitti makuu eegaa",
   "staffDone": "Xumurame",
+  "staffBelowMinPurchase": "Kun bitaan xiqqoo koo'inii kennamu gadi aanaa ta'a.",
+  "staffPreviewCapped": "Daangaan seera koo'inii hir'iseera.",
+  "staffWalletFull": "Waaletti koo'inii maamichaa guuteera.",
+  "staffDailyLimit": "Maamichi daangaa koo'inii guyyaa ga'eera.",
+  "staffAmountTooSmall": "Hanni kun koo'inii argachuuf xiqqoo ba'eera.",
+  "staffEarnSuccessBodyCapped": "Koo'inii {coins} bitaatii {amount} ETB (daangaan ga'eera).",
+  "@staffEarnSuccessBodyCapped": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "staffRejectedTitle": "Haadhaanaa dhiyoo baname",
+  "staffRejectedHint": "Bitoota offline kanneen koo'iinni kennames hin jiru.",
+  "staffRejectedClear": "Hunda qulquli",
+  "staffRejectedDismiss": "Dhiisi",
   "staffVerifyTitle": "Bittaa mirkaneessi",
   "staffCodeLabel": "Koodii bittaa",
   "staffCodeHint": "Koodii maamilaa sakatta'i ykn barreessi.",

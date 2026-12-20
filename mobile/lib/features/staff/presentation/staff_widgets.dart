@@ -3,7 +3,25 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/brand.dart';
 import '../../../l10n/generated/app_localizations.dart';
+import '../domain/rejected_earn.dart';
 import '../domain/staff_models.dart';
+
+/// Maps a stable server earn-rejection code to a localised reason; returns null
+/// for an unknown code so the caller can fall back to the server message.
+String? earnLimitMessage(AppLocalizations l10n, String code) {
+  switch (code) {
+    case 'EARN_BELOW_MIN_PURCHASE':
+      return l10n.staffBelowMinPurchase;
+    case 'EARN_WALLET_FULL':
+      return l10n.staffWalletFull;
+    case 'DAILY_LIMIT_REACHED':
+      return l10n.staffDailyLimit;
+    case 'AMOUNT_TOO_SMALL':
+      return l10n.staffAmountTooSmall;
+    default:
+      return null;
+  }
+}
 
 /// "N pending sync" banner with a manual retry.
 class PendingSyncBanner extends StatelessWidget {
@@ -329,6 +347,114 @@ class BigActionCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Offline earns the server rejected at sync time, each with its reason and a
+/// dismiss. Shown on the staff hub until acknowledged (never silently dropped).
+class RejectedEarnsCard extends StatelessWidget {
+  const RejectedEarnsCard({
+    super.key,
+    required this.rejected,
+    required this.onAcknowledge,
+    required this.onClear,
+  });
+
+  final List<RejectedEarn> rejected;
+  final ValueChanged<RejectedEarn> onAcknowledge;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDECEC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.report_gmailerrorred_rounded, size: 18, color: AppColors.danger),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  l10n.staffRejectedTitle,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.danger,
+                  ),
+                ),
+              ),
+              TextButton(onPressed: onClear, child: Text(l10n.staffRejectedClear)),
+            ],
+          ),
+          Text(
+            l10n.staffRejectedHint,
+            style: const TextStyle(fontSize: 11.5, color: AppColors.danger),
+          ),
+          const SizedBox(height: 4),
+          for (final item in rejected) _row(context, l10n, item),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, AppLocalizations l10n, RejectedEarn item) {
+    final reason = earnLimitMessage(l10n, item.code) ?? item.message;
+    final at = item.rejectedAt.toLocal();
+    final time =
+        '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    final client = item.clientLabel.isEmpty ? '' : ' · ${l10n.staffClient} ${item.clientLabel}';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(Icons.remove_circle_outline_rounded, size: 16, color: AppColors.danger),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${item.amountEtb} ETB$client',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+                Text(
+                  reason,
+                  style: const TextStyle(fontSize: 11.5, color: AppColors.danger),
+                ),
+                Text(
+                  time,
+                  style: TextStyle(fontSize: 10.5, color: AppColors.ink.withValues(alpha: 0.4)),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: l10n.staffRejectedDismiss,
+            onPressed: () => onAcknowledge(item),
+            icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.danger),
+          ),
+        ],
       ),
     );
   }

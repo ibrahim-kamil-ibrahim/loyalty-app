@@ -108,11 +108,11 @@ void main() {
     expect(container.read(pendingSyncControllerProvider), hasLength(1));
   });
 
-  test('drops an item the server rejects permanently', () async {
+  test('surfaces a server-rejected item with its reason (not silently dropped)', () async {
     final prefs = await _prefs();
     final repository = _FakeStaffRepository(
       prefs,
-      failure: ApiException(statusCode: 422, code: 'DAILY_LIMIT_REACHED', message: 'limit'),
+      failure: ApiException(statusCode: 422, code: 'EARN_WALLET_FULL', message: 'wallet full'),
     );
     final container = _container(prefs, repository);
     await _settle(container);
@@ -121,7 +121,62 @@ void main() {
     await notifier.enqueue(clientToken: _fakeClientToken(), amountEtb: '100.00');
     await notifier.sync();
 
+    // Out of the pending queue ...
     expect(container.read(pendingSyncControllerProvider), isEmpty);
+    // ... but visible to staff with the reason, and persisted.
+    final rejected = container.read(rejectedEarnControllerProvider);
+    expect(rejected, hasLength(1));
+    expect(rejected.single.amountEtb, '100.00');
+    expect(rejected.single.code, 'EARN_WALLET_FULL');
+    expect(rejected.single.clientId, 'client-1');
+    expect(prefs.getString(PrefKeys.rejectedEarns), isNotNull);
+  });
+
+  test('acknowledging a rejected earn removes it from the list', () async {
+    final prefs = await _prefs();
+    final repository = _FakeStaffRepository(
+      prefs,
+      failure: ApiException(statusCode: 422, code: 'DAILY_LIMIT_REACHED', message: 'limit'),
+    );
+    final container = _container(prefs, repository);
+    await _settle(container);
+
+    await container
+        .read(pendingSyncControllerProvider.notifier)
+        .enqueue(clientToken: _fakeClientToken(), amountEtb: '100.00');
+    await container.read(pendingSyncControllerProvider.notifier).sync();
+
+    final rejected = container.read(rejectedEarnControllerProvider);
+    expect(rejected, hasLength(1));
+
+    await container
+        .read(rejectedEarnControllerProvider.notifier)
+        .acknowledge(rejected.single.idempotencyKey);
+    expect(container.read(rejectedEarnControllerProvider), isEmpty);
+    expect(prefs.getString(PrefKeys.rejectedEarns), '[]');
+  });
+
+  test('the rejected list survives an app restart', () async {
+    final prefs = await _prefs();
+    final first = _container(
+      prefs,
+      _FakeStaffRepository(
+        prefs,
+        failure: ApiException(statusCode: 422, code: 'EARN_WALLET_FULL', message: 'full'),
+      ),
+    );
+    await _settle(first);
+    await first
+        .read(pendingSyncControllerProvider.notifier)
+        .enqueue(clientToken: _fakeClientToken(), amountEtb: '250.00');
+    await first.read(pendingSyncControllerProvider.notifier).sync();
+
+    // New container = fresh app process reading the same shared prefs.
+    final second = _container(prefs, _FakeStaffRepository(prefs));
+    await _settle(second);
+
+    expect(second.read(rejectedEarnControllerProvider), hasLength(1));
+    expect(second.read(rejectedEarnControllerProvider).single.amountEtb, '250.00');
   });
 
   test('the queue survives an app restart', () async {

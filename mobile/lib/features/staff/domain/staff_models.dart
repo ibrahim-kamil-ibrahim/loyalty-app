@@ -23,6 +23,9 @@ class StaffCoinRule {
     required this.coinExpiryDays,
     required this.dailyLimitPerCustomer,
     required this.active,
+    this.minPurchaseEtb,
+    this.maxCoinsPerTransaction,
+    this.maxWalletBalance,
   });
 
   final String etbPerCoin;
@@ -31,12 +34,20 @@ class StaffCoinRule {
   final int dailyLimitPerCustomer;
   final bool active;
 
+  /// Optional earn limits; null = no limit (mirror the server's coin rule).
+  final String? minPurchaseEtb;
+  final int? maxCoinsPerTransaction;
+  final int? maxWalletBalance;
+
   factory StaffCoinRule.fromJson(Map<String, dynamic> json) => StaffCoinRule(
         etbPerCoin: json['etbPerCoin'] as String,
         bonusMultiplier: json['bonusMultiplier'] as String,
         coinExpiryDays: json['coinExpiryDays'] as int? ?? 0,
         dailyLimitPerCustomer: json['dailyLimitPerCustomer'] as int? ?? 0,
         active: json['active'] as bool? ?? true,
+        minPurchaseEtb: json['minPurchaseEtb'] as String?,
+        maxCoinsPerTransaction: json['maxCoinsPerTransaction'] as int?,
+        maxWalletBalance: json['maxWalletBalance'] as int?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -45,6 +56,9 @@ class StaffCoinRule {
         'coinExpiryDays': coinExpiryDays,
         'dailyLimitPerCustomer': dailyLimitPerCustomer,
         'active': active,
+        'minPurchaseEtb': minPurchaseEtb,
+        'maxCoinsPerTransaction': maxCoinsPerTransaction,
+        'maxWalletBalance': maxWalletBalance,
       };
 }
 
@@ -234,6 +248,7 @@ class EarnResult {
     required this.coins,
     required this.amountEtb,
     required this.balanceAfter,
+    this.cappedBy,
   });
 
   final String transactionId;
@@ -241,11 +256,15 @@ class EarnResult {
   final String amountEtb;
   final int balanceAfter;
 
+  /// Which limit reduced this award (e.g. `maxCoinsPerTransaction`); null = uncapped.
+  final String? cappedBy;
+
   factory EarnResult.fromJson(Map<String, dynamic> json) => EarnResult(
         transactionId: json['transactionId'] as String,
         coins: json['coins'] as int,
         amountEtb: json['amountEtb'] as String,
         balanceAfter: json['balanceAfter'] as int,
+        cappedBy: json['cappedBy'] as String?,
       );
 }
 
@@ -256,6 +275,7 @@ class EarnOutcome {
     required this.amountEtb,
     this.coins,
     this.balanceAfter,
+    this.cappedBy,
   });
 
   final bool queued;
@@ -263,11 +283,15 @@ class EarnOutcome {
   final int? coins;
   final int? balanceAfter;
 
+  /// Set when a limit reduced the award; the success screen says "limit reached".
+  final String? cappedBy;
+
   factory EarnOutcome.awarded(EarnResult result) => EarnOutcome(
         queued: false,
         amountEtb: result.amountEtb,
         coins: result.coins,
         balanceAfter: result.balanceAfter,
+        cappedBy: result.cappedBy,
       );
 
   factory EarnOutcome.queued(String amountEtb) =>

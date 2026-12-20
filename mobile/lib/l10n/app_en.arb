@@ -231,6 +231,26 @@
   "staffEarnQueuedBody": "No internet. This earn will sync automatically.",
   "staffEarnPendingBadge": "Pending sync",
   "staffDone": "Done",
+  "staffBelowMinPurchase": "This sale is below the minimum purchase for coins.",
+  "staffPreviewCapped": "Capped by a coin limit.",
+  "staffWalletFull": "This customer's coin wallet is full.",
+  "staffDailyLimit": "This customer reached the daily coin limit.",
+  "staffAmountTooSmall": "That amount is too small to earn a coin.",
+  "staffEarnSuccessBodyCapped": "{coins} coins for {amount} ETB (limit reached).",
+  "@staffEarnSuccessBodyCapped": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "staffRejectedTitle": "Recently rejected",
+  "staffRejectedHint": "These offline earns were not awarded.",
+  "staffRejectedClear": "Clear all",
+  "staffRejectedDismiss": "Dismiss",
   "staffVerifyTitle": "Verify redemption",
   "staffCodeLabel": "Redemption code",
   "staffCodeHint": "Scan the customer's code or type it.",

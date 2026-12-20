@@ -8,6 +8,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/storage/prefs.dart';
 import '../data/staff_repository.dart';
 import '../domain/pending_earn.dart';
+import '../domain/rejected_earn.dart';
 import '../domain/staff_models.dart';
 
 /// True while the device has any network connection.
@@ -97,8 +98,22 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
           await _persist(state);
         } on ApiException catch (error) {
           if (error.isNetworkError) break; // still offline: keep everything
-          // Permanently rejected (expired beyond the grace window, bad data):
-          // drop it so the queue cannot get stuck forever.
+          // Permanently rejected (a coin limit, expired beyond the grace window,
+          // bad data): surface it to staff with the reason instead of silently
+          // dropping it, then remove it from the queue so the badge only counts
+          // what is still waiting to sync.
+          await ref
+              .read(rejectedEarnControllerProvider.notifier)
+              .record(
+                RejectedEarn(
+                  idempotencyKey: item.idempotencyKey,
+                  amountEtb: item.amountEtb,
+                  rejectedAt: DateTime.now(),
+                  code: error.code,
+                  message: error.message,
+                  clientId: item.clientId,
+                ),
+              );
           state = state.where((entry) => entry.idempotencyKey != item.idempotencyKey).toList();
           await _persist(state);
         }
@@ -112,6 +127,54 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
 
 final pendingSyncControllerProvider =
     NotifierProvider<PendingSyncController, List<PendingEarn>>(PendingSyncController.new);
+
+/// Offline earns the server permanently rejected at sync time. Persisted and
+/// shown on the staff hub until acknowledged, so a rejection is never silent.
+class RejectedEarnController extends Notifier<List<RejectedEarn>> {
+  /// Keep the list bounded so it cannot grow without limit on the device.
+  static const _maxItems = 50;
+
+  @override
+  List<RejectedEarn> build() => _load();
+
+  List<RejectedEarn> _load() {
+    final raw = ref.read(sharedPreferencesProvider).getString(PrefKeys.rejectedEarns);
+    if (raw == null) return const [];
+    try {
+      return (jsonDecode(raw) as List<dynamic>)
+          .map((row) => RejectedEarn.fromJson(row as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _persist(List<RejectedEarn> items) => ref
+      .read(sharedPreferencesProvider)
+      .setString(PrefKeys.rejectedEarns, jsonEncode(items.map((item) => item.toJson()).toList()));
+
+  Future<void> record(RejectedEarn item) async {
+    final next = [
+      item,
+      ...state.where((entry) => entry.idempotencyKey != item.idempotencyKey),
+    ];
+    state = next.length > _maxItems ? next.sublist(0, _maxItems) : next;
+    await _persist(state);
+  }
+
+  Future<void> acknowledge(String idempotencyKey) async {
+    state = state.where((entry) => entry.idempotencyKey != idempotencyKey).toList();
+    await _persist(state);
+  }
+
+  Future<void> clear() async {
+    state = const [];
+    await _persist(state);
+  }
+}
+
+final rejectedEarnControllerProvider =
+    NotifierProvider<RejectedEarnController, List<RejectedEarn>>(RejectedEarnController.new);
 
 /// Pre-confirm details of a redemption code.
 final redemptionLookupProvider = FutureProvider.family<RedemptionLookup, String>(

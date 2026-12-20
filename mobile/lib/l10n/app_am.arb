@@ -148,6 +148,26 @@
   "staffEarnQueuedBody": "ኢንተርኔት የለም። ይህ ገቢ በራስ-ሰር ይመሳሰላል።",
   "staffEarnPendingBadge": "በመመሳሰል ላይ",
   "staffDone": "ተከናውኗል",
+  "staffBelowMinPurchase": "ይህ ሽያጭ ኮይን ለማግኘት ከዝቅተኛው ግዢ በታች ነው።",
+  "staffPreviewCapped": "በኮይን ህግ ገደብ ተቆርጧል።",
+  "staffWalletFull": "የደንበኛው የኮይን ዋሌት ተሞልቷል።",
+  "staffDailyLimit": "ደንበኛው የቀን የኮይን ገደብ ደርሷል።",
+  "staffAmountTooSmall": "ይህ መጠን ኮይን ለማግኘት በጣም ትንሽ ነው።",
+  "staffEarnSuccessBodyCapped": "{coins} ኮይን ለ{amount} ብር (ገደብ ደርሷል)።",
+  "@staffEarnSuccessBodyCapped": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "staffRejectedTitle": "በቅርቡ የተከለከሉ",
+  "staffRejectedHint": "እነዚህ ከመስመር ውጪ የተያዙ ግዢዎች አልተሰጡም።",
+  "staffRejectedClear": "ሁሉንም አጽዳ",
+  "staffRejectedDismiss": "አጽድ",
   "staffVerifyTitle": "ቅናሽ አረጋግጥ",
   "staffCodeLabel": "የቅናሽ ኮድ",
   "staffCodeHint": "የደንበኛውን ኮድ ቃኙ ወይም ይተይቡ።",

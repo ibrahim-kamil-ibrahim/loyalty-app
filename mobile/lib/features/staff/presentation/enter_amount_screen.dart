@@ -9,7 +9,9 @@ import '../../../core/utils/idempotency.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/staff_controllers.dart';
 import '../data/staff_repository.dart';
+import '../domain/earn_preview.dart';
 import '../domain/staff_models.dart';
+import 'staff_widgets.dart';
 
 /// ETB entry with a live coin preview.
 ///
@@ -37,20 +39,20 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
     super.dispose();
   }
 
-  /// Same formula as the API, for the estimate only; the server decides.
-  int? _preview(StaffCoinRule? rule) {
-    final value = double.tryParse(_amount.text);
-    if (value == null || value <= 0 || rule == null) return null;
-    final rate = double.tryParse(rule.etbPerCoin);
-    final multiplier = double.tryParse(rule.bonusMultiplier);
-    if (rate == null || rate <= 0 || multiplier == null || multiplier <= 0) return null;
-    return (value / rate * multiplier).floor();
-  }
-
   Future<void> _award() async {
     final value = double.tryParse(_amount.text);
     if (value == null || value <= 0) {
       setState(() => _error = AppLocalizations.of(context).staffAmountInvalid);
+      return;
+    }
+
+    // Below the minimum purchase: explain why and do not attempt the award —
+    // the server would reject it too, with no ledger row (evaluateEarnPreview
+    // mirrors the server's amount-only limits; the server still decides).
+    final rule = ref.read(staffShiftControllerProvider).value?.coinRule;
+    final preview = evaluateEarnPreview(amountEtb: _amount.text, rule: rule);
+    if (preview != null && preview.belowMin) {
+      setState(() => _error = AppLocalizations.of(context).staffBelowMinPurchase);
       return;
     }
 
@@ -83,7 +85,10 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
         HapticFeedback.heavyImpact();
         context.pushReplacement('/staff/success', extra: EarnOutcome.queued(amountEtb));
       } else {
-        setState(() => _error = error.message);
+        // Prefer a friendly localised reason for known limit codes; fall back
+        // to the server message for anything else.
+        final l10n = AppLocalizations.of(context);
+        setState(() => _error = earnLimitMessage(l10n, error.code) ?? error.message);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -95,7 +100,7 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final rule = ref.watch(staffShiftControllerProvider).value?.coinRule;
-    final preview = _preview(rule);
+    final preview = evaluateEarnPreview(amountEtb: _amount.text, rule: rule);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.staffAmountTitle)),
@@ -165,8 +170,10 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 200),
                       child: Text(
-                        preview == null ? '≈ 0' : l10n.staffCoinPreview(preview),
-                        key: ValueKey(preview),
+                        preview == null || preview.belowMin
+                            ? '≈ 0'
+                            : l10n.staffCoinPreview(preview.coins),
+                        key: ValueKey('${preview?.coins}-${preview?.belowMin}'),
                         style: theme.textTheme.headlineSmall?.copyWith(
                           color: AppColors.navy,
                           fontWeight: FontWeight.w800,
@@ -176,6 +183,23 @@ class _EnterAmountScreenState extends ConsumerState<EnterAmountScreen> {
                   ],
                 ),
                 const SizedBox(height: 6),
+                if (preview != null && preview.belowMin)
+                  Text(
+                    l10n.staffBelowMinPurchase,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.danger.withValues(alpha: 0.85),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  )
+                else if (preview != null && preview.cappedBy != null)
+                  Text(
+                    l10n.staffPreviewCapped,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.55),
+                    ),
+                  ),
                 Text(
                   l10n.staffPreviewHint,
                   textAlign: TextAlign.center,

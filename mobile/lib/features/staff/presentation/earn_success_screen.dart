@@ -79,7 +79,12 @@ class _EarnSuccessScreenState extends State<EarnSuccessScreen> {
                 Text(
                   queued
                       ? l10n.staffEarnQueuedBody
-                      : l10n.staffEarnSuccessBody(outcome.coins ?? 0, outcome.amountEtb),
+                      : outcome.cappedBy != null
+                          ? l10n.staffEarnSuccessBodyCapped(
+                              outcome.coins ?? 0,
+                              outcome.amountEtb,
+                            )
+                          : l10n.staffEarnSuccessBody(outcome.coins ?? 0, outcome.amountEtb),
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyLarge,
                 ),

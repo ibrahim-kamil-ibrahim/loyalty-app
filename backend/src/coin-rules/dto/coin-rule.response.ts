@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { CoinRule } from '../../generated/prisma/client.js';
 
 export class CoinRuleResponse {
@@ -8,8 +8,39 @@ export class CoinRuleResponse {
   @ApiProperty({ example: '1.00' }) bonusMultiplier!: string;
   @ApiProperty({ example: 365, description: '0 = never expires.' }) coinExpiryDays!: number;
   @ApiProperty({ example: 1000, description: '0 = no limit.' }) dailyLimitPerCustomer!: number;
+  @ApiPropertyOptional({
+    example: '500.00',
+    description: 'Minimum ETB purchase to earn coins; null = no minimum.',
+    nullable: true,
+  })
+  minPurchaseEtb!: string | null;
+  @ApiPropertyOptional({
+    example: 100,
+    description: 'Cap on coins awarded in one earn; null = no cap.',
+    nullable: true,
+  })
+  maxCoinsPerTransaction!: number | null;
+  @ApiPropertyOptional({
+    example: 500,
+    description: 'Cap on the client coin balance at this business; null = no cap.',
+    nullable: true,
+  })
+  maxWalletBalance!: number | null;
   @ApiProperty() active!: boolean;
   @ApiProperty() createdAt!: string;
+}
+
+/** Numeric settings captured in coin_rule.created/updated audit metadata. */
+export function coinRuleLimitSnapshot(rule: CoinRule) {
+  return {
+    etbPerCoin: rule.etbPerCoin.toString(),
+    bonusMultiplier: rule.bonusMultiplier.toString(),
+    coinExpiryDays: rule.coinExpiryDays,
+    dailyLimitPerCustomer: rule.dailyLimitPerCustomer,
+    minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
+    maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
+    maxWalletBalance: rule.maxWalletBalance,
+  };
 }
 
 export function toCoinRuleResponse(rule: CoinRule): CoinRuleResponse {
@@ -20,6 +51,9 @@ export function toCoinRuleResponse(rule: CoinRule): CoinRuleResponse {
     bonusMultiplier: rule.bonusMultiplier.toString(),
     coinExpiryDays: rule.coinExpiryDays,
     dailyLimitPerCustomer: rule.dailyLimitPerCustomer,
+    minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
+    maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
+    maxWalletBalance: rule.maxWalletBalance,
     active: rule.active,
     createdAt: rule.createdAt.toISOString(),
   };

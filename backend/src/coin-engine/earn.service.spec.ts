@@ -17,7 +17,9 @@ const campaignFindFirst = vi.fn();
 const txCreate = vi.fn();
 const txAggregate = vi.fn();
 const walletUpsert = vi.fn();
+const txWalletFindUnique = vi.fn();
 const auditCreate = vi.fn();
+const auditFindFirst = vi.fn();
 
 const verify = vi.fn();
 const evaluateEarn = vi.fn();
@@ -27,7 +29,7 @@ const txMock = {
   coinRule: { findUnique: coinRuleFindUnique },
   campaign: { findFirst: campaignFindFirst },
   transaction: { create: txCreate, aggregate: txAggregate },
-  coinWallet: { upsert: walletUpsert },
+  coinWallet: { upsert: walletUpsert, findUnique: txWalletFindUnique },
   auditLog: { create: auditCreate },
 };
 
@@ -36,6 +38,7 @@ const prisma = {
   user: { findUnique: userFindUnique },
   transaction: { findUnique: txFindUnique },
   coinWallet: { findUnique: walletFindUnique },
+  auditLog: { findFirst: auditFindFirst },
   $transaction: transactionRunner,
 } as unknown as PrismaService;
 
@@ -62,12 +65,17 @@ beforeEach(() => {
     etbPerCoin: '100.00',
     bonusMultiplier: '1.00',
     dailyLimitPerCustomer: 0,
+    minPurchaseEtb: null,
+    maxCoinsPerTransaction: null,
+    maxWalletBalance: null,
   });
   campaignFindFirst.mockResolvedValue(null);
   txAggregate.mockResolvedValue({ _sum: { coins: 0 } });
   walletUpsert.mockResolvedValue({ balance: 20 });
+  txWalletFindUnique.mockResolvedValue({ balance: 0 });
   txCreate.mockResolvedValue({ id: 'tx-1' });
   auditCreate.mockResolvedValue({});
+  auditFindFirst.mockResolvedValue(null);
   evaluateEarn.mockResolvedValue([]);
 
   transactionRunner.mockImplementation(async (arg: unknown) =>
@@ -91,6 +99,7 @@ describe('EarnService', () => {
       amountEtb: '2000.00',
       multiplier: '1.00',
       balanceAfter: 20,
+      cappedBy: null,
       fraudFlags: [],
     });
 
@@ -139,6 +148,7 @@ describe('EarnService', () => {
     const result = await service.earn(staff, input);
 
     expect(result.coins).toBe(5);
+    expect(result.cappedBy).toBe('dailyLimit');
     expect(txAggregate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ customerId: 'client-1', type: 'EARN' }),
@@ -165,6 +175,139 @@ describe('EarnService', () => {
       422,
       'AMOUNT_TOO_SMALL',
     );
+  });
+
+  // --- optional earn limits (minPurchaseEtb / maxCoinsPerTransaction / maxWalletBalance) ---
+
+  it('rejects EARN_BELOW_MIN_PURCHASE when the amount is under the minimum (no ledger row)', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: '500.00',
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+    });
+
+    await expectApiError(
+      () => service.earn(staff, { ...input, amountEtb: '100.00' }),
+      422,
+      'EARN_BELOW_MIN_PURCHASE',
+    );
+    expect(txCreate).not.toHaveBeenCalled();
+    expect(walletUpsert).not.toHaveBeenCalled();
+  });
+
+  it('allows an earn exactly at the minimum purchase', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: '100.00',
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+    });
+
+    const result = await service.earn(staff, { ...input, amountEtb: '100.00' });
+    expect(result.coins).toBe(1);
+    expect(result.cappedBy).toBeNull();
+  });
+
+  it('caps the award at maxCoinsPerTransaction', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: 5,
+      maxWalletBalance: null,
+    });
+
+    const result = await service.earn(staff, input); // 2000 ETB -> 20 coins
+
+    expect(result.coins).toBe(5);
+    expect(result.cappedBy).toBe('maxCoinsPerTransaction');
+    expect(txCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ coins: 5 }) }),
+    );
+  });
+
+  it('rejects EARN_WALLET_FULL when the wallet has no room left', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: 20,
+    });
+    txWalletFindUnique.mockResolvedValue({ balance: 20 });
+
+    await expectApiError(() => service.earn(staff, input), 422, 'EARN_WALLET_FULL');
+    expect(txCreate).not.toHaveBeenCalled();
+    expect(walletUpsert).not.toHaveBeenCalled();
+  });
+
+  it('caps the award to the remaining room under maxWalletBalance', async () => {
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: 25,
+    });
+    txWalletFindUnique.mockResolvedValue({ balance: 20 });
+
+    const result = await service.earn(staff, input); // 20 coins, but only 5 room left
+
+    expect(result.coins).toBe(5);
+    expect(result.cappedBy).toBe('maxWalletBalance');
+  });
+
+  it('applies the caps after the campaign multiplier', async () => {
+    campaignFindFirst.mockResolvedValue({ multiplier: '1.50' });
+    coinRuleFindUnique.mockResolvedValue({
+      active: true,
+      etbPerCoin: '100.00',
+      bonusMultiplier: '1.00',
+      dailyLimitPerCustomer: 0,
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: 5,
+      maxWalletBalance: null,
+    });
+
+    const result = await service.earn(staff, { ...input, amountEtb: '500.00' }); // 500*1.5/100 = 7.5 -> 7
+
+    expect(result.multiplier).toBe('1.50');
+    expect(result.coins).toBe(5); // capped from 7
+    expect(result.cappedBy).toBe('maxCoinsPerTransaction');
+  });
+
+  it('reports the original cappedBy on an idempotent replay', async () => {
+    txFindUnique.mockResolvedValue({
+      id: 'tx-0',
+      type: 'EARN',
+      coins: 5,
+      customerId: 'client-1',
+      amountEtb: '2000.00',
+    });
+    auditFindFirst.mockResolvedValue({ metadata: { cappedBy: 'maxCoinsPerTransaction' } });
+
+    const result = await service.earn(staff, input);
+
+    expect(result).toMatchObject({
+      transactionId: 'tx-0',
+      coins: 5,
+      multiplier: 'replayed',
+      cappedBy: 'maxCoinsPerTransaction',
+    });
+    expect(transactionRunner).not.toHaveBeenCalled();
   });
 
   it('rejects when the business has no active coin rule', async () => {

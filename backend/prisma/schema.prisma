@@ -210,6 +210,10 @@ model CoinRule {
   bonusMultiplier       Decimal  @default(1) @map("bonus_multiplier") @db.Decimal(4, 2)
   coinExpiryDays        Int      @default(0) @map("coin_expiry_days") // 0 = coins never expire
   dailyLimitPerCustomer Int      @default(0) @map("daily_limit_per_customer") // 0 = no limit
+  // Optional earn limits: NULL = no limit (behavior identical to before they existed).
+  minPurchaseEtb          Decimal? @map("min_purchase_etb") @db.Decimal(12, 2) // min ETB per sale to earn
+  maxCoinsPerTransaction  Int?     @map("max_coins_per_transaction") // cap on coins in one earn
+  maxWalletBalance        Int?     @map("max_wallet_balance") // cap on wallet balance at this business
   active                Boolean  @default(true)
   createdAt             DateTime @default(now()) @map("created_at")
 

@@ -13,13 +13,20 @@ export class ClientQrResponse {
 
 export class EarnResponse {
   @ApiProperty() transactionId!: string;
-  @ApiProperty({ example: 2, description: 'Coins actually awarded (after multiplier + daily cap).' })
+  @ApiProperty({ example: 2, description: 'Coins actually awarded (after multiplier + caps).' })
   coins!: number;
   @ApiProperty({ example: '250.00' }) amountEtb!: string;
   @ApiProperty({ example: '1.50', description: 'Campaign or coin-rule multiplier applied.' })
   multiplier!: string;
   @ApiProperty({ example: 32, description: 'Cached wallet balance after the earn.' })
   balanceAfter!: number;
+  @ApiProperty({
+    nullable: true,
+    example: 'maxCoinsPerTransaction',
+    description:
+      'Name of the last limit that reduced this award; null when uncapped.',
+  })
+  cappedBy!: string | null;
   @ApiProperty({ enum: ['EARN_VELOCITY', 'HIGH_EARN_AMOUNT'], isArray: true, example: [] })
   fraudFlags!: string[];
 }

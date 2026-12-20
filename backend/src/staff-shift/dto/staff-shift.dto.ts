@@ -30,6 +30,24 @@ export class StaffCoinRuleResponse {
   @ApiProperty({ example: '1.00' }) bonusMultiplier!: string;
   @ApiProperty() coinExpiryDays!: number;
   @ApiProperty() dailyLimitPerCustomer!: number;
+  @ApiPropertyOptional({
+    example: '500.00',
+    description: 'Minimum ETB purchase to earn coins; null = no minimum.',
+    nullable: true,
+  })
+  minPurchaseEtb!: string | null;
+  @ApiPropertyOptional({
+    example: 100,
+    description: 'Cap on coins awarded in one earn; null = no cap.',
+    nullable: true,
+  })
+  maxCoinsPerTransaction!: number | null;
+  @ApiPropertyOptional({
+    example: 500,
+    description: 'Cap on the client coin balance at this business; null = no cap.',
+    nullable: true,
+  })
+  maxWalletBalance!: number | null;
   @ApiProperty() active!: boolean;
 }
 

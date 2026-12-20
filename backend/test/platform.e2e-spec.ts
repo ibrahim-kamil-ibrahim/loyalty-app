@@ -696,6 +696,88 @@ describeWithDb('platform flows (e2e)', () => {
       .expect(409);
   });
 
+  it('owner: coin-rule earn limits (min purchase, per-transaction cap, wallet cap)', async () => {
+    const ruleId = (
+      await api()
+        .get(`/api/v1/businesses/${businessId}/coin-rules`)
+        .set(as(ownerToken))
+        .expect(200)
+    ).body[0].id as string;
+    const ruleUrl = `/api/v1/businesses/${businessId}/coin-rules/${ruleId}`;
+
+    // The wallet starts wherever the earlier earn/redeem flow left it; read it so
+    // the wallet-cap assertions below are independent of that shared state.
+    const startBalance = (
+      await api().get('/api/v1/client/wallets').set(as(clientToken)).expect(200)
+    ).body[0].balance as number;
+
+    // One QR is reused for every earn below (verification is stateless).
+    const clientQr = (
+      await api().get('/api/v1/client/qr').set(as(clientToken)).expect(200)
+    ).body.token as string;
+    const earn = (amountEtb: string, idempotencyKey: string) =>
+      api()
+        .post('/api/v1/staff/earn')
+        .set(as(staffToken))
+        .send({ clientToken: clientQr, amountEtb, idempotencyKey });
+
+    // Validation: the three fields must be positive, and the coin caps integers.
+    await api().patch(ruleUrl).set(as(ownerToken)).send({ minPurchaseEtb: '0' }).expect(400);
+    await api().patch(ruleUrl).set(as(ownerToken)).send({ maxCoinsPerTransaction: 0 }).expect(400);
+    await api().patch(ruleUrl).set(as(ownerToken)).send({ maxWalletBalance: 1.5 }).expect(400);
+
+    // Set: min 500 ETB, cap 5 coins per earn, wallet capped just above the start.
+    const walletMax = startBalance + 5;
+    const limited = await api()
+      .patch(ruleUrl)
+      .set(as(ownerToken))
+      .send({ minPurchaseEtb: '500.00', maxCoinsPerTransaction: 5, maxWalletBalance: walletMax })
+      .expect(200);
+    // minPurchaseEtb comes back as a Decimal string (trailing zeros dropped, like
+    // etbPerCoin), so compare it numerically.
+    expect(Number(limited.body.minPurchaseEtb)).toBe(500);
+    expect(limited.body.maxCoinsPerTransaction).toBe(5);
+    expect(limited.body.maxWalletBalance).toBe(walletMax);
+
+    // (a) below the minimum purchase -> rejected, no ledger row.
+    const belowMin = await earn('100.00', 'e2e-limits-below-min').expect(422);
+    expect(belowMin.body.code).toBe('EARN_BELOW_MIN_PURCHASE');
+
+    // (b,c) above the minimum but the 10-coin award is capped to maxCoinsPerTransaction.
+    const capped = await earn('1000.00', 'e2e-limits-capped').expect(201);
+    expect(capped.body).toMatchObject({
+      coins: 5,
+      cappedBy: 'maxCoinsPerTransaction',
+      balanceAfter: startBalance + 5,
+    });
+
+    // An idempotent retry returns the original capped result and never double-awards.
+    const retry = await earn('1000.00', 'e2e-limits-capped').expect(201);
+    expect(retry.body.transactionId).toBe(capped.body.transactionId);
+    expect(retry.body.coins).toBe(5);
+    expect(retry.body.cappedBy).toBe('maxCoinsPerTransaction');
+
+    // (d) the wallet is now at its cap: a further earn is rejected EARN_WALLET_FULL.
+    const full = await earn('1000.00', 'e2e-limits-full').expect(422);
+    expect(full.body.code).toBe('EARN_WALLET_FULL');
+
+    // Clearing the limits restores today's behaviour (null = no limit).
+    const cleared = await api()
+      .patch(ruleUrl)
+      .set(as(ownerToken))
+      .send({ minPurchaseEtb: null, maxCoinsPerTransaction: null, maxWalletBalance: null })
+      .expect(200);
+    expect(cleared.body).toMatchObject({
+      minPurchaseEtb: null,
+      maxCoinsPerTransaction: null,
+      maxWalletBalance: null,
+    });
+
+    // With the caps removed, the same earn is awarded in full again.
+    const uncapped = await earn('1000.00', 'e2e-limits-uncapped').expect(201);
+    expect(uncapped.body).toMatchObject({ coins: 10, cappedBy: null });
+  });
+
   it('privacy: device registration and account deletion anonymize the user', async () => {
     const deviceToken = 'e2e-device-token-1234567890';
 

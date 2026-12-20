@@ -1,8 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsOptional, Matches, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, Matches, Max, Min } from 'class-validator';
 
 const DECIMAL_12_2 = /^\d{1,10}(\.\d{1,2})?$/;
 const DECIMAL_4_2 = /^\d{1,2}(\.\d{1,2})?$/;
+/** Like DECIMAL_12_2 but must contain a nonzero digit: "0" and "0.00" are rejected. */
+const DECIMAL_12_2_POSITIVE = /^(?=.*[1-9])\d{1,10}(\.\d{1,2})?$/;
+
+/** Upper bounds for the optional earn limits (see CoinRule.minPurchaseEtb etc.). */
+export const MAX_COINS_PER_TRANSACTION = 1_000_000;
+export const MAX_WALLET_BALANCE = 10_000_000;
 
 /** POST /businesses/:businessId/coin-rules */
 export class CreateCoinRuleInput {
@@ -26,6 +32,39 @@ export class CreateCoinRuleInput {
   @IsInt()
   @Min(0)
   dailyLimitPerCustomer?: number;
+
+  @ApiPropertyOptional({
+    example: '500.00',
+    description: 'Minimum ETB purchase for a sale to earn coins (empty = no minimum).',
+    nullable: true,
+  })
+  @IsOptional()
+  @Matches(DECIMAL_12_2_POSITIVE, {
+    message: 'minPurchaseEtb must be a positive decimal like 500 or 500.50',
+  })
+  minPurchaseEtb?: string | null;
+
+  @ApiPropertyOptional({
+    example: 100,
+    description: `Cap on coins awarded in one earn, 1..${MAX_COINS_PER_TRANSACTION} (empty = no cap).`,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_COINS_PER_TRANSACTION)
+  maxCoinsPerTransaction?: number | null;
+
+  @ApiPropertyOptional({
+    example: 500,
+    description: `Cap on the client's coin balance at this business, 1..${MAX_WALLET_BALANCE} (empty = no cap).`,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_WALLET_BALANCE)
+  maxWalletBalance?: number | null;
 
   @ApiPropertyOptional({ default: true })
   @IsOptional()
@@ -56,6 +95,39 @@ export class UpdateCoinRuleInput {
   @IsInt()
   @Min(0)
   dailyLimitPerCustomer?: number;
+
+  @ApiPropertyOptional({
+    example: '500.00',
+    description: 'Minimum ETB purchase for a sale to earn coins (null = no minimum).',
+    nullable: true,
+  })
+  @IsOptional()
+  @Matches(DECIMAL_12_2_POSITIVE, {
+    message: 'minPurchaseEtb must be a positive decimal like 500 or 500.50',
+  })
+  minPurchaseEtb?: string | null;
+
+  @ApiPropertyOptional({
+    example: 100,
+    description: `Cap on coins awarded in one earn, 1..${MAX_COINS_PER_TRANSACTION} (null = no cap).`,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_COINS_PER_TRANSACTION)
+  maxCoinsPerTransaction?: number | null;
+
+  @ApiPropertyOptional({
+    example: 500,
+    description: `Cap on the client's coin balance at this business, 1..${MAX_WALLET_BALANCE} (null = no cap).`,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(MAX_WALLET_BALANCE)
+  maxWalletBalance?: number | null;
 
   @ApiPropertyOptional()
   @IsOptional()

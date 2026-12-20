@@ -4,7 +4,7 @@ import { auditData } from '../audit/audit.service.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { startOfDayAddis } from './addis-time.js';
-import { computeEarnCoins } from './coin-math.js';
+import { evaluateEarn, type EarnRejectionCode } from './coin-math.js';
 import { ClientQrService, EARN_QR_GRACE_SECONDS } from './client-qr.service.js';
 import type { EarnInput } from './dto/earn.input.js';
 import type { EarnResponse } from './dto/coin-engine.responses.js';
@@ -14,6 +14,13 @@ import { requireStaffBinding } from './staff-binding.js';
 import { PushService } from '../push/push.service.js';
 
 const MAX_SERIALIZABLE_ATTEMPTS = 3;
+
+const REJECTION_MESSAGES: Record<EarnRejectionCode, string> = {
+  EARN_BELOW_MIN_PURCHASE: 'This sale is below the minimum purchase needed to earn coins.',
+  AMOUNT_TOO_SMALL: 'Amount is too small to earn a coin.',
+  EARN_WALLET_FULL: 'This client already reached the coin balance limit for this business.',
+  DAILY_LIMIT_REACHED: 'This client reached the daily coin limit for this business.',
+};
 
 /**
  * EARN: staff scans a client's QR and enters an ETB amount.
@@ -61,6 +68,7 @@ export class EarnService {
       coins: number;
       multiplier: string;
       balanceAfter: number;
+      cappedBy: string | null;
     };
 
     try {
@@ -91,32 +99,58 @@ export class EarnService {
               ? String(campaign.multiplier)
               : String(rule.bonusMultiplier);
 
-            let coins = computeEarnCoins(input.amountEtb, String(rule.etbPerCoin), multiplier);
-            if (coins <= 0) {
-              throw apiError(422, 'AMOUNT_TOO_SMALL', 'Amount is too small to earn a coin.');
-            }
+            // Only read what the configured limits need (null limit = no read,
+            // behavior identical to before the limits existed).
+            const walletBalance =
+              rule.maxWalletBalance != null
+                ? (
+                    await tx.coinWallet.findUnique({
+                      where: {
+                        customerId_businessId: {
+                          customerId: clientId,
+                          businessId: binding.businessId,
+                        },
+                      },
+                      select: { balance: true },
+                    })
+                  )?.balance ?? 0
+                : null;
 
-            if (rule.dailyLimitPerCustomer > 0) {
-              const earnedToday = await tx.transaction.aggregate({
-                _sum: { coins: true },
-                where: {
-                  businessId: binding.businessId,
-                  customerId: clientId,
-                  type: 'EARN',
-                  createdAt: { gte: startOfDayAddis(now) },
-                },
-              });
-              const remaining = rule.dailyLimitPerCustomer - (earnedToday._sum.coins ?? 0);
-              if (remaining <= 0) {
-                throw apiError(
-                  422,
-                  'DAILY_LIMIT_REACHED',
-                  'This client reached the daily coin limit for this business.',
-                );
-              }
-              // CLAUDE.md: capped by the daily limit.
-              coins = Math.min(coins, remaining);
+            const earnedToday =
+              rule.dailyLimitPerCustomer > 0
+                ? (
+                    await tx.transaction.aggregate({
+                      _sum: { coins: true },
+                      where: {
+                        businessId: binding.businessId,
+                        customerId: clientId,
+                        type: 'EARN',
+                        createdAt: { gte: startOfDayAddis(now) },
+                      },
+                    })
+                  )._sum.coins ?? 0
+                : 0;
+
+            // One shared pure function decides the award (coin-math.ts):
+            // min purchase -> compute+multiplier -> caps -> daily limit.
+            const evaluation = evaluateEarn({
+              amountEtb: input.amountEtb,
+              etbPerCoin: String(rule.etbPerCoin),
+              multiplier,
+              limits: {
+                minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
+                maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
+                maxWalletBalance: rule.maxWalletBalance,
+                dailyLimitPerCustomer: rule.dailyLimitPerCustomer,
+              },
+              walletBalance,
+              earnedToday,
+            });
+            if (!evaluation.ok) {
+              // Rejected before any ledger/wallet write: no row, key not consumed.
+              throw apiError(422, evaluation.code, REJECTION_MESSAGES[evaluation.code]);
             }
+            const { coins, cappedBy } = evaluation;
 
             const wallet = await tx.coinWallet.upsert({
               where: {
@@ -154,6 +188,7 @@ export class EarnService {
                   coins,
                   amountEtb: input.amountEtb,
                   multiplier,
+                  cappedBy,
                 },
               }),
             });
@@ -163,6 +198,7 @@ export class EarnService {
               coins,
               multiplier,
               balanceAfter: wallet.balance,
+              cappedBy,
             };
           },
           { isolationLevel: 'Serializable' },
@@ -235,12 +271,21 @@ export class EarnService {
       select: { balance: true },
     });
 
+    // The original cappedBy was recorded in the coins.earned audit metadata,
+    // so a replay reports exactly what the first attempt reported.
+    const audit = await this.prisma.auditLog.findFirst({
+      where: { action: 'coins.earned', entityId: transaction.id },
+      select: { metadata: true },
+    });
+    const recorded = audit?.metadata as { cappedBy?: unknown } | null | undefined;
+
     return {
       transactionId: transaction.id,
       coins: transaction.coins,
       amountEtb: transaction.amountEtb?.toString() ?? '',
       multiplier: 'replayed',
       balanceAfter: wallet?.balance ?? 0,
+      cappedBy: typeof recorded?.cappedBy === 'string' ? recorded.cappedBy : null,
       fraudFlags: [],
     };
   }

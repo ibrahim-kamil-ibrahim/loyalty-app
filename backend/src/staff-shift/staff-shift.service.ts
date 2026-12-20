@@ -40,6 +40,9 @@ export class StaffShiftService {
         bonusMultiplier: true,
         coinExpiryDays: true,
         dailyLimitPerCustomer: true,
+        minPurchaseEtb: true,
+        maxCoinsPerTransaction: true,
+        maxWalletBalance: true,
         active: true,
       },
     });
@@ -91,6 +94,9 @@ export class StaffShiftService {
             bonusMultiplier: coinRule.bonusMultiplier.toString(),
             coinExpiryDays: coinRule.coinExpiryDays,
             dailyLimitPerCustomer: coinRule.dailyLimitPerCustomer,
+            minPurchaseEtb: coinRule.minPurchaseEtb?.toString() ?? null,
+            maxCoinsPerTransaction: coinRule.maxCoinsPerTransaction,
+            maxWalletBalance: coinRule.maxWalletBalance,
             active: coinRule.active,
           }
         : null,

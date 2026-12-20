@@ -2,6 +2,7 @@
 
 | Document | Audience |
 | --- | --- |
+| [admin-pages.md](./admin-pages.md) | Every Super Admin portal page, one by one |
 | [guides/super-admin.md](./guides/super-admin.md) | Platform operator |
 | [guides/owner.md](./guides/owner.md) | Business owner (History Hotel) |
 | [guides/staff.md](./guides/staff.md) | Cashier / front desk, mobile staff mode |

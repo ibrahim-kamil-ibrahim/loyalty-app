@@ -165,7 +165,10 @@ class AppCard extends StatelessWidget {
           ),
         ],
       ),
-      child: child,
+      // Interactive children (ListTile, InkWell) paint their ink on the
+      // nearest Material: keep one inside the card so splashes are not
+      // hidden behind the card's own background.
+      child: Material(type: MaterialType.transparency, child: child),
     );
     if (onTap == null) return card;
     return Material(

@@ -125,7 +125,9 @@ fallback are covered in [`fcm.md`](./fcm.md).
 
 ## 5. Smoke-test the signed build
 
-On a real phone, before handing it out:
+On a real phone, before handing it out (the full pass — camera, torch,
+haptics, offline queue — is
+[`checklists/mobile-device-test.md`](./checklists/mobile-device-test.md)):
 
 - [ ] Install the APK and sign in with a pilot staff number.
 - [ ] Award coins with the camera scan and with phone-number entry.

@@ -20,11 +20,14 @@ Related: [`docs/guides/`](./guides/) for role training and
       `GEEZSMS_TOKEN`/`GEEZSMS_SENDER=OneCo`/`GEEZSMS_SHORTCODE_ID=1525`) and one
       live test sent from the production host — coin and redemption
       notifications (and the legacy OTP endpoints) need it. The GeezSMS account
-      only accepts whitelisted IPs.
+      only accepts whitelisted IPs. Procedure + hard rules:
+      [`checklists/geezsms-test.md`](./checklists/geezsms-test.md).
 - [ ] Staff and client demo accounts have passwords (seed accounts share
       `SEED_PASSWORD`); the mobile app signs in with phone + password.
-- [ ] Firebase project ready if push is in scope: `google-services.json`,
-      `FCM_SERVICE_ACCOUNT_JSON`, APNs not needed for Android-only pilot.
+- [ ] Firebase project ready if push is in scope: Android app
+      `et.loyalty.loyalty` registered, `FCM_SERVICE_ACCOUNT_JSON` +
+      `FCM_PROJECT_ID` in `.env.prod`, FCM dart-defines at build time — see
+      [`fcm.md`](./fcm.md); APNs not needed for an Android-only pilot.
 - [ ] Seed/demo data reviewed; demo accounts use non-production passwords.
 - [ ] Staff trained with [`docs/guides/staff.md`](./guides/staff.md); owner with
       [`docs/guides/owner.md`](./guides/owner.md).
@@ -123,7 +126,9 @@ previous week and note one action for the next week.
 - [ ] Backup restore tested in the last 30 days.
 - [ ] Staff earn flow measured under 10 seconds in the field.
 - [ ] Amharic and Afaan Oromoo reviewed by a native speaker (translations are
-      currently drafts).
+      currently drafts) — work through
+      [`checklists/translations-am-om.csv`](./checklists/translations-am-om.csv)
+      (all 209 strings, en/am/om side by side, reviewer-notes column).
 - [ ] Security review items closed; secrets rotated away from dev values.
 - [ ] Decision recorded: continue, extend with fixes, or stop.
 

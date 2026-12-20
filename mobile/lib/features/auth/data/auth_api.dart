@@ -57,4 +57,13 @@ class AuthApi {
     final response = await _dio.get<Map<String, dynamic>>('/api/v1/me');
     return AppUser.fromJson(response.data!);
   }
+
+  /// Anonymize the signed-in account: personal data erased, sessions revoked,
+  /// pseudonymous ledger retained. The password re-proves ownership.
+  Future<void> deleteAccount({required String password}) async {
+    await _dio.post<void>(
+      '/api/v1/me/delete',
+      data: {'confirmation': 'DELETE', 'password': password},
+    );
+  }
 }

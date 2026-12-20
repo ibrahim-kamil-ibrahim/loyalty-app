@@ -46,6 +46,10 @@ class AuthRepository {
     return user;
   }
 
+  /// Anonymizes the account server-side (POST /me/delete).
+  Future<void> deleteAccount({required String password}) =>
+      mapDioErrors(() => _api.deleteAccount(password: password));
+
   AppUser? cachedUser() {
     final raw = _prefs.getString(PrefKeys.cachedUser);
     if (raw == null) return null;

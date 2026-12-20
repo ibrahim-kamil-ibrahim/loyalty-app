@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/brand.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/application/locale_controller.dart';
 
-/// Account, language and sign-out.
+/// Account, language, sign-out and account deletion.
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
 
@@ -34,6 +35,101 @@ class ProfileScreen extends ConsumerWidget {
     if (confirmed == true) {
       await ref.read(authControllerProvider.notifier).logout();
     }
+  }
+
+  /// Danger-zone delete: explains the anonymization, re-proves ownership with
+  /// the password (required by POST /me/delete), then signs out locally.
+  /// Failures keep the dialog open and show the real server reason.
+  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
+    final l10n = AppLocalizations.of(context);
+    // The TextField owns its own controller (disposed with the dialog route),
+    // so only the latest text is tracked from here.
+    var password = '';
+    String? error;
+    var loading = false;
+
+    await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setState) {
+          Future<void> submit() async {
+            if (password.isEmpty) {
+              setState(() => error = l10n.profileDeletePasswordRequired);
+              return;
+            }
+
+            setState(() {
+              loading = true;
+              error = null;
+            });
+            try {
+              await ref
+                  .read(authControllerProvider.notifier)
+                  .deleteAccount(password: password);
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop(true);
+            } on ApiException catch (exception) {
+              if (dialogContext.mounted) {
+                setState(() {
+                  loading = false;
+                  error = exception.message;
+                });
+              }
+            } catch (_) {
+              if (dialogContext.mounted) {
+                setState(() {
+                  loading = false;
+                  error = l10n.errorUnexpected;
+                });
+              }
+            }
+          }
+
+          return AlertDialog(
+            title: Text(l10n.profileDeleteTitle),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.profileDeleteBody),
+                const SizedBox(height: 16),
+                TextField(
+                  obscureText: true,
+                  enabled: !loading,
+                  onChanged: (value) => password = value,
+                  decoration: InputDecoration(
+                    labelText: l10n.passwordLabel,
+                    helperText: l10n.profileDeletePasswordHint,
+                    errorText: error,
+                  ),
+                  onSubmitted: (_) => submit(),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed:
+                    loading ? null : () => Navigator.of(dialogContext).pop(false),
+                child: Text(l10n.commonCancel),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: loading ? null : submit,
+                child: loading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(l10n.profileDeleteSubmit),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -143,6 +239,14 @@ class ProfileScreen extends ConsumerWidget {
                     style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
                   ),
                   onTap: () => _confirmLogout(context, ref),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.delete_forever_outlined, color: AppColors.danger),
+                  title: Text(
+                    l10n.profileDeleteAccount,
+                    style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () => _confirmDelete(context, ref),
                 ),
               ],
             ),

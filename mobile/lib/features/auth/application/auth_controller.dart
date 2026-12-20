@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/auth_events.dart';
 import '../../../core/session/session_manager.dart';
+import '../../../core/storage/prefs.dart';
 import '../../push/push_service.dart';
 import '../data/auth_repository.dart';
 import '../domain/app_user.dart';
@@ -81,6 +82,20 @@ class AuthController extends AsyncNotifier<AppUser?> {
 
   Future<void> logout() async {
     await PushService.unregister(ref);
+    await ref.read(sessionManagerProvider).clear();
+    state = const AsyncData(null);
+  }
+
+  /// Anonymizes the account (personal data erased, sessions revoked,
+  /// pseudonymous ledger retained) and signs out locally.
+  ///
+  /// The API requires the account password: ownership is re-proven before
+  /// anything is erased. The server already drops this device's push tokens
+  /// and refresh tokens in the same transaction, so there is no unregister
+  /// call — only the local session and cached profile are cleared here.
+  Future<void> deleteAccount({required String password}) async {
+    await ref.read(authRepositoryProvider).deleteAccount(password: password);
+    await ref.read(sharedPreferencesProvider).remove(PrefKeys.cachedUser);
     await ref.read(sessionManagerProvider).clear();
     state = const AsyncData(null);
   }

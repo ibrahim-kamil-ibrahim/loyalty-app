@@ -33,14 +33,14 @@ class HomeShell extends StatelessWidget {
             label: l10n.navDiscover,
           ),
           NavigationDestination(
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: const Icon(Icons.account_balance_wallet_rounded),
+            label: l10n.navWallet,
+          ),
+          NavigationDestination(
             icon: const Icon(Icons.receipt_long_outlined),
             selectedIcon: const Icon(Icons.receipt_long_rounded),
             label: l10n.navHistory,
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.notifications_none_rounded),
-            selectedIcon: const Icon(Icons.notifications_rounded),
-            label: l10n.navNotifications,
           ),
           NavigationDestination(
             icon: const Icon(Icons.person_outline_rounded),

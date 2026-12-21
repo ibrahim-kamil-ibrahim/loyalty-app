@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_design.dart';
 import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/premium_auth.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/consent_controller.dart';
 
@@ -35,19 +36,20 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: WarmBackground(
+      backgroundColor: authScaffoldBackground(context),
+      body: PremiumAuthBackground(
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BrandMark(size: 56),
+                const BrandMark(size: 52),
                 const Spacer(),
                 Text(
                   l10n.consentTitle,
                   style: theme.textTheme.headlineMedium?.copyWith(
-                    color: AppColors.navy,
+                    color: theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -55,7 +57,7 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
                 Text(
                   l10n.consentSubtitle,
                   style: theme.textTheme.bodyLarge?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.65),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                     height: 1.45,
                   ),
                 ),
@@ -90,7 +92,7 @@ class _ConsentScreenState extends ConsumerState<ConsentScreen> {
                   l10n.consentRequired,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.45),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
                   ),
                 ),
               ],
@@ -119,30 +121,55 @@ class _ConsentRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(16),
       onTap: () => onChanged(!checked),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.navy.withValues(alpha: 0.1)),
+          border: Border.all(
+            color: checked
+                ? AppPalette.primary.withValues(alpha: 0.55)
+                : theme.colorScheme.outline.withValues(alpha: 0.5),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: theme.colorScheme.shadow.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.3 : 0.04,
+              ),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Row(
           children: [
             Checkbox(
               value: checked,
               onChanged: (value) => onChanged(value ?? false),
-              activeColor: AppColors.navy,
+              activeColor: AppPalette.primary,
             ),
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
+                ),
               ),
             ),
-            TextButton(onPressed: onOpen, child: Text(openLabel, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            TextButton(
+              onPressed: onOpen,
+              child: Text(
+                openLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
       ),

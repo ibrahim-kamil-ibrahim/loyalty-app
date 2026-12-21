@@ -18,48 +18,55 @@ class NotificationsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.notificationsTitle)),
-      body: RefreshIndicator(
-        onRefresh: () => ref.read(notificationsControllerProvider.notifier).refresh(),
-        child: AsyncView<Paged<NotificationItem>>(
-          value: notifications,
-          onRetry: () => ref.read(notificationsControllerProvider.notifier).refresh(),
-          builder: (context, page) {
-            if (page.items.isEmpty) {
-              return ListView(
-                children: [
-                  const SizedBox(height: 80),
-                  EmptyState(
-                    icon: Icons.notifications_none_rounded,
-                    title: l10n.notificationsEmpty,
-                    body: l10n.notificationsEmptyBody,
-                  ),
-                ],
-              );
-            }
+      body: SafeArea(
+        top: false,
+        child: RefreshIndicator(
+          onRefresh: () =>
+              ref.read(notificationsControllerProvider.notifier).refresh(),
+          child: AsyncView<Paged<NotificationItem>>(
+            value: notifications,
+            onRetry: () =>
+                ref.read(notificationsControllerProvider.notifier).refresh(),
+            builder: (context, page) {
+              if (page.items.isEmpty) {
+                return ListView(
+                  children: [
+                    const SizedBox(height: 80),
+                    EmptyState(
+                      icon: Icons.notifications_none_rounded,
+                      title: l10n.notificationsEmpty,
+                      body: l10n.notificationsEmptyBody,
+                    ),
+                  ],
+                );
+              }
 
-            return NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification.metrics.extentAfter < 240 && page.hasMore) {
-                  ref.read(notificationsControllerProvider.notifier).loadMore();
-                }
-                return false;
-              },
-              child: ListView.separated(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-                itemCount: page.items.length + (page.hasMore ? 1 : 0),
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  if (index >= page.items.length) {
-                    return const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Center(child: CircularProgressIndicator()),
-                    );
+              return NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.metrics.extentAfter < 240 && page.hasMore) {
+                    ref
+                        .read(notificationsControllerProvider.notifier)
+                        .loadMore();
                   }
-                  return _NotificationTile(item: page.items[index]);
+                  return false;
                 },
-              ),
-            );
-          },
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  itemCount: page.items.length + (page.hasMore ? 1 : 0),
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    if (index >= page.items.length) {
+                      return const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    return _NotificationTile(item: page.items[index]);
+                  },
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -94,13 +101,17 @@ class _NotificationTile extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: item.read ? AppColors.navy.withValues(alpha: 0.06) : AppColors.goldSoft,
+              color: item.read
+                  ? AppColors.navy.withValues(alpha: 0.06)
+                  : AppColors.goldSoft,
               shape: BoxShape.circle,
             ),
             child: Icon(
               Icons.notifications_rounded,
               size: 20,
-              color: item.read ? AppColors.navy.withValues(alpha: 0.5) : const Color(0xFF8A6200),
+              color: item.read
+                  ? AppColors.navy.withValues(alpha: 0.5)
+                  : const Color(0xFF8A6200),
             ),
           ),
           const SizedBox(width: 12),
@@ -110,7 +121,9 @@ class _NotificationTile extends StatelessWidget {
               children: [
                 Text(
                   item.title,
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(

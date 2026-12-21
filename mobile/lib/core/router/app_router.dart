@@ -20,6 +20,8 @@ import '../../features/home/presentation/home_screen.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/qr/presentation/qr_screen.dart';
+import '../../features/wallet/presentation/transfer_screen.dart';
+import '../../features/wallet/presentation/wallet_screen.dart';
 import '../../features/redeem/presentation/redeem_flow_screen.dart';
 import '../../features/staff/domain/staff_models.dart';
 import '../../features/staff/presentation/client_scan_screen.dart';
@@ -142,17 +144,25 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [GoRoute(path: '/discover', builder: (context, state) => const DiscoverScreen())],
           ),
           StatefulShellBranch(
-            routes: [GoRoute(path: '/history', builder: (context, state) => const HistoryScreen())],
+            routes: [GoRoute(path: '/wallet', builder: (context, state) => const WalletScreen())],
           ),
           StatefulShellBranch(
-            routes: [
-              GoRoute(path: '/notifications', builder: (context, state) => const NotificationsScreen()),
-            ],
+            routes: [GoRoute(path: '/history', builder: (context, state) => const HistoryScreen())],
           ),
           StatefulShellBranch(
             routes: [GoRoute(path: '/profile', builder: (context, state) => const ProfileScreen())],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/notifications',
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/transfer',
+        builder: (context, state) => TransferScreen(
+          initialBusinessId: state.extra is String ? state.extra! as String : null,
+        ),
       ),
       GoRoute(
         path: '/business/:businessId',

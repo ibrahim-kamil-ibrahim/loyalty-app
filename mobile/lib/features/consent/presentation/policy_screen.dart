@@ -23,18 +23,29 @@ class PolicyScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: Text(title)),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text(
-            l10n.policyUpdated,
-            style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-          const SizedBox(height: 12),
-          Text(body, style: theme.textTheme.bodyLarge?.copyWith(height: 1.55)),
-          const SizedBox(height: 28),
-          OutlinedButton(onPressed: () => context.pop(), child: Text(l10n.policyBack)),
-        ],
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text(
+              l10n.policyUpdated,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              body,
+              style: theme.textTheme.bodyLarge?.copyWith(height: 1.55),
+            ),
+            const SizedBox(height: 28),
+            OutlinedButton(
+              onPressed: () => context.pop(),
+              child: Text(l10n.policyBack),
+            ),
+          ],
+        ),
       ),
     );
   }

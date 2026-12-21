@@ -1,11 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_exception.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_design.dart';
 import '../../../core/utils/phone.dart';
 import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/premium_auth.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/auth_controller.dart';
 import '../application/locale_controller.dart';
@@ -24,6 +27,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phone = TextEditingController();
   final _otp = TextEditingController();
   final _password = TextEditingController();
+  final _passwordFocus = FocusNode();
 
   bool _usePassword = false;
   bool _otpSent = false;
@@ -31,12 +35,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   String? _error;
   bool _busy = false;
 
+  Timer? _resendTimer;
+  int _resendSeconds = 0;
+
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _phone.dispose();
     _otp.dispose();
     _password.dispose();
+    _passwordFocus.dispose();
     super.dispose();
+  }
+
+  void _startResendCountdown() {
+    _resendTimer?.cancel();
+    setState(() => _resendSeconds = 30);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        if (_resendSeconds <= 1) {
+          _resendSeconds = 0;
+          timer.cancel();
+        } else {
+          _resendSeconds -= 1;
+        }
+      });
+    });
   }
 
   Future<void> _requestOtp() async {
@@ -59,6 +87,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           _otpSent = true;
           _otp.clear();
         });
+        _startResendCountdown();
       }
     } on ApiException catch (error) {
       if (mounted) {
@@ -96,7 +125,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final language = Localizations.localeOf(context).languageCode.toUpperCase();
 
     try {
-      await ref.read(authControllerProvider.notifier).verifyOtp(
+      await ref
+          .read(authControllerProvider.notifier)
+          .verifyOtp(
             phone: phone,
             code: code,
             acceptedTerms: true,
@@ -136,15 +167,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
 
     try {
-      await ref.read(authControllerProvider.notifier).login(phone, _password.text);
+      await ref
+          .read(authControllerProvider.notifier)
+          .login(phone, _password.text);
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {
           _error = error.isNetworkError
               ? '${l10n.errorNetwork}\n(${error.code}: ${error.message})'
               : error.statusCode == 401 || error.statusCode == 403
-                  ? l10n.loginInvalid
-                  : error.message;
+              ? l10n.loginInvalid
+              : error.message;
         });
       }
     } catch (_) {
@@ -158,179 +191,350 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final inOtp = _otpSent && !_usePassword;
 
     return Scaffold(
-      body: WarmBackground(
+      backgroundColor: authScaffoldBackground(context),
+      body: PremiumAuthBackground(
         child: SafeArea(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const BrandMark(size: 52),
+                    const BrandMark(size: 48),
                     _LanguagePill(
                       onTap: () async {
-                        await ref.read(localeControllerProvider.notifier).setLocale(
-                              Localizations.localeOf(context).languageCode == 'en'
+                        await ref
+                            .read(localeControllerProvider.notifier)
+                            .setLocale(
+                              Localizations.localeOf(context).languageCode ==
+                                      'en'
                                   ? const Locale('am')
-                                  : Localizations.localeOf(context).languageCode == 'am'
-                                      ? const Locale('om')
-                                      : const Locale('en'),
+                                  : Localizations.localeOf(context)
+                                            .languageCode ==
+                                        'am'
+                                  ? const Locale('om')
+                                  : const Locale('en'),
                             );
                       },
                       label: l10n.languageLabel,
                     ),
                   ],
                 ),
-                const SizedBox(height: 44),
+                const SizedBox(height: 36),
+                if (inOtp) ...[
+                  const Center(child: CoinIllustration(size: 108)),
+                  const SizedBox(height: 24),
+                ],
                 Text(
-                  l10n.loginTitle,
+                  inOtp ? l10n.otpCodeLabel : l10n.loginTitle,
+                  textAlign: inOtp ? TextAlign.center : TextAlign.start,
                   style: theme.textTheme.headlineMedium?.copyWith(
-                    color: AppColors.navy,
+                    color: theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w800,
-                    height: 1.1,
+                    height: 1.12,
                   ),
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  _usePassword ? l10n.loginSubtitle : l10n.otpLoginSubtitle,
+                  inOtp
+                      ? l10n.otpLoginSubtitle
+                      : _usePassword
+                      ? l10n.loginSubtitle
+                      : l10n.otpLoginSubtitle,
+                  textAlign: inOtp ? TextAlign.center : TextAlign.start,
                   style: theme.textTheme.bodyLarge?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.65),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                     height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 32),
-                Text(
-                  l10n.phoneLabel,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: AppColors.navy,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _phone,
-                  enabled: !_busy && (!_otpSent || _usePassword),
-                  keyboardType: TextInputType.phone,
-                  textInputAction: _usePassword ? TextInputAction.next : TextInputAction.done,
-                  onSubmitted: (_) {
-                    if (!_usePassword && !_otpSent) _requestOtp();
-                  },
-                  decoration: InputDecoration(
-                    hintText: l10n.phonePlaceholder,
-                    prefixIcon: const Icon(Icons.phone_iphone_rounded),
-                  ),
-                ),
-                if (!_usePassword && _otpSent) ...[
-                  const SizedBox(height: 18),
-                  Text(
-                    l10n.otpCodeLabel,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: AppColors.navy,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _otp,
-                    autofocus: true,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _verifyOtp(),
-                    decoration: InputDecoration(
-                      counterText: '',
-                      hintText: l10n.otpCodeHint,
-                      prefixIcon: const Icon(Icons.sms_outlined),
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() {
-                                _otpSent = false;
-                                _error = null;
-                              }),
-                      child: Text(l10n.otpChangePhone),
-                    ),
-                  ),
-                ],
-                if (_usePassword) ...[
-                  const SizedBox(height: 18),
-                  Text(
-                    l10n.passwordLabel,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: AppColors.navy,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _password,
-                    obscureText: _obscure,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _submitPassword(),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.lock_outline_rounded),
-                      suffixIcon: IconButton(
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                        icon: Icon(
-                          _obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                const SizedBox(height: 28),
+                _FormCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!inOtp) ...[
+                        _FieldLabel(text: l10n.phoneLabel),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _phone,
+                          enabled: !_busy && (!_otpSent || _usePassword),
+                          autofocus: true,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: _usePassword
+                              ? TextInputAction.next
+                              : TextInputAction.done,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          onSubmitted: (_) {
+                            if (_usePassword) {
+                              // Computer-form behaviour: Enter advances to the
+                              // password field. Explicit focus is used because
+                              // the engine may deliver Enter as `done`, which
+                              // clears focus before this callback runs.
+                              _passwordFocus.requestFocus();
+                            } else if (!_otpSent) {
+                              _requestOtp();
+                            }
+                          },
+                          decoration: InputDecoration(
+                            hintText: l10n.phonePlaceholder,
+                            prefixIcon: const Icon(Icons.phone_iphone_rounded),
+                          ),
                         ),
+                      ],
+                      if (inOtp) ...[
+                        _PhoneChip(phone: _phone.text.trim()),
+                        const SizedBox(height: 18),
+                        TextField(
+                          controller: _otp,
+                          autofocus: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _verifyOtp(),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 8,
+                          ),
+                          decoration: InputDecoration(
+                            counterText: '',
+                            hintText: l10n.otpCodeHint,
+                            prefixIcon: const Icon(Icons.sms_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _resendSeconds > 0
+                                ? Text(
+                                    l10n.otpResendIn(_resendSeconds),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: theme.colorScheme.onSurface
+                                          .withValues(alpha: 0.5),
+                                    ),
+                                  )
+                                : TextButton(
+                                    onPressed: _busy ? null : _requestOtp,
+                                    child: Text(l10n.otpResend),
+                                  ),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() {
+                                      _otpSent = false;
+                                      _error = null;
+                                    }),
+                              child: Text(l10n.otpChangePhone),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_usePassword) ...[
+                        if (inOtp)
+                          const SizedBox(height: 0)
+                        else
+                          const SizedBox(height: 18),
+                        _FieldLabel(text: l10n.passwordLabel),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _password,
+                          focusNode: _passwordFocus,
+                          obscureText: _obscure,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submitPassword(),
+                          decoration: InputDecoration(
+                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            suffixIcon: IconButton(
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: Icon(
+                                _obscure
+                                    ? Icons.visibility_rounded
+                                    : Icons.visibility_off_rounded,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.error.withValues(
+                              alpha: 0.08,
+                            ),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 18,
+                                color: theme.colorScheme.error,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _error!,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 22),
+                      GradientCta(
+                        label: _usePassword
+                            ? l10n.loginButton
+                            : _otpSent
+                            ? l10n.otpVerifyButton
+                            : l10n.otpSendButton,
+                        icon: _usePassword
+                            ? Icons.login_rounded
+                            : _otpSent
+                            ? Icons.verified_rounded
+                            : Icons.send_rounded,
+                        busy: _busy,
+                        onPressed: _busy
+                            ? null
+                            : _usePassword
+                            ? _submitPassword
+                            : _otpSent
+                            ? _verifyOtp
+                            : _requestOtp,
                       ),
-                    ),
+                    ],
                   ),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _error!,
-                    style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
-                  ),
-                ],
-                const SizedBox(height: 22),
-                FilledButton(
-                  onPressed: _busy
-                      ? null
-                      : _usePassword
-                          ? _submitPassword
-                          : _otpSent
-                              ? _verifyOtp
-                              : _requestOtp,
-                  child: _busy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
-                        )
-                      : Text(
-                          _usePassword
-                              ? l10n.loginButton
-                              : _otpSent
-                                  ? l10n.otpVerifyButton
-                                  : l10n.otpSendButton,
-                        ),
                 ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
+                const SizedBox(height: 14),
+                Center(
+                  child: TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
                             _usePassword = !_usePassword;
                             _otpSent = false;
                             _error = null;
                           }),
-                  child: Text(_usePassword ? l10n.loginUseOtp : l10n.loginUsePassword),
+                    child: Text(
+                      _usePassword ? l10n.loginUseOtp : l10n.loginUsePassword,
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FormCard extends StatelessWidget {
+  const _FormCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(AppSpace.xl),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        border: Border.all(
+          color: theme.colorScheme.outline.withValues(alpha: 0.5),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: theme.colorScheme.shadow.withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.4 : 0.07,
+            ),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _FieldLabel extends StatelessWidget {
+  const _FieldLabel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      text,
+      style: theme.textTheme.labelLarge?.copyWith(
+        color: theme.colorScheme.onSurface,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
+class _PhoneChip extends StatelessWidget {
+  const _PhoneChip({required this.phone});
+
+  final String phone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: AppPalette.lavender.withValues(
+            alpha: theme.brightness == Brightness.dark ? 0.12 : 1,
+          ),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.phone_rounded,
+              size: 15,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              phone,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -345,14 +549,19 @@ class _LanguagePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return TextButton.icon(
       onPressed: onTap,
       icon: const Icon(Icons.language_rounded, size: 18),
       label: Text(label),
       style: TextButton.styleFrom(
-        foregroundColor: AppColors.navy,
-        backgroundColor: Colors.white.withValues(alpha: 0.7),
-        shape: StadiumBorder(side: BorderSide(color: AppColors.navy.withValues(alpha: 0.12))),
+        foregroundColor: theme.colorScheme.primary,
+        backgroundColor: theme.colorScheme.surface.withValues(alpha: 0.7),
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: theme.colorScheme.outline.withValues(alpha: 0.6),
+          ),
+        ),
       ),
     );
   }

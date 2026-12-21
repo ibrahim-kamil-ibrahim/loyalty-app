@@ -37,3 +37,10 @@ final notificationsControllerProvider =
     AsyncNotifierProvider<NotificationsController, Paged<NotificationItem>>(
   NotificationsController.new,
 );
+
+/// Unread count for the home notification badge. The first page is enough to
+/// drive an indicator; failures are swallowed by the caller (badge just hides).
+final notificationsUnreadCountProvider = FutureProvider<int>((ref) async {
+  final page = await ref.read(notificationsRepositoryProvider).page();
+  return page.items.where((item) => !item.read).length;
+});

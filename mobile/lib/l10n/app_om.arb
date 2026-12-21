@@ -280,5 +280,37 @@
   "transferAmountLabel": "Baay'ina Koo'inii Ergamu",
   "transferSendButton": "Koo'inii Ergi",
   "transferInvalidInput": "Lakkoofsa bilbilaa fi baay'ina koo'inii sirrii galchi.",
-  "transferSuccess": "Koo'iniin {amount} gara {phone} ergameera."
+  "transferSuccess": "Koo'iniin {amount} gara {phone} ergameera.",
+  "navWallet": "Waaletii",
+  "walletsTitle": "Waaletii koo",
+  "homeTotalLabel": "Koo'inii walii-galaa",
+  "walletBusinessesSuffix": "daldalee",
+  "homeRecentTitle": "Sochii dhiyoo",
+  "homeQuickActions": "Tattaaffii saffisaa",
+  "quickRedeem": "Fayyadami",
+  "quickTransfer": "Ce'i",
+  "notificationsTooltip": "Beeksisaa",
+  "transferSelectBusiness": "Waaletii irraa",
+  "transferReviewTitle": "Accaabii mirkaneessi",
+  "transferConfirmButton": "Mirkaneessi",
+  "transferRemainingLabel": "Balansi booda",
+  "transferNoCoinsTitle": "Koo'inii ergamu hin jiru",
+  "transferNoCoinsBody": "Jalqaba daldala seeni, koo'inii argadhu.",
+  "transferMaxLabel": "Hurree'ina",
+  "themeSection": "Bifa",
+  "themeSystem": "Uumura sirnaa",
+  "themeLight": "Ifaa",
+  "themeDark": "Dukkanaa",
+  "homeSeeAll": "Hunda waan",
+  "homePromoTitle": "Accaabii hundaan argadhu",
+  "homePromoBody": "Daldala michuu hundaan koo'inii funaani, badhaasa banii.",
+  "otpResend": "Koodha irra deebisi",
+  "otpResendIn": "Koodha {seconds} sekeendii dhiifama ergi",
+  "@otpResendIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  }
 }

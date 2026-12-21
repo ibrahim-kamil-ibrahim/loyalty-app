@@ -6,8 +6,11 @@ import 'package:image_picker/image_picker.dart';
 import '../../../core/config/app_env.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/storage/prefs.dart';
+import '../../../core/theme/app_design.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/theme_mode_controller.dart';
 import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/ui_kit.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/application/locale_controller.dart';
@@ -30,6 +33,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _name = TextEditingController();
   final _email = TextEditingController();
   final _bio = TextEditingController();
+  final _emailFocus = FocusNode();
+  final _bioFocus = FocusNode();
 
   bool _initialized = false;
   bool _savingProfile = false;
@@ -43,7 +48,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   void initState() {
     super.initState();
     _namePromptDismissed =
-        ref.read(sharedPreferencesProvider).getBool(PrefKeys.namePromptDismissed) ?? false;
+        ref
+            .read(sharedPreferencesProvider)
+            .getBool(PrefKeys.namePromptDismissed) ??
+        false;
   }
 
   @override
@@ -51,6 +59,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     _name.dispose();
     _email.dispose();
     _bio.dispose();
+    _emailFocus.dispose();
+    _bioFocus.dispose();
     super.dispose();
   }
 
@@ -97,7 +107,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     });
 
     try {
-      await ref.read(authControllerProvider.notifier).updateProfile(
+      await ref
+          .read(authControllerProvider.notifier)
+          .updateProfile(
             fullName: name.isEmpty ? null : name,
             email: email, // empty string removes email on backend
             bio: bio,
@@ -108,7 +120,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     } on ApiException catch (error) {
       if (mounted) {
         // Keep typed text intact when offline or on validation error.
-        setState(() => _profileError = error.isNetworkError ? l10n.errorNetwork : error.message);
+        setState(
+          () => _profileError = error.isNetworkError
+              ? l10n.errorNetwork
+              : error.message,
+        );
       }
     } catch (_) {
       if (mounted) setState(() => _profileError = l10n.errorUnexpected);
@@ -139,7 +155,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (mounted) setState(() => _avatarError = l10n.profileAvatarPickError);
     } on ApiException catch (error) {
       if (mounted) {
-        setState(() => _avatarError = error.isNetworkError ? l10n.errorNetwork : error.message);
+        setState(
+          () => _avatarError = error.isNetworkError
+              ? l10n.errorNetwork
+              : error.message,
+        );
       }
     } catch (_) {
       if (mounted) setState(() => _avatarError = l10n.profileAvatarPickError);
@@ -158,7 +178,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       await ref.read(authControllerProvider.notifier).deleteAvatar();
     } on ApiException catch (error) {
       if (mounted) {
-        setState(() => _avatarError = error.isNetworkError ? l10n.errorNetwork : error.message);
+        setState(
+          () => _avatarError = error.isNetworkError
+              ? l10n.errorNetwork
+              : error.message,
+        );
       }
     } catch (_) {
       if (mounted) setState(() => _avatarError = l10n.errorUnexpected);
@@ -193,7 +217,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
             if (user.avatarUrl != null && user.avatarUrl!.isNotEmpty)
               ListTile(
-                leading: const Icon(Icons.delete_outline, color: AppColors.danger),
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: AppColors.danger,
+                ),
                 title: Text(
                   l10n.profileAvatarRemove,
                   style: const TextStyle(color: AppColors.danger),
@@ -211,7 +238,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _dismissNamePrompt() async {
     setState(() => _namePromptDismissed = true);
-    await ref.read(sharedPreferencesProvider).setBool(PrefKeys.namePromptDismissed, true);
+    await ref
+        .read(sharedPreferencesProvider)
+        .setBool(PrefKeys.namePromptDismissed, true);
   }
 
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
@@ -289,6 +318,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 TextField(
                   obscureText: true,
                   enabled: !loading,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   onChanged: (value) => password = value,
                   decoration: InputDecoration(
                     labelText: l10n.passwordLabel,
@@ -301,7 +332,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: loading ? null : () => Navigator.of(dialogContext).pop(false),
+                onPressed: loading
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(false),
                 child: Text(l10n.commonCancel),
               ),
               FilledButton(
@@ -332,7 +365,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final user = ref.watch(authControllerProvider).value;
     _syncControllers(user);
 
-    final locale = ref.watch(localeControllerProvider) ?? Localizations.localeOf(context);
+    final locale =
+        ref.watch(localeControllerProvider) ?? Localizations.localeOf(context);
 
     final languages = [
       (code: 'en', label: 'English'),
@@ -349,7 +383,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     final avatarUrl = user?.avatarUrl;
     final resolvedAvatar = avatarUrl != null && avatarUrl.isNotEmpty
-        ? (avatarUrl.startsWith('http') ? avatarUrl : '${AppEnv.apiBaseUrl}$avatarUrl')
+        ? (avatarUrl.startsWith('http')
+              ? avatarUrl
+              : '${AppEnv.apiBaseUrl}$avatarUrl')
         : null;
 
     return Scaffold(
@@ -361,7 +397,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             child: Row(
               children: [
                 GestureDetector(
-                  onTap: user == null || _uploadingAvatar ? null : () => _showAvatarSheet(user),
+                  onTap: user == null || _uploadingAvatar
+                      ? null
+                      : () => _showAvatarSheet(user),
                   child: Stack(
                     children: [
                       if (resolvedAvatar != null)
@@ -392,7 +430,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             child: SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         )
@@ -406,7 +447,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               color: AppColors.gold,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(Icons.camera_alt_rounded, size: 12, color: AppColors.navy),
+                            child: const Icon(
+                              Icons.camera_alt_rounded,
+                              size: 12,
+                              color: AppColors.navy,
+                            ),
                           ),
                         ),
                     ],
@@ -419,7 +464,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     children: [
                       Text(
                         hasName ? fullName : user?.phone ?? '—',
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -433,7 +480,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 if (user != null)
                   TextButton(
-                    onPressed: _uploadingAvatar ? null : () => _showAvatarSheet(user),
+                    onPressed: _uploadingAvatar
+                        ? null
+                        : () => _showAvatarSheet(user),
                     child: Text(l10n.profileAvatarChange),
                   ),
               ],
@@ -443,7 +492,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: 8),
             Text(
               _avatarError!,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
             ),
           ],
           if (user != null && !hasName && !_namePromptDismissed) ...[
@@ -456,18 +507,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.person_outline_rounded, size: 20, color: Color(0xFF6B4C00)),
+                  const Icon(
+                    Icons.person_outline_rounded,
+                    size: 20,
+                    color: Color(0xFF6B4C00),
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       l10n.profileAddNamePrompt,
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF6B4C00)),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF6B4C00),
+                      ),
                     ),
                   ),
                   IconButton(
                     tooltip: l10n.commonClose,
                     onPressed: _dismissNamePrompt,
-                    icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFF6B4C00)),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: Color(0xFF6B4C00),
+                    ),
                   ),
                 ],
               ),
@@ -483,7 +545,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   TextField(
                     controller: _name,
                     textCapitalization: TextCapitalization.words,
+                    textInputAction: TextInputAction.next,
+                    autocorrect: false,
                     maxLength: 80,
+                    onSubmitted: (_) => _emailFocus.requestFocus(),
                     decoration: InputDecoration(
                       labelText: l10n.fullNameLabel,
                       counterText: '',
@@ -492,7 +557,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _email,
+                    focusNode: _emailFocus,
                     keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
+                    autocorrect: false,
+                    onSubmitted: (_) => _bioFocus.requestFocus(),
                     decoration: InputDecoration(
                       labelText: l10n.signupEmailLabel,
                       hintText: l10n.profileEmailOptionalHint,
@@ -501,6 +570,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _bio,
+                    focusNode: _bioFocus,
+                    autocorrect: false,
                     maxLength: 160,
                     maxLines: 3,
                     minLines: 2,
@@ -513,14 +584,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     const SizedBox(height: 8),
                     Text(
                       _profileError!,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
                     ),
                   ],
                   if (_profileSuccess != null) ...[
                     const SizedBox(height: 8),
                     Text(
                       _profileSuccess!,
-                      style: theme.textTheme.bodySmall?.copyWith(color: AppColors.success),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: AppColors.success,
+                      ),
                     ),
                   ],
                   const SizedBox(height: 14),
@@ -530,7 +605,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
                           )
                         : Text(l10n.profileSave),
                   ),
@@ -556,7 +634,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                     trailing: locale.languageCode == languages[i].code
-                        ? const Icon(Icons.check_circle_rounded, color: AppColors.success)
+                        ? const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppColors.success,
+                          )
                         : Icon(
                             Icons.circle_outlined,
                             color: AppColors.navy.withValues(alpha: 0.25),
@@ -570,6 +651,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          _SectionTitle(title: l10n.themeSection),
+          _ThemeSection(current: ref.watch(themeModeControllerProvider)),
+          const SizedBox(height: 20),
           _SectionTitle(title: l10n.profileSettings),
           AppCard(
             padding: EdgeInsets.zero,
@@ -582,19 +666,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
                 const Divider(indent: 16, endIndent: 16),
                 ListTile(
-                  leading: const Icon(Icons.logout_rounded, color: AppColors.danger),
+                  leading: const Icon(
+                    Icons.logout_rounded,
+                    color: AppColors.danger,
+                  ),
                   title: Text(
                     l10n.profileLogout,
-                    style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   onTap: () => _confirmLogout(context, ref),
                 ),
                 const Divider(indent: 16, endIndent: 16),
                 ListTile(
-                  leading: const Icon(Icons.delete_forever_outlined, color: AppColors.danger),
+                  leading: const Icon(
+                    Icons.delete_forever_outlined,
+                    color: AppColors.danger,
+                  ),
                   title: Text(
                     l10n.profileDeleteAccount,
-                    style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   onTap: () => _confirmDelete(context, ref),
                 ),
@@ -627,10 +723,76 @@ class _SectionTitle extends StatelessWidget {
       child: Text(
         title.toUpperCase(),
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              letterSpacing: 1.2,
-              fontWeight: FontWeight.w700,
-              color: AppColors.ink.withValues(alpha: 0.45),
+          letterSpacing: 1.2,
+          fontWeight: FontWeight.w700,
+          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+        ),
+      ),
+    );
+  }
+}
+
+/// Appearance selector: system / light / dark, persisted via [ThemeModeController].
+class _ThemeSection extends ConsumerWidget {
+  const _ThemeSection({required this.current});
+
+  final ThemeMode current;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final options = [
+      (
+        mode: ThemeMode.system,
+        label: l10n.themeSystem,
+        icon: Icons.brightness_auto_rounded,
+      ),
+      (
+        mode: ThemeMode.light,
+        label: l10n.themeLight,
+        icon: Icons.light_mode_rounded,
+      ),
+      (
+        mode: ThemeMode.dark,
+        label: l10n.themeDark,
+        icon: Icons.dark_mode_rounded,
+      ),
+    ];
+
+    return UiCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          for (int i = 0; i < options.length; i++) ...[
+            if (i > 0) const Divider(indent: 16, endIndent: 16),
+            ListTile(
+              leading: Icon(options[i].icon),
+              title: Text(
+                options[i].label,
+                style: TextStyle(
+                  fontWeight: current == options[i].mode
+                      ? FontWeight.w700
+                      : FontWeight.w500,
+                ),
+              ),
+              trailing: current == options[i].mode
+                  ? const Icon(
+                      Icons.check_circle_rounded,
+                      color: AppPalette.success,
+                    )
+                  : Icon(
+                      Icons.circle_outlined,
+                      color: theme.colorScheme.onSurface.withValues(
+                        alpha: 0.25,
+                      ),
+                    ),
+              onTap: () => ref
+                  .read(themeModeControllerProvider.notifier)
+                  .setThemeMode(options[i].mode),
             ),
+          ],
+        ],
       ),
     );
   }

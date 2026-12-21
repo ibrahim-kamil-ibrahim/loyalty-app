@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 
-/// Round "L" mark used on splash/login headers.
+/// Round "L" brand mark used across the onboarding screens, in the emerald
+/// fintech palette.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 56, this.onDark = false});
 
@@ -17,15 +19,26 @@ class BrandMark extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: onDark ? Colors.white.withValues(alpha: 0.08) : AppColors.navy,
-        border: Border.all(color: AppColors.gold, width: 2.5),
+        gradient: const LinearGradient(
+          colors: [AppPalette.primaryDark, AppPalette.primary],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: AppPalette.accent.withValues(alpha: 0.55), width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: AppPalette.primary.withValues(alpha: 0.30),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       child: Text(
         'L',
         style: TextStyle(
-          color: AppColors.gold,
+          color: Colors.white,
           fontSize: size * 0.42,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
         ),
       ),
     );

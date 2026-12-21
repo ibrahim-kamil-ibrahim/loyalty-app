@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/theme/app_theme.dart';
-import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/premium_auth.dart';
 import '../../../l10n/generated/app_localizations.dart';
 
-/// Shown while the session is restored from secure storage.
+/// The brand "welcome" moment shown while the session is restored from secure
+/// storage: a hand-drawn loyalty coin, the wordmark and a premium loader.
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
@@ -14,34 +14,38 @@ class SplashScreen extends StatelessWidget {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: WarmBackground(
+      backgroundColor: authScaffoldBackground(context),
+      body: PremiumAuthBackground(
         child: Center(
           child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0.85, end: 1),
-            duration: const Duration(milliseconds: 650),
+            tween: Tween(begin: 0.82, end: 1),
+            duration: const Duration(milliseconds: 750),
             curve: Curves.easeOutCubic,
             builder: (context, value, child) => Opacity(
-              opacity: value,
+              opacity: value.clamp(0.0, 1.0),
               child: Transform.scale(scale: value, child: child),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const BrandMark(size: 84),
-                const SizedBox(height: 22),
+                const CoinIllustration(size: 132),
+                const SizedBox(height: 30),
                 Text(
                   l10n.appTitle,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    color: AppColors.navy,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.5,
                   ),
                 ),
-                const SizedBox(height: 28),
-                const SizedBox(
-                  width: 26,
-                  height: 26,
-                  child: CircularProgressIndicator(strokeWidth: 2.6),
+                const SizedBox(height: 34),
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.6,
+                    color: theme.colorScheme.primary,
+                  ),
                 ),
               ],
             ),

@@ -435,5 +435,37 @@
         "type": "String"
       }
     }
+  },
+  "navWallet": "Wallet",
+  "walletsTitle": "My wallets",
+  "homeTotalLabel": "Total coins",
+  "walletBusinessesSuffix": "businesses",
+  "homeRecentTitle": "Recent activity",
+  "homeQuickActions": "Quick actions",
+  "quickRedeem": "Redeem",
+  "quickTransfer": "Transfer",
+  "notificationsTooltip": "Notifications",
+  "transferSelectBusiness": "From wallet",
+  "transferReviewTitle": "Confirm transfer",
+  "transferConfirmButton": "Confirm",
+  "transferRemainingLabel": "Balance after",
+  "transferNoCoinsTitle": "No coins to send",
+  "transferNoCoinsBody": "Join a business and earn coins first.",
+  "transferMaxLabel": "Maximum",
+  "themeSection": "Appearance",
+  "themeSystem": "System default",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "homeSeeAll": "See all",
+  "homePromoTitle": "Earn with every visit",
+  "homePromoBody": "Collect coins at every partner business and unlock rewards.",
+  "otpResend": "Resend code",
+  "otpResendIn": "Resend code in {seconds}s",
+  "@otpResendIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
   }
 }

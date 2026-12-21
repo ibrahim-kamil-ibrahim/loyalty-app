@@ -56,7 +56,9 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
     });
 
     try {
-      final redemption = await ref.read(redeemRepositoryProvider).request(service.id);
+      final redemption = await ref
+          .read(redeemRepositoryProvider)
+          .request(service.id);
       if (!mounted) return;
       setState(() {
         _redemption = redemption;
@@ -100,7 +102,9 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
       final redemption = _redemption;
       if (redemption == null) return;
       try {
-        final status = await ref.read(redeemRepositoryProvider).statusOf(redemption.id);
+        final status = await ref
+            .read(redeemRepositoryProvider)
+            .statusOf(redemption.id);
         if (status == 'USED' && mounted && _step == _Step.code) {
           _tick?.cancel();
           _poll?.cancel();
@@ -149,10 +153,12 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.redeemTitle)),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 260),
-        child: switch (_step) {
-          _Step.confirm => _ConfirmView(
+      body: SafeArea(
+        top: false,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          child: switch (_step) {
+            _Step.confirm => _ConfirmView(
               key: const ValueKey('confirm'),
               serviceName: name,
               priceCoins: price,
@@ -163,25 +169,26 @@ class _RedeemFlowScreenState extends ConsumerState<RedeemFlowScreen> {
               error: _error,
               onConfirm: _requestCode,
             ),
-          _Step.code => _CodeView(
+            _Step.code => _CodeView(
               key: const ValueKey('code'),
               code: _redemption?.code ?? '',
               secondsLeft: _left,
               totalSeconds: 300,
               formatted: _format(_left),
             ),
-          _Step.expired => _ExpiredView(
+            _Step.expired => _ExpiredView(
               key: const ValueKey('expired'),
               requesting: _requesting,
               error: _error,
               onRetry: _requestCode,
             ),
-          _Step.success => _SuccessView(
+            _Step.success => _SuccessView(
               key: const ValueKey('success'),
               serviceName: name,
               onDone: () => Navigator.of(context).pop(),
             ),
-        },
+          },
+        ),
       ),
       // Keeps the theme reference meaningful for switch branches.
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -258,7 +265,9 @@ class _ConfirmView extends StatelessWidget {
         const SizedBox(height: 20),
         Text(
           l10n.redeemConfirmTitle,
-          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 4),
         Text(
@@ -278,7 +287,11 @@ class _ConfirmView extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const Icon(Icons.lock_outline_rounded, size: 18, color: Color(0xFF6B4C00)),
+                const Icon(
+                  Icons.lock_outline_rounded,
+                  size: 18,
+                  color: Color(0xFF6B4C00),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -300,12 +313,17 @@ class _ConfirmView extends StatelessWidget {
         ],
         const SizedBox(height: 20),
         FilledButton(
-          onPressed: requesting || locked || (after != null && after < 0) ? null : onConfirm,
+          onPressed: requesting || locked || (after != null && after < 0)
+              ? null
+              : onConfirm,
           child: requesting
               ? const SizedBox(
                   width: 22,
                   height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                  ),
                 )
               : Text(l10n.redeemConfirm),
         ),
@@ -384,7 +402,10 @@ class _CodeView extends StatelessWidget {
               data: code,
               size: 190,
               backgroundColor: Colors.white,
-              eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.navy),
+              eyeStyle: const QrEyeStyle(
+                eyeShape: QrEyeShape.square,
+                color: AppColors.navy,
+              ),
               dataModuleStyle: const QrDataModuleStyle(
                 dataModuleShape: QrDataModuleShape.square,
                 color: AppColors.navy,
@@ -478,13 +499,18 @@ class _ExpiredView extends StatelessWidget {
         Text(
           l10n.redeemExpiredTitle,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+          style: Theme.of(context).textTheme.titleLarge
+              ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
         Text(l10n.redeemExpiredBody, textAlign: TextAlign.center),
         if (error != null) ...[
           const SizedBox(height: 12),
-          Text(error!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.danger)),
+          Text(
+            error!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.danger),
+          ),
         ],
         const SizedBox(height: 24),
         FilledButton(
@@ -493,7 +519,10 @@ class _ExpiredView extends StatelessWidget {
               ? const SizedBox(
                   width: 22,
                   height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                  ),
                 )
               : Text(l10n.redeemNewCode),
         ),
@@ -503,7 +532,11 @@ class _ExpiredView extends StatelessWidget {
 }
 
 class _SuccessView extends StatelessWidget {
-  const _SuccessView({super.key, required this.serviceName, required this.onDone});
+  const _SuccessView({
+    super.key,
+    required this.serviceName,
+    required this.onDone,
+  });
 
   final String serviceName;
   final VoidCallback onDone;
@@ -530,7 +563,11 @@ class _SuccessView extends StatelessWidget {
                 shape: BoxShape.circle,
                 color: AppColors.goldSoft,
               ),
-              child: const Icon(Icons.check_rounded, size: 64, color: AppColors.success),
+              child: const Icon(
+                Icons.check_rounded,
+                size: 64,
+                color: AppColors.success,
+              ),
             ),
           ),
         ),
@@ -538,10 +575,8 @@ class _SuccessView extends StatelessWidget {
         Text(
           l10n.redeemSuccessTitle,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                color: AppColors.navy,
-                fontWeight: FontWeight.w800,
-              ),
+          style: Theme.of(context).textTheme.headlineSmall
+              ?.copyWith(color: AppColors.navy, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
         Text(

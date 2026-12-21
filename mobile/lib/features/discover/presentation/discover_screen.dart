@@ -2,14 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_design.dart';
 import '../../../core/widgets/async_view.dart';
-import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/ui_kit.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/discover_controller.dart';
 import '../domain/business.dart';
 
-/// Business directory with search and category chips.
+/// Business directory with search, category chips and premium business cards.
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
 
@@ -21,7 +21,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   final _search = TextEditingController();
   String _category = 'all';
 
-  static const _categories = ['all', 'hotel', 'restaurant', 'cafe', 'shop', 'other'];
+  static const _categories = [
+    'all',
+    'hotel',
+    'restaurant',
+    'cafe',
+    'shop',
+    'other',
+  ];
 
   @override
   void dispose() {
@@ -29,7 +36,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     super.dispose();
   }
 
-  String _categoryLabel(AppLocalizations l10n, String category) => switch (category) {
+  String _categoryLabel(AppLocalizations l10n, String category) =>
+      switch (category) {
         'hotel' => l10n.categoryHotel,
         'restaurant' => l10n.categoryRestaurant,
         'cafe' => l10n.categoryCafe,
@@ -48,24 +56,31 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
     final businesses = ref.watch(discoverControllerProvider);
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.discoverTitle)),
+      appBar: AppHeader(title: l10n.discoverTitle),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpace.gutter,
+              AppSpace.xs,
+              AppSpace.gutter,
+              AppSpace.sm,
+            ),
             child: TextField(
               controller: _search,
+              autocorrect: false,
               textInputAction: TextInputAction.search,
               onSubmitted: (value) =>
                   ref.read(discoverControllerProvider.notifier).search(value),
               decoration: InputDecoration(
                 hintText: l10n.discoverSearchHint,
-                prefixIcon: const Icon(Icons.search_rounded),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: IconButton(
-                  icon: const Icon(Icons.close_rounded),
+                  icon: const Icon(Icons.close_rounded, size: 20),
                   onPressed: () {
                     _search.clear();
                     ref.read(discoverControllerProvider.notifier).search('');
@@ -78,9 +93,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
             height: 46,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
               itemCount: _categories.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: AppSpace.sm),
               itemBuilder: (context, index) {
                 final category = _categories[index];
                 final selected = _category == category;
@@ -88,9 +103,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                   label: Text(_categoryLabel(l10n, category)),
                   selected: selected,
                   onSelected: (_) => setState(() => _category = category),
-                  selectedColor: AppColors.navy,
+                  selectedColor: theme.colorScheme.primary,
                   labelStyle: TextStyle(
-                    color: selected ? Colors.white : AppColors.navy,
+                    color: selected
+                        ? theme.colorScheme.onPrimary
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.7),
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
                   ),
@@ -102,11 +119,22 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           Expanded(
             child: AsyncView<List<Business>>(
               value: businesses,
-              onRetry: () => ref.read(discoverControllerProvider.notifier).search(_search.text),
+              onRetry: () => ref
+                  .read(discoverControllerProvider.notifier)
+                  .search(_search.text),
+              loading: const Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpace.gutter,
+                  AppSpace.lg,
+                  AppSpace.gutter,
+                  0,
+                ),
+                child: SkeletonList(count: 5, height: 78),
+              ),
               builder: (context, items) {
                 final filtered = items.where(_matchesCategory).toList();
                 if (filtered.isEmpty) {
-                  return EmptyState(
+                  return AppEmptyState(
                     icon: Icons.storefront_outlined,
                     title: l10n.discoverEmpty,
                     body: l10n.discoverEmptyBody,
@@ -114,83 +142,38 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () =>
-                      ref.read(discoverControllerProvider.notifier).search(_search.text),
+                  onRefresh: () => ref
+                      .read(discoverControllerProvider.notifier)
+                      .search(_search.text),
                   child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.gutter,
+                      AppSpace.md,
+                      AppSpace.gutter,
+                      96,
+                    ),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) =>
-                        _BusinessCard(business: filtered[index]),
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppSpace.md),
+                    itemBuilder: (context, index) {
+                      final business = filtered[index];
+                      return BusinessCard(
+                        name: business.name,
+                        metaLabel: [
+                          business.category,
+                          business.city,
+                        ].whereType<String>().join(' · '),
+                        onTap: () => context.push(
+                          '/business/${business.id}',
+                          extra: business,
+                        ),
+                      );
+                    },
                   ),
                 );
               },
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BusinessCard extends StatelessWidget {
-  const _BusinessCard({required this.business});
-
-  final Business business;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return AppCard(
-      onTap: () => context.push('/business/${business.id}', extra: business),
-      child: Row(
-        children: [
-          Container(
-            width: 50,
-            height: 50,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [AppColors.navy, AppColors.navySoft],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(15),
-            ),
-            child: Text(
-              business.name.isEmpty ? '?' : business.name.substring(0, 1).toUpperCase(),
-              style: const TextStyle(
-                color: AppColors.gold,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  business.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  [business.category, business.city].whereType<String>().join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Icon(Icons.chevron_right_rounded, color: AppColors.navy.withValues(alpha: 0.3)),
         ],
       ),
     );

@@ -13,6 +13,11 @@
 
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowBackground">?android:colorBackground</item>
+        <!-- Brand background behind the Flutter UI: also colors the system
+             status/navigation strips on devices that are not edge-to-edge,
+             so no white system strip ever shows at the bottom. -->
+        <item name="android:windowBackground">#FAF9FE</item>
+        <item name="android:statusBarColor">#FAF9FE</item>
+        <item name="android:navigationBarColor">#FAF9FE</item>
     </style>
 </resources>

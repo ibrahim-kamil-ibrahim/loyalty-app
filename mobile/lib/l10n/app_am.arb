@@ -280,5 +280,37 @@
   "transferAmountLabel": "የሚላከው ኮይን መጠን",
   "transferSendButton": "ኮይን ላክ",
   "transferInvalidInput": "ትክክለኛ ስልክ ቁጥር እና የኮይን መጠን ያስገቡ።",
-  "transferSuccess": "{amount} ኮይን ወደ {phone} ተልኳል።"
+  "transferSuccess": "{amount} ኮይን ወደ {phone} ተልኳል።",
+  "navWallet": "ዋሌት",
+  "walletsTitle": "የእኔ ዋሌቶች",
+  "homeTotalLabel": "ጠቅላላ ኮይን",
+  "walletBusinessesSuffix": "ንግዶች",
+  "homeRecentTitle": "የቅርብ ጊዜ እንቅስቃሴ",
+  "homeQuickActions": "ፈጣን እርምጃዎች",
+  "quickRedeem": "ቅናሽ ይውሰዱ",
+  "quickTransfer": "ዝውውር",
+  "notificationsTooltip": "ማሳወቂያዎች",
+  "transferSelectBusiness": "ከዋሌት",
+  "transferReviewTitle": "ግዑይ ያድጋጉ",
+  "transferConfirmButton": "አረጋግጥ",
+  "transferRemainingLabel": "ቀሪ ሚዛን",
+  "transferNoCoinsTitle": "ለመላክ ኮይን የለም",
+  "transferNoCoinsBody": "መጀመሪያ ተባብሉ ኮይን ያግኙ።",
+  "transferMaxLabel": "ከፍተኛ",
+  "themeSection": "መልክ",
+  "themeSystem": "እንደ ስርዓት",
+  "themeLight": "ብሩህ",
+  "themeDark": "ጨለማ",
+  "homeSeeAll": "ሁሉንም ይመልከቱ",
+  "homePromoTitle": "በእያንዳንዱ ጎብኚ ያግኙ",
+  "homePromoBody": "በእያንዳንዱ አጋር ንግድ ኮይን ይሰብስቡ ሽልማት ይክፈቱ።",
+  "otpResend": "ኮድ እንደገና ላክ",
+  "otpResendIn": "ኮዱን ከ{seconds} ሰከንድ ቅሪት ላክ",
+  "@otpResendIn": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  }
 }

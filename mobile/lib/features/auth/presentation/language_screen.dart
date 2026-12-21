@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/app_design.dart';
 import '../../../core/widgets/brand.dart';
+import '../../../core/widgets/premium_auth.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../application/locale_controller.dart';
 
@@ -35,19 +36,20 @@ class _LanguageScreenState extends ConsumerState<LanguageScreen> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: WarmBackground(
+      backgroundColor: authScaffoldBackground(context),
+      body: PremiumAuthBackground(
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BrandMark(size: 56),
+                const BrandMark(size: 52),
                 const Spacer(),
                 Text(
                   l10n.languageTitle,
                   style: theme.textTheme.headlineMedium?.copyWith(
-                    color: AppColors.navy,
+                    color: theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -55,7 +57,7 @@ class _LanguageScreenState extends ConsumerState<LanguageScreen> {
                 Text(
                   l10n.languageSubtitle,
                   style: theme.textTheme.bodyLarge?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.65),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   ),
                 ),
                 const SizedBox(height: 24),
@@ -63,13 +65,14 @@ class _LanguageScreenState extends ConsumerState<LanguageScreen> {
                   _LanguageCard(
                     native: option.native,
                     latin: option.latin,
-                    selected: _selected.languageCode == option.locale.languageCode,
+                    selected:
+                        _selected.languageCode == option.locale.languageCode,
                     onTap: () => setState(() => _selected = option.locale),
                   ),
                   const SizedBox(height: 12),
                 ],
                 const Spacer(),
-                FilledButton(onPressed: _continue, child: Text(l10n.languageContinue)),
+                GradientCta(label: l10n.languageContinue, onPressed: _continue),
               ],
             ),
           ),
@@ -100,17 +103,21 @@ class _LanguageCard extends StatelessWidget {
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOut,
       decoration: BoxDecoration(
-        color: selected ? AppColors.navy : Colors.white,
+        gradient: selected ? AppGradients.primaryLinear : null,
+        color: selected ? null : theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: selected ? AppColors.navy : AppColors.navy.withValues(alpha: 0.1),
+          color: selected
+              ? Colors.transparent
+              : theme.colorScheme.outline.withValues(alpha: 0.6),
           width: 1.4,
         ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.navy.withValues(alpha: selected ? 0.18 : 0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
+            color: (selected ? AppPalette.primary : theme.colorScheme.shadow)
+                .withValues(alpha: selected ? 0.30 : 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -130,7 +137,9 @@ class _LanguageCard extends StatelessWidget {
                       Text(
                         native,
                         style: theme.textTheme.titleMedium?.copyWith(
-                          color: selected ? Colors.white : AppColors.navy,
+                          color: selected
+                              ? Colors.white
+                              : theme.colorScheme.onSurface,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -138,8 +147,10 @@ class _LanguageCard extends StatelessWidget {
                         latin,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: selected
-                              ? Colors.white.withValues(alpha: 0.65)
-                              : AppColors.ink.withValues(alpha: 0.5),
+                              ? Colors.white.withValues(alpha: 0.72)
+                              : theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.5,
+                                ),
                         ),
                       ),
                     ],
@@ -147,7 +158,9 @@ class _LanguageCard extends StatelessWidget {
                 ),
                 Icon(
                   selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                  color: selected ? AppColors.gold : AppColors.navy.withValues(alpha: 0.3),
+                  color: selected
+                      ? Colors.white
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.3),
                 ),
               ],
             ),

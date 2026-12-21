@@ -141,6 +141,16 @@ function OwnerCardsPage() {
         ),
     },
     {
+      key: 'loadedAmountEtb',
+      header: t('colAmount'),
+      render: (row) =>
+        row.loadedAmountEtb !== null ? (
+          <span className="font-medium text-foreground/85">{row.loadedAmountEtb}</span>
+        ) : (
+          '—'
+        ),
+    },
+    {
       key: 'assignedAt',
       header: t('colAssignedAt'),
       render: (row) => (row.assignedAt ? formatDate(row.assignedAt) : '—'),

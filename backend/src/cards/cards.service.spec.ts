@@ -177,4 +177,69 @@ describe('CardsService', () => {
       where: { businessId: 'biz-1', customerId: null },
     });
   });
+
+  it('listForOwner reports the assigned ETB load amount and null for unassigned cards', async () => {
+    const assignedAt = new Date('2026-12-21T10:00:00Z');
+    const prisma = {
+      physicalCard: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'card-1',
+            businessId: 'biz-1',
+            cardCode: 'LC-1111-2222',
+            qrToken: 'LCARD:x',
+            designTemplate: 'navy-gold',
+            frontImageUrl: null,
+            backImageUrl: null,
+            status: 'ACTIVE',
+            customerId: 'cust-1',
+            assignedAt,
+            createdAt: new Date('2026-12-20T12:00:00Z'),
+            business: { name: 'History Hotel' },
+            customer: { fullName: 'Aden', phone: '+251912345678' },
+          },
+          {
+            id: 'card-2',
+            businessId: 'biz-1',
+            cardCode: 'LC-3333-4444',
+            qrToken: 'LCARD:y',
+            designTemplate: 'navy-gold',
+            frontImageUrl: null,
+            backImageUrl: null,
+            status: 'GENERATED',
+            customerId: null,
+            assignedAt: null,
+            createdAt: new Date('2026-12-20T12:00:00Z'),
+            business: { name: 'History Hotel' },
+            customer: null,
+          },
+        ]),
+      },
+      coinWallet: {
+        findMany: vi.fn().mockResolvedValue([{ customerId: 'cust-1', balance: 12 }]),
+      },
+      transaction: {
+        findMany: vi.fn().mockResolvedValue([
+          { idempotencyKey: 'card-assign:card-1', amountEtb: { toString: () => '500.00' } },
+        ]),
+      },
+    };
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    const cards = await service.listForOwner(ownerActor, 'biz-1');
+
+    expect(cards).toHaveLength(2);
+    expect(cards[0].walletBalance).toBe(12);
+    expect(cards[0].loadedAmountEtb).toBe('500.00');
+    // Unassigned card: no amount, and it must not contribute to the ledger lookup.
+    expect(cards[1].loadedAmountEtb).toBeNull();
+    expect(prisma.transaction.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          idempotencyKey: { in: ['card-assign:card-1'] },
+        }),
+      }),
+    );
+  });
 });

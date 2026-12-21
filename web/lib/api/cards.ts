@@ -17,6 +17,7 @@ export type PhysicalCard = {
   customerName: string | null;
   customerPhone: string | null;
   walletBalance: number | null;
+  loadedAmountEtb: string | null;
   assignedAt: string | null;
   createdAt: string;
 };

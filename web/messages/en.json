@@ -807,6 +807,7 @@
       "colStatus": "Status",
       "colCustomer": "Customer",
       "colBalance": "Balance",
+      "colAmount": "Amount (ETB)",
       "colAssignedAt": "Assigned",
       "unassigned": "Unassigned",
       "disable": "Disable",

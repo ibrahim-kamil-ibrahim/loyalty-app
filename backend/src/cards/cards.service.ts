@@ -400,7 +400,7 @@ export class CardsService {
       });
 
       return {
-        card: toCardResponse(updatedCard, wallet.balance),
+        card: toCardResponse(updatedCard, wallet.balance, input.amountEtb),
         customerPhone: customer.phone,
         businessName: card.business.name,
         coinsLoaded,
@@ -658,8 +658,29 @@ export class CardsService {
         : [];
     const balanceMap = new Map(wallets.map((w) => [w.customerId, w.balance]));
 
+    // ETB amount loaded at assignment time (ledger row written by assignCard).
+    const assignedIds = cards.filter((c) => c.assignedAt != null).map((c) => c.id);
+    const loadRows =
+      assignedIds.length > 0
+        ? await this.prisma.transaction.findMany({
+            where: {
+              businessId,
+              type: TransactionType.EARN,
+              idempotencyKey: { in: assignedIds.map((id) => `card-assign:${id}`) },
+            },
+            select: { idempotencyKey: true, amountEtb: true },
+          })
+        : [];
+    const loadMap = new Map(
+      loadRows.map((t) => [t.idempotencyKey ?? '', t.amountEtb?.toString() ?? '0']),
+    );
+
     return cards.map((c) =>
-      toCardResponse(c, c.customerId ? (balanceMap.get(c.customerId) ?? 0) : null),
+      toCardResponse(
+        c,
+        c.customerId ? (balanceMap.get(c.customerId) ?? 0) : null,
+        c.assignedAt ? (loadMap.get(`card-assign:${c.id}`) ?? '0') : null,
+      ),
     );
   }
 }
@@ -681,6 +702,7 @@ function toCardResponse(
     customer: { fullName: string | null; phone: string } | null;
   },
   walletBalance: number | null,
+  loadedAmountEtb: string | null = null,
 ): PhysicalCardResponse {
   return {
     id: card.id,
@@ -696,6 +718,7 @@ function toCardResponse(
     customerName: card.customer?.fullName ?? null,
     customerPhone: card.customer?.phone ?? null,
     walletBalance,
+    loadedAmountEtb,
     assignedAt: card.assignedAt ? card.assignedAt.toISOString() : null,
     createdAt: card.createdAt.toISOString(),
   };

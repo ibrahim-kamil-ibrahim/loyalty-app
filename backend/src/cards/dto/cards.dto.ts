@@ -166,6 +166,12 @@ export class PhysicalCardResponse {
   @ApiPropertyOptional({ nullable: true })
   walletBalance!: number | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'ETB amount loaded when the card was assigned; null while unassigned.',
+  })
+  loadedAmountEtb!: string | null;
+
   @ApiPropertyOptional({ nullable: true })
   assignedAt!: string | null;
 

@@ -8,7 +8,11 @@ set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/opt/loyalty}"
 COMPOSE_PROJECT="${COMPOSE_PROJECT:-loyalty}"
-COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
+# The live VPS stack is defined by docker-compose.vps.yml, which exists ONLY
+# on the server (untracked). Never default to docker-compose.prod.yml here:
+# compose treats it as a different config and would replace the live postgres
+# container with one on an empty volume, taking the database offline.
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.vps.yml}"
 ENV_FILE="${ENV_FILE:-.env.prod}"
 TARGET_COMMIT="${TARGET_COMMIT:-}"
 EXECUTE=0
@@ -25,7 +29,7 @@ Options:
 Environment overrides:
   DEPLOY_DIR       Default: /opt/loyalty
   COMPOSE_PROJECT  Default: loyalty
-  COMPOSE_FILE     Default: docker-compose.prod.yml
+  COMPOSE_FILE     Default: docker-compose.vps.yml (server-local live stack file)
   ENV_FILE         Default: .env.prod
 EOF
 }

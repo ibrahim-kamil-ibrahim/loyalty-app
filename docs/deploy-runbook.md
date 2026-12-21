@@ -6,7 +6,7 @@
 > - **Do not touch other services:** Leave `/opt/bariisaa-tv` and `naik.bariisaatv.com` untouched.
 > - **Secrets & SMS:** Never print, log, or commit `.env.prod`, passwords, or tokens. Do not touch the GeezSMS IP allowlist. Keep `SMS_ENABLED=false`.
 > - **Append-only ledger:** Never `UPDATE` or `DELETE` rows in `transactions`.
-> - **Compose project name:** [docker-compose.prod.yml](../docker-compose.prod.yml) declares `name: loyalty-prod`. If your VPS stack was started with `-p loyalty`, keep `-p loyalty` consistently; otherwise use `-p loyalty-prod` (or omit `-p` to use the file's `name`). Verify in Step A before proceeding.
+> - **Compose file (critical):** The live VPS stack is defined by **`docker-compose.vps.yml`**, which exists **only on the server** at `/opt/loyalty` (untracked — not in git). It declares `name: loyalty`, pins container names (`loyalty_postgres`, `loyalty_backend`, `loyalty_web`), uses the **`loyalty_pgdata`** volume for the database and the **`loyalty_net`** network. **Pass `-f docker-compose.vps.yml -p loyalty --env-file .env.prod` for every compose command in this runbook.** Never substitute `docker-compose.prod.yml` on this server: compose sees a different config and will *replace* the live `postgres` container with one from the repo file — new container, **empty volume** (`loyalty_postgres-data`), different network. The real data stays safe in `loyalty_pgdata`, but the app's database goes offline until the original container is recreated from the vps file (`docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod up -d postgres`).
 
 ---
 
@@ -48,13 +48,13 @@ git rev-parse HEAD
 git log -1 --oneline
 
 # 4. Compose stack status (use -p loyalty if that is your active project; otherwise -p loyalty-prod)
-docker compose -p loyalty -f docker-compose.prod.yml ps
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod ps
 ```
 
 Also check which Prisma migrations are currently recorded on the VPS:
 
 ```bash
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   sh -c 'psql -U "${POSTGRES_USER:-loyalty}" -d "${POSTGRES_DB:-loyalty}" -c "SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY finished_at;"'
 ```
 
@@ -73,14 +73,14 @@ POSTGRES_DB="$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2- || echo loyalty)
 DUMP_FILE="/opt/loyalty/pre-deploy-$(date +%F-%H%M).dump"
 
 # 1. Create custom-format backup
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc > "$DUMP_FILE"
 
 # 2. Verify non-zero file size
 ls -lh "$DUMP_FILE"
 
 # 3. Prove the archive is readable
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   pg_restore --list < "$DUMP_FILE" | head -n 30
 ```
 
@@ -117,19 +117,19 @@ POSTGRES_USER="$(grep -E '^POSTGRES_USER=' .env.prod | cut -d= -f2- || echo loya
 POSTGRES_DB="$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2- || echo loyalty)"
 
 # 1. Check pending migrations
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   run --rm --entrypoint npx backend prisma migrate status
 
 # 2. Before-migration check (if activated_at already exists; skip if column not yet created)
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM coin_wallets WHERE activated_at IS NULL;" || true
 
 # 3. Apply migrations
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   run --rm --entrypoint npx backend prisma migrate deploy
 
 # 4. After-migration verification: MUST return 0
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM coin_wallets WHERE activated_at IS NULL;"
 ```
 
@@ -140,15 +140,15 @@ docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -
 
 ## E. Rebuild and Recreate `backend` and `web` Together
 
-Rebuild and recreate **only** `backend` and `web` (never recreate or prune `postgres` or volumes). `docker-compose.prod.yml` automatically passes `NEXT_PUBLIC_API_URL=https://${DOMAIN}` as a build arg to `web`, and `backend`'s `docker-entrypoint.sh` runs `npx prisma migrate deploy` on boot:
+Rebuild and recreate **only** `backend` and `web` (never recreate or prune `postgres` or volumes). `docker-compose.vps.yml` automatically passes `NEXT_PUBLIC_API_URL=https://${DOMAIN}` as a build arg to `web`, and `backend`'s `docker-entrypoint.sh` runs `npx prisma migrate deploy` on boot:
 
 ```bash
 cd /opt/loyalty
 
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   up -d --build backend web
 
-docker compose -p loyalty -f docker-compose.prod.yml ps
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod ps
 ```
 
 ---
@@ -163,7 +163,7 @@ docker compose -p loyalty -f docker-compose.prod.yml ps
 
 2. **Backend logs (confirm clean startup, no errors, no SMS attempts):**
    ```bash
-   docker compose -p loyalty -f docker-compose.prod.yml logs --tail=100 backend
+   docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod logs --tail=100 backend
    ```
 
 3. **Web UI checks (in browser):**
@@ -186,7 +186,7 @@ If the new `backend` or `web` build misbehaves, revert to the previous commit re
 ```bash
 cd /opt/loyalty
 git checkout <PREVIOUS_COMMIT_HASH>
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   up -d --build backend web
 ```
 
@@ -201,8 +201,8 @@ cd /opt/loyalty
 POSTGRES_USER="$(grep -E '^POSTGRES_USER=' .env.prod | cut -d= -f2- || echo loyalty)"
 POSTGRES_DB="$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2- || echo loyalty)"
 
-docker compose -p loyalty -f docker-compose.prod.yml stop backend web
-docker compose -p loyalty -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod stop backend web
+docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
   pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists < /opt/loyalty/pre-deploy-YYYY-MM-DD-HHMM.dump
 ```
 

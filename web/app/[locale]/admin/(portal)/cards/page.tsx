@@ -14,9 +14,10 @@ import {
   type PhysicalCard,
   type PhysicalCardStatus,
 } from '@/lib/api/cards';
-import { createCoinRule, listCoinRules, updateCoinRule, type CoinRule } from '@/lib/api/owner';
+import { listCoinRules, type CoinRule } from '@/lib/api/owner';
 import type { Business } from '@/lib/api/types';
 import { useAction } from '@/lib/hooks/use-api';
+import { formatNumber } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { Drawer } from '@/components/admin/drawer';
@@ -42,6 +43,7 @@ export default function Page() {
 
 function AdminCardsPage() {
   const t = useTranslations('admin.cards');
+  const tRule = useTranslations('owner.coinRules');
   const tCommon = useTranslations('common');
   const [businesses, setBusinesses] = useState<Business[]>([]);
   const [businessId, setBusinessId] = useState('');
@@ -49,9 +51,6 @@ function AdminCardsPage() {
   const [businessError, setBusinessError] = useState<string | null>(null);
 
   const [coinRule, setCoinRule] = useState<CoinRule | null>(null);
-  const [ruleEtb, setRuleEtb] = useState('100.00');
-  const [ruleMultiplier, setRuleMultiplier] = useState('1.00');
-  const [editingRule, setEditingRule] = useState(false);
 
   const [cards, setCards] = useState<PhysicalCard[]>([]);
   const [loadedBusinessId, setLoadedBusinessId] = useState<string>('');
@@ -73,7 +72,6 @@ function AdminCardsPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   const generateAction = useAction();
-  const ruleAction = useAction();
   const editAction = useAction();
   const deleteAction = useAction();
 
@@ -109,15 +107,7 @@ function AdminCardsPage() {
         setCards(cardList);
         setCardsError(null);
         setLoadedBusinessId(businessId);
-        const firstRule = rules[0] ?? null;
-        setCoinRule(firstRule);
-        if (firstRule) {
-          setRuleEtb(firstRule.etbPerCoin);
-          setRuleMultiplier(firstRule.bonusMultiplier);
-        } else {
-          setRuleEtb('100.00');
-          setRuleMultiplier('1.00');
-        }
+        setCoinRule(rules[0] ?? null);
       })
       .catch((err) => {
         if (active) {
@@ -157,32 +147,6 @@ function AdminCardsPage() {
       setToast(err instanceof Error ? err.message : t('loadError'));
     } finally {
       setUploadingSide(null);
-    }
-  }
-
-  async function onSaveRule(e: FormEvent): Promise<void> {
-    e.preventDefault();
-    if (!businessId) return;
-    let saved: CoinRule | null = null;
-    const ok = await ruleAction.run(async () => {
-      saved = coinRule
-        ? await updateCoinRule(businessId, coinRule.id, {
-            etbPerCoin: ruleEtb,
-            bonusMultiplier: ruleMultiplier,
-            active: true,
-          })
-        : await createCoinRule(businessId, {
-            etbPerCoin: ruleEtb,
-            bonusMultiplier: ruleMultiplier,
-            coinExpiryDays: 0,
-            dailyLimitPerCustomer: 0,
-            active: true,
-          });
-    });
-    if (ok && saved) {
-      setCoinRule(saved);
-      setEditingRule(false);
-      setToast(t('ruleSaved'));
     }
   }
 
@@ -291,7 +255,7 @@ function AdminCardsPage() {
               </Field>
 
               <div className="rounded-xl border border-brand/10 bg-brand-soft/40 p-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold tracking-wider text-brand/70 uppercase">
                       {t('coinRuleTitle')}
@@ -307,46 +271,73 @@ function AdminCardsPage() {
                       <p className="mt-1 text-sm text-amber-700">{t('noCoinRule')}</p>
                     )}
                   </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setEditingRule((v) => !v)}
-                  >
-                    {editingRule ? t('cancelRule') : coinRule ? t('editRule') : t('createRule')}
-                  </Button>
+                  {coinRule ? (
+                    <span
+                      className={
+                        coinRule.active
+                          ? 'rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700'
+                          : 'rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700'
+                      }
+                    >
+                      {coinRule.active ? tRule('active') : t('ruleInactive')}
+                    </span>
+                  ) : null}
                 </div>
 
-                {editingRule ? (
-                  <form
-                    onSubmit={onSaveRule}
-                    className="mt-3 flex flex-col gap-3 border-t border-brand/10 pt-3"
-                  >
-                    {ruleAction.error ? <Alert tone="error">{ruleAction.error}</Alert> : null}
-                    <div className="grid grid-cols-2 gap-3">
-                      <Field label={t('etbPerCoin')} htmlFor="rule-etb">
-                        <Input
-                          id="rule-etb"
-                          inputMode="decimal"
-                          value={ruleEtb}
-                          onChange={(e) => setRuleEtb(e.target.value)}
-                        />
-                      </Field>
-                      <Field label={t('bonusMultiplier')} htmlFor="rule-mult">
-                        <Input
-                          id="rule-mult"
-                          inputMode="decimal"
-                          value={ruleMultiplier}
-                          onChange={(e) => setRuleMultiplier(e.target.value)}
-                        />
-                      </Field>
-                    </div>
-                    <div className="flex justify-end">
-                      <Button type="submit" size="sm" disabled={ruleAction.busy}>
-                        {ruleAction.busy ? <Spinner /> : null}
-                        {t('saveRule')}
-                      </Button>
-                    </div>
-                  </form>
+                {coinRule ? (
+                  <>
+                    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-brand/10 pt-3">
+                      <RuleItem label={tRule('etbPerCoin')} value={coinRule.etbPerCoin} />
+                      <RuleItem label={tRule('bonusMultiplier')} value={coinRule.bonusMultiplier} />
+                      <RuleItem
+                        label={tRule('expiryDays')}
+                        value={
+                          coinRule.coinExpiryDays > 0
+                            ? formatNumber(coinRule.coinExpiryDays)
+                            : t('neverExpires')
+                        }
+                      />
+                      <RuleItem
+                        label={tRule('dailyLimit')}
+                        value={
+                          coinRule.dailyLimitPerCustomer > 0
+                            ? formatNumber(coinRule.dailyLimitPerCustomer)
+                            : tRule('noLimit')
+                        }
+                      />
+                      <RuleItem
+                        label={tRule('minPurchase')}
+                        value={coinRule.minPurchaseEtb ?? tRule('noLimit')}
+                      />
+                      <RuleItem
+                        label={tRule('maxCoinsPerTransaction')}
+                        value={
+                          coinRule.maxCoinsPerTransaction != null
+                            ? formatNumber(coinRule.maxCoinsPerTransaction)
+                            : tRule('noLimit')
+                        }
+                      />
+                      <RuleItem
+                        label={tRule('maxWalletBalance')}
+                        value={
+                          coinRule.maxWalletBalance != null
+                            ? formatNumber(coinRule.maxWalletBalance)
+                            : tRule('noLimit')
+                        }
+                      />
+                      <RuleItem
+                        label={tRule('redeemActivationCoins')}
+                        value={
+                          coinRule.redeemActivationCoins != null
+                            ? formatNumber(coinRule.redeemActivationCoins)
+                            : tRule('noLimit')
+                        }
+                      />
+                    </dl>
+                    <p className="mt-3 border-t border-brand/10 pt-3 text-[11px] leading-relaxed text-foreground/50">
+                      {t('ruleReadOnly')}
+                    </p>
+                  </>
                 ) : null}
               </div>
             </section>
@@ -609,6 +600,16 @@ function AdminCardsPage() {
       />
 
       <Toast message={toast} onClose={() => setToast(null)} />
+    </div>
+  );
+}
+
+/** Read-only label/value pair in the coin rule summary. */
+function RuleItem({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-[11px] font-medium text-foreground/55">{label}</dt>
+      <dd className="text-sm font-semibold text-foreground/85">{value}</dd>
     </div>
   );
 }

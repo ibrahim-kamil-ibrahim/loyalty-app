@@ -18,15 +18,22 @@ Two independent transports:
 
 ## 1. Backend (VPS) — one of the credential styles
 
-Provider selection (`backend/src/push/push.module.ts`), in order:
+Provider selection (`createPushProvider()` in
+`backend/src/push/push.provider.factory.ts`, wired by `push.module.ts`), in
+order:
 
 1. `FCM_SERVICE_ACCOUNT_JSON` — the service-account JSON as a **single-line
-   string** (preferred with `docker-compose.prod.yml`, which passes it through).
+   string** (preferred with `docker-compose.vps.yml`, which passes it through).
 2. `GOOGLE_APPLICATION_CREDENTIALS` — path to the JSON file (works in code;
-   the prod compose file does not pass it — see option B below).
+   the compose file does not pass it — see option B below).
 3. `FCM_PROJECT_ID` alone — workload identity / emulator only.
 
 With none of them the console provider is used and nothing is delivered.
+Present-but-unusable credentials (malformed JSON, missing `project_id` /
+`client_email` / `private_key`) also fall back to the console provider with an
+error log instead of failing every send at runtime — the JSON itself is never
+logged. Selection and dead-token handling are covered by
+`push.provider.factory.spec.ts` and `firebase-push.provider.spec.ts`.
 
 ### Option A (recommended): JSON string in `.env.prod`
 
@@ -48,14 +55,14 @@ rm -f ~/Downloads/service-account.json
 chmod 600 .env.prod
 
 # 4. Recreate only the backend container with the new env.
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d backend
+docker compose -f docker-compose.vps.yml --env-file .env.prod up -d backend
 ```
 
 `.env.prod` is git-ignored (`.env.*` rule) — the JSON never enters the repo.
 
 ### Option B: mounted secret file (optional)
 
-Only if you prefer a file over an inline JSON string. `docker-compose.prod.yml`
+Only if you prefer a file over an inline JSON string. `docker-compose.vps.yml`
 does not mount one today, so add both lines to the `backend` service:
 
 ```yaml
@@ -74,14 +81,14 @@ cd /opt/loyalty
 mkdir -p deploy/secrets
 # move the downloaded JSON into deploy/secrets/fcm-service-account.json
 chmod 600 deploy/secrets/fcm-service-account.json
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d backend
+docker compose -f docker-compose.vps.yml --env-file .env.prod up -d backend
 ```
 
 ### Verify
 
 ```bash
 cd /opt/loyalty
-docker compose -f docker-compose.prod.yml logs --tail 100 backend | grep -i 'push\|firebase'
+docker compose -f docker-compose.vps.yml logs --tail 100 backend | grep -i 'push\|firebase'
 ```
 
 - Misconfigured → you will see `[dev push] … (console provider).` lines.
@@ -121,6 +128,30 @@ push is strictly opt-in per build. On sign-in the app requests permission,
 fetches the registration token and registers it via
 `POST /api/v1/notifications/devices`; it unregisters on logout.
 
+### Message handling (all three app states)
+
+`PushHost` (`mobile/lib/features/push/push_host.dart`), mounted once by
+`MaterialApp.router(builder: …)` in `app.dart`, wires everything:
+
+- **Foreground** — `onMessage` shows an in-app banner (title + body) that
+  auto-dismisses after 6 s; tapping it opens `/notifications`.
+- **Background** — the system tray shows the message (FCM default display);
+  `onMessageOpenedApp` opens `/notifications` when the user taps it.
+- **Terminated** — `main()` initializes Firebase before `runApp` (only when
+  the dart-defines are present), so `getInitialMessage()` can read the launch
+  message and open `/notifications`.
+- **Channel** — background/terminated notifications post to the
+  `loyalty_updates` channel (`PushService.channelId`, kept in sync with
+  `ANDROID_NOTIFICATION_CHANNEL_ID` in the backend). `MainActivity` creates it
+  over the `loyalty/push` method channel with a name from the en/am/om ARB
+  files, following the in-app language.
+- **Token refresh** — `onTokenRefresh` re-registers the new token, but only
+  while a session exists (otherwise the call would bounce off the auth guard).
+
+All Firebase calls go through the `MessagingFacade` seam, so
+`mobile/test/push_test.dart` covers registration, permission denial, failure
+paths, all three states, the banner and token refresh without Firebase.
+
 ## 3. SMS fallback stays on
 
 - `PushService.notifyUsers` mirrors every event to SMS **before** FCM, so a
@@ -137,4 +168,5 @@ fetches the registration token and registers it via
 - [ ] Android app registered in Firebase under `et.loyalty.loyalty`
 - [ ] Release APK/AAB built with all four `FCM_*` dart-defines
 - [ ] Phone receives a push after earning coins (and a row exists in `device_tokens`)
+- [ ] Foreground banner appears in-app; tapping a tray notification opens `/notifications`
 - [ ] SMS mirror still behaves (enabled only for the authorized test recipient)

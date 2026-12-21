@@ -23,6 +23,13 @@ const DEAD_TOKEN_CODES = new Set([
 ]);
 
 /**
+ * Android notification channel the app creates at startup (keep in sync with
+ * `PushService.channelId` in the mobile app). Background/terminated display
+ * posts to this channel instead of the SDK's unnamed fallback.
+ */
+export const ANDROID_NOTIFICATION_CHANNEL_ID = 'loyalty_updates';
+
+/**
  * Firebase Cloud Messaging transport.
  *
  * Credentials, in order of preference:
@@ -72,6 +79,7 @@ export class FirebasePushProvider implements PushProvider {
           token: message.token,
           notification: { title: message.title, body: message.body },
           data: message.data,
+          android: { notification: { channelId: ANDROID_NOTIFICATION_CHANNEL_ID } },
         })),
       );
 

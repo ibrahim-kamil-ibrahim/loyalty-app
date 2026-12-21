@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'core/storage/prefs.dart';
+import 'features/push/push_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,6 +13,9 @@ Future<void> main() async {
   // status/navigation bars instead of leaving a white system strip at the
   // bottom of the screen.
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Initialize Firebase before runApp (when push is configured) so a
+  // terminated-state notification tap can be read as the launch message.
+  await PushService.initialize();
   final prefs = await SharedPreferences.getInstance();
 
   runApp(

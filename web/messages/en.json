@@ -528,6 +528,8 @@
       "bonusMultiplier": "Base multiplier",
       "expiryDays": "Coin expiry (days)",
       "dailyLimit": "Daily limit per customer",
+      "joinBonusCoins": "Welcome bonus on join (coins)",
+      "joinBonusHint": "Auto-awarded once when a customer joins (0 = none).",
       "active": "Active",
       "save": "Save rule",
       "saved": "Coin rule saved.",

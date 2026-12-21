@@ -18,4 +18,5 @@ abstract final class PrefKeys {
   static const consentVersion = 'consent.version';
   static const namePromptDismissed = 'profile.name_prompt_dismissed';
   static const themeMode = 'app.theme_mode';
+  static const appLockBiometric = 'security.app_lock_biometric';
 }

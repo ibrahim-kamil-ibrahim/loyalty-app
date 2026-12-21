@@ -86,6 +86,17 @@ export class CreateCoinRuleInput {
   @Max(MAX_REDEEM_ACTIVATION_COINS)
   redeemActivationCoins?: number | null;
 
+  @ApiPropertyOptional({
+    type: Number,
+    example: 10,
+    description: `Welcome coins automatically awarded when a client joins for the first time (0 = none).`,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_COINS_PER_TRANSACTION)
+  joinBonusCoins?: number;
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()

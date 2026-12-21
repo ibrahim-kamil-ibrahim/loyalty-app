@@ -18,6 +18,7 @@ export type CoinRule = {
   maxCoinsPerTransaction: number | null;
   maxWalletBalance: number | null;
   redeemActivationCoins: number | null;
+  joinBonusCoins: number;
   active: boolean;
   createdAt: string;
 };
@@ -152,6 +153,7 @@ export type CoinRuleLimitsInput = {
   maxCoinsPerTransaction?: number | null;
   maxWalletBalance?: number | null;
   redeemActivationCoins?: number | null;
+  joinBonusCoins?: number;
 };
 
 export function createCoinRule(

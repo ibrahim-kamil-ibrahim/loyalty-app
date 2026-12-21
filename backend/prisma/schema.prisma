@@ -232,7 +232,8 @@ model CoinRule {
   maxWalletBalance        Int?     @map("max_wallet_balance") // cap on wallet balance at this business
   // NULL = no redeem-activation threshold.
   redeemActivationCoins   Int?     @map("redeem_activation_coins") // wallet locked for redeeming until balance reaches this (sticky)
-  active                Boolean  @default(true)
+  joinBonusCoins          Int      @default(0) @map("join_bonus_coins") // auto-awarded once on first client join (0 = none)
+  active                  Boolean  @default(true)
   createdAt             DateTime @default(now()) @map("created_at")
 
   // One rule row per business; edit it in place (versioning comes later).

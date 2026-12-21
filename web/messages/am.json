@@ -528,6 +528,8 @@
       "bonusMultiplier": "መሰረታዊ ብዜት",
       "expiryDays": "የኮይን ማለቂያ (ቀናት)",
       "dailyLimit": "የቀን ገደብ ለደንበኛ",
+      "joinBonusCoins": "ሲቀላቀሉ የሚሰጥ የእንኳን ደህና መጡ ኮይን",
+      "joinBonusHint": "ደንበኛ ለመጀመሪያ ጊዜ ሲቀላቀል በራስ-ሰር ይሰጣል (0 = የለም)።",
       "active": "ንቁ",
       "save": "ህጉን አስቀምጥ",
       "saved": "የኮይን ህጉ ተቀምጧል።",

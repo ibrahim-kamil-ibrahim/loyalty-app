@@ -21,6 +21,7 @@ dependencies:
   go_router: ^18.2.0
   image_picker: ^1.1.2
   intl: any
+  local_auth: ^3.0.4
   mobile_scanner: ^7.5.0
   qr_flutter: ^4.1.0
   screen_brightness: ^2.1.12

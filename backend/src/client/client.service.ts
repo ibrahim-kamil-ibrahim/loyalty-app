@@ -68,13 +68,41 @@ export class ClientService {
       throw apiError(422, 'BUSINESS_NOT_ACTIVE', 'This business is not accepting members.');
     }
 
-    // Joining = owning a wallet row for that business (balance starts at 0).
-    const wallet = await this.prisma.coinWallet.upsert({
-      where: {
-        customerId_businessId: { customerId: user.sub, businessId },
-      },
-      create: { customerId: user.sub, businessId, balance: 0 },
-      update: {},
+    const { wallet, bonusAwarded } = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: user.sub, businessId } },
+      });
+      if (existing) {
+        return { wallet: existing, bonusAwarded: 0 };
+      }
+
+      const rule = await tx.coinRule.findUnique({
+        where: { businessId },
+        select: { active: true, joinBonusCoins: true, redeemActivationCoins: true },
+      });
+      const bonus = rule?.active && rule.joinBonusCoins > 0 ? rule.joinBonusCoins : 0;
+      const now = new Date();
+      const activatedAt =
+        rule?.redeemActivationCoins != null && bonus >= rule.redeemActivationCoins ? now : null;
+
+      const created = await tx.coinWallet.create({
+        data: { customerId: user.sub, businessId, balance: bonus, activatedAt },
+      });
+
+      if (bonus > 0) {
+        await tx.transaction.create({
+          data: {
+            type: 'ADJUST',
+            customerId: user.sub,
+            businessId,
+            coins: bonus,
+            referenceId: 'JOIN_BONUS',
+            idempotencyKey: `JOIN_BONUS:${user.sub}`,
+          },
+        });
+      }
+
+      return { wallet: created, bonusAwarded: bonus };
     });
 
     this.audit.record({
@@ -82,7 +110,10 @@ export class ClientService {
       action: 'client.joined_business',
       entity: 'business',
       entityId: businessId,
-      metadata: { walletCreatedAt: wallet.createdAt.toISOString() },
+      metadata: {
+        walletCreatedAt: wallet.createdAt.toISOString(),
+        joinBonusCoins: bonusAwarded,
+      },
     });
 
     return {

@@ -15,6 +15,7 @@ import '../../../l10n/generated/app_localizations.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/application/locale_controller.dart';
 import '../../auth/domain/app_user.dart';
+import '../../security/app_lock_controller.dart';
 
 /// Account, editable profile (name, email, bio, picture), language, sign-out and deletion.
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -654,6 +655,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _SectionTitle(title: l10n.themeSection),
           _ThemeSection(current: ref.watch(themeModeControllerProvider)),
           const SizedBox(height: 20),
+          _SectionTitle(title: l10n.appLockSection),
+          const _AppLockSection(),
+          const SizedBox(height: 20),
           _SectionTitle(title: l10n.profileSettings),
           AppCard(
             padding: EdgeInsets.zero,
@@ -708,6 +712,120 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       'staff' => l10n.profileRoleStaff,
       _ => l10n.profileRoleClient,
     };
+  }
+}
+
+class _AppLockSection extends ConsumerWidget {
+  const _AppLockSection();
+
+  Future<void> _configurePin(BuildContext context, WidgetRef ref, bool enable) async {
+    final l10n = AppLocalizations.of(context);
+    final controller = ref.read(appLockControllerProvider.notifier);
+
+    if (!enable) {
+      await controller.disablePin();
+      return;
+    }
+
+    var pin = '';
+    var confirm = '';
+    String? error;
+
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(l10n.appLockSetPinTitle),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                autofocus: true,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: l10n.appLockPinLabel,
+                  counterText: '',
+                ),
+                onChanged: (v) => pin = v,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: l10n.appLockConfirmPinLabel,
+                  errorText: error,
+                  counterText: '',
+                ),
+                onChanged: (v) => confirm = v,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(l10n.commonCancel),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (pin.length != 4) {
+                  setDialogState(() => error = l10n.appLockPinInvalid);
+                  return;
+                }
+                if (pin != confirm) {
+                  setDialogState(() => error = l10n.appLockPinMismatch);
+                  return;
+                }
+                Navigator.of(dialogContext).pop(pin);
+              },
+              child: Text(l10n.commonContinue),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (chosen != null) {
+      await controller.setPin(chosen);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final lockState = ref.watch(appLockControllerProvider);
+
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          SwitchListTile(
+            secondary: const Icon(Icons.pin_outlined),
+            title: Text(l10n.appLockPinToggle),
+            subtitle: Text(l10n.appLockPinSubtitle),
+            value: lockState.hasPin,
+            onChanged: (value) => _configurePin(context, ref, value),
+          ),
+          if (lockState.hasPin && lockState.biometricAvailable) ...[
+            const Divider(indent: 16, endIndent: 16),
+            SwitchListTile(
+              secondary: const Icon(Icons.fingerprint_rounded),
+              title: Text(l10n.appLockBiometricToggle),
+              subtitle: Text(l10n.appLockBiometricSubtitle),
+              value: lockState.biometricEnabled,
+              onChanged: (value) => ref
+                  .read(appLockControllerProvider.notifier)
+                  .setBiometricEnabled(value),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 

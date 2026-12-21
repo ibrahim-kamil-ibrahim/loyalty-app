@@ -36,6 +36,8 @@ export class CoinRuleResponse {
     nullable: true,
   })
   redeemActivationCoins!: number | null;
+  @ApiProperty({ example: 10, description: 'Welcome coins awarded once on first join (0 = none).' })
+  joinBonusCoins!: number;
   @ApiProperty() active!: boolean;
   @ApiProperty() createdAt!: string;
 }
@@ -51,6 +53,7 @@ export function coinRuleLimitSnapshot(rule: CoinRule) {
     maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
     maxWalletBalance: rule.maxWalletBalance,
     redeemActivationCoins: rule.redeemActivationCoins,
+    joinBonusCoins: rule.joinBonusCoins,
   };
 }
 
@@ -66,6 +69,7 @@ export function toCoinRuleResponse(rule: CoinRule): CoinRuleResponse {
     maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
     maxWalletBalance: rule.maxWalletBalance,
     redeemActivationCoins: rule.redeemActivationCoins,
+    joinBonusCoins: rule.joinBonusCoins,
     active: rule.active,
     createdAt: rule.createdAt.toISOString(),
   };

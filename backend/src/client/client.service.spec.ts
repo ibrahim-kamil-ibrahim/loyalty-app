@@ -131,3 +131,90 @@ describe('ClientService avatar', () => {
     );
   });
 });
+
+describe('ClientService.joinBusiness', () => {
+  it('awards joinBonusCoins once on first join and writes an ADJUST transaction', async () => {
+    const joinedAt = new Date('2026-12-21T12:00:00.000Z');
+    const tx = {
+      coinWallet: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue({
+          customerId: 'client-1',
+          businessId: 'biz-1',
+          balance: 10,
+          createdAt: joinedAt,
+        }),
+      },
+      coinRule: {
+        findUnique: vi.fn().mockResolvedValue({
+          active: true,
+          joinBonusCoins: 10,
+          redeemActivationCoins: null,
+        }),
+      },
+      transaction: { create: vi.fn().mockResolvedValue({ id: 'tx-1' }) },
+    };
+    const joinService = new ClientService(
+      {
+        business: {
+          findUnique: vi
+            .fn()
+            .mockResolvedValue({ id: 'biz-1', name: 'History Hotel', status: 'ACTIVE' }),
+        },
+        $transaction: vi.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
+      } as unknown as PrismaService,
+      { record: auditRecord } as unknown as AuditService,
+    );
+
+    const res = await joinService.joinBusiness(user, 'biz-1');
+
+    expect(res.balance).toBe(10);
+    expect(tx.coinWallet.create).toHaveBeenCalledWith({
+      data: { customerId: 'client-1', businessId: 'biz-1', balance: 10, activatedAt: null },
+    });
+    expect(tx.transaction.create).toHaveBeenCalledWith({
+      data: {
+        type: 'ADJUST',
+        customerId: 'client-1',
+        businessId: 'biz-1',
+        coins: 10,
+        referenceId: 'JOIN_BONUS',
+        idempotencyKey: 'JOIN_BONUS:client-1',
+      },
+    });
+  });
+
+  it('does not award joinBonusCoins again when already joined', async () => {
+    const joinedAt = new Date('2026-12-20T12:00:00.000Z');
+    const tx = {
+      coinWallet: {
+        findUnique: vi.fn().mockResolvedValue({
+          customerId: 'client-1',
+          businessId: 'biz-1',
+          balance: 25,
+          createdAt: joinedAt,
+        }),
+        create: vi.fn(),
+      },
+      coinRule: { findUnique: vi.fn() },
+      transaction: { create: vi.fn() },
+    };
+    const joinService = new ClientService(
+      {
+        business: {
+          findUnique: vi
+            .fn()
+            .mockResolvedValue({ id: 'biz-1', name: 'History Hotel', status: 'ACTIVE' }),
+        },
+        $transaction: vi.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
+      } as unknown as PrismaService,
+      { record: auditRecord } as unknown as AuditService,
+    );
+
+    const res = await joinService.joinBusiness(user, 'biz-1');
+
+    expect(res.balance).toBe(25);
+    expect(tx.coinWallet.create).not.toHaveBeenCalled();
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+  });
+});

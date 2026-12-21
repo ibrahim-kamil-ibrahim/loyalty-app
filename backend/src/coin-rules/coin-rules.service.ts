@@ -88,6 +88,7 @@ export class CoinRulesService {
         ...(input.redeemActivationCoins !== undefined
           ? { redeemActivationCoins: input.redeemActivationCoins }
           : {}),
+        ...(input.joinBonusCoins !== undefined ? { joinBonusCoins: input.joinBonusCoins } : {}),
         ...(input.active !== undefined ? { active: input.active } : {}),
       },
     });

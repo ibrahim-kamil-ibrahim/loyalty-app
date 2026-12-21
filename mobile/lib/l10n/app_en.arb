@@ -467,5 +467,20 @@
         "type": "int"
       }
     }
-  }
+  },
+  "appLockSection": "Security",
+  "appLockTitle": "App Locked",
+  "appLockEnterPin": "Enter your 4-digit PIN to continue.",
+  "appLockWrongPin": "Incorrect PIN. Try again.",
+  "appLockUseBiometric": "Unlock with fingerprint",
+  "appLockBiometricPrompt": "Unlock Loyalty Coin",
+  "appLockPinToggle": "PIN Lock",
+  "appLockPinSubtitle": "Require a 4-digit PIN when reopening the app",
+  "appLockBiometricToggle": "Fingerprint Unlock",
+  "appLockBiometricSubtitle": "Use fingerprint to unlock faster",
+  "appLockSetPinTitle": "Set 4-digit PIN",
+  "appLockPinLabel": "4-digit PIN",
+  "appLockConfirmPinLabel": "Confirm PIN",
+  "appLockPinInvalid": "Enter a 4-digit PIN.",
+  "appLockPinMismatch": "PINs do not match."
 }

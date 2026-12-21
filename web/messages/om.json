@@ -528,6 +528,8 @@
       "bonusMultiplier": "Baay'isa bu'uuraa",
       "expiryDays": "Xumura koo'inii (guyyaa)",
       "dailyLimit": "Daangaa guyyaa maamila tokkoof",
+      "joinBonusCoins": "Koo'inii simannaa yeroo makaman",
+      "joinBonusHint": "Yeroo maamilli jalqaba makamu ofumaan kennama (0 = hin jiru).",
       "active": "Socho'aa",
       "save": "Seera olkaa'i",
       "saved": "Seerri koo'inii olkaa'ame.",

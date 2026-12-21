@@ -1246,6 +1246,7 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
+            joinBonusCoins: number;
             active: boolean;
             createdAt: string;
         };
@@ -1290,6 +1291,7 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
+            joinBonusCoins?: number;
             /** @default true */
             active: boolean;
         };
@@ -1320,6 +1322,7 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
+            joinBonusCoins?: number;
             active?: boolean;
         };
         CreateServiceInput: {

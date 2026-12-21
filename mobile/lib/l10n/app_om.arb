@@ -312,5 +312,20 @@
         "type": "int"
       }
     }
-  }
+  },
+  "appLockSection": "Nageenya",
+  "appLockTitle": "Appiin Cufameera",
+  "appLockEnterPin": "Itti fufuuf PIN diijitii 4 galchi.",
+  "appLockWrongPin": "PIN sirrii miti. Irra deebi'ii yaali.",
+  "appLockUseBiometric": "Quba (Fingerprint)tiin bani",
+  "appLockBiometricPrompt": "Loyalty Coin bani",
+  "appLockPinToggle": "Cufaa PIN",
+  "appLockPinSubtitle": "Yeroo appii deebitee bantu PIN diijitii 4 gaafata",
+  "appLockBiometricToggle": "Qubaan Banuu (Fingerprint)",
+  "appLockBiometricSubtitle": "Saffisaan banuuf quba fayyadami",
+  "appLockSetPinTitle": "PIN diijitii 4 qopheessi",
+  "appLockPinLabel": "PIN diijitii 4",
+  "appLockConfirmPinLabel": "PIN mirkaneessi",
+  "appLockPinInvalid": "PIN diijitii 4 galchi.",
+  "appLockPinMismatch": "PIN lamaan wal hin simne."
 }

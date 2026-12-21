@@ -132,6 +132,7 @@ function CoinRuleForm({
     maxWalletBalance: rule?.maxWalletBalance != null ? String(rule.maxWalletBalance) : '',
     redeemActivationCoins:
       rule?.redeemActivationCoins != null ? String(rule.redeemActivationCoins) : '',
+    joinBonusCoins: String(rule?.joinBonusCoins ?? 0),
     active: rule?.active ?? true,
   });
   const [exampleEtb, setExampleEtb] = useState('250');
@@ -176,6 +177,10 @@ function CoinRuleForm({
     redeemActivationCoins: optionalPositiveInt(form.redeemActivationCoins, MAX_WALLET_BALANCE)
       ? null
       : t('redeemActivationHint'),
+    joinBonusCoins:
+      /^\d+$/.test(form.joinBonusCoins) && Number(form.joinBonusCoins) <= MAX_COINS_PER_TRANSACTION
+        ? null
+        : t('joinBonusHint'),
   };
   const valid = Object.values(errors).every((error) => error === null);
 
@@ -277,6 +282,7 @@ function CoinRuleForm({
       maxWalletBalance: form.maxWalletBalance === '' ? null : Number(form.maxWalletBalance),
       redeemActivationCoins:
         form.redeemActivationCoins === '' ? null : Number(form.redeemActivationCoins),
+      joinBonusCoins: Number(form.joinBonusCoins),
       active: form.active,
     };
 
@@ -396,6 +402,19 @@ function CoinRuleForm({
               placeholder={t('noLimit')}
               value={form.redeemActivationCoins}
               onChange={(event) => setForm({ ...form, redeemActivationCoins: event.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('joinBonusCoins')}
+            hint={t('joinBonusHint')}
+            error={errors.joinBonusCoins}
+            htmlFor="joinBonusCoins"
+          >
+            <Input
+              id="joinBonusCoins"
+              inputMode="numeric"
+              value={form.joinBonusCoins}
+              onChange={(event) => setForm({ ...form, joinBonusCoins: event.target.value })}
             />
           </Field>
         </div>

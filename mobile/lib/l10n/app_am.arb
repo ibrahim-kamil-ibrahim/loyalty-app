@@ -312,5 +312,20 @@
         "type": "int"
       }
     }
-  }
+  },
+  "appLockSection": "ደህንነት",
+  "appLockTitle": "መተግበሪያው ተቆልፏል",
+  "appLockEnterPin": "ለመቀጠል ባለ 4-አሃዝ ፒን ያስገቡ።",
+  "appLockWrongPin": "የተሳሳተ ፒን። እንደገና ይሞክሩ።",
+  "appLockUseBiometric": "በጣት አሻራ ይክፈቱ",
+  "appLockBiometricPrompt": "Loyalty Coinን ይክፈቱ",
+  "appLockPinToggle": "የፒን መቆለፊያ",
+  "appLockPinSubtitle": "መተግበሪያውን ሲከፍቱ ባለ 4-አሃዝ ፒን ይጠይቃል",
+  "appLockBiometricToggle": "በጣት አሻራ መክፈት",
+  "appLockBiometricSubtitle": "በፍጥነት ለመክፈት የጣት አሻራ ይጠቀሙ",
+  "appLockSetPinTitle": "ባለ 4-አሃዝ ፒን ያዘጋጁ",
+  "appLockPinLabel": "ባለ 4-አሃዝ ፒን",
+  "appLockConfirmPinLabel": "ፒን ያረጋግጡ",
+  "appLockPinInvalid": "ባለ 4-አሃዝ ፒን ያስገቡ።",
+  "appLockPinMismatch": "ፒኖቹ አይመሳሰሉም።"
 }

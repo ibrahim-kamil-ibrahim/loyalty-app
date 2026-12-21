@@ -9,6 +9,7 @@ import 'core/theme/app_design.dart';
 import 'core/theme/theme_mode_controller.dart';
 import 'features/auth/application/locale_controller.dart';
 import 'features/push/push_host.dart';
+import 'features/security/app_lock_host.dart';
 import 'l10n/generated/app_localizations.dart';
 
 class LoyaltyApp extends ConsumerWidget {
@@ -57,9 +58,9 @@ class LoyaltyApp extends ConsumerWidget {
           GlobalCupertinoLocalizations.delegate,
         ],
         routerConfig: router,
-        // Wraps the whole app: foreground banner, tap routing and token
-        // refresh for push notifications (no-op when push is not configured).
-        builder: (context, child) => PushHost(child: child),
+        // Wraps the whole app: app lock overlay + foreground banner, tap routing
+        // and token refresh for push notifications.
+        builder: (context, child) => AppLockHost(child: PushHost(child: child)),
       ),
     );
   }

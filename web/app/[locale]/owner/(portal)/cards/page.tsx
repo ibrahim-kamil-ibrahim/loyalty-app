@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import {
   assignOwnerCard,
   listOwnerCards,
+  updateCardAmount,
   updateCardStatus,
   type AssignCardResult,
   type PhysicalCard,
@@ -14,6 +15,7 @@ import { useBusiness } from '@/lib/business/business-provider';
 import { useAction, useApi } from '@/lib/hooks/use-api';
 import { formatDate, formatNumber } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
+import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
 import { PageHeader } from '@/components/admin/page-header';
 import { ErrorBlock, LoadingBlock, EmptyBlock } from '@/components/admin/states';
@@ -43,6 +45,8 @@ function OwnerCardsPage() {
   const [phone, setPhone] = useState('');
   const [amountEtb, setAmountEtb] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [editCard, setEditCard] = useState<PhysicalCard | null>(null);
+  const [editAmount, setEditAmount] = useState('');
 
   const availableCards = (cards.data ?? []).filter((c) => c.status === 'GENERATED');
   const customerList = customers.data?.data ?? [];
@@ -51,6 +55,7 @@ function OwnerCardsPage() {
 
   const assignAction = useAction();
   const toggleAction = useAction();
+  const amountAction = useAction();
 
   function onCustomerChange(value: string): void {
     setSelectedCustomer(value);
@@ -106,6 +111,37 @@ function OwnerCardsPage() {
     }
   }
 
+  function openEditAmount(card: PhysicalCard): void {
+    setEditCard(card);
+    setEditAmount(card.loadedAmountEtb ?? '');
+    amountAction.reset();
+  }
+
+  function closeEditAmount(): void {
+    setEditCard(null);
+    amountAction.reset();
+  }
+
+  async function onSaveAmount(): Promise<void> {
+    if (!editCard) return;
+    const trimmed = editAmount.trim();
+    await amountAction.run(async () => {
+      if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+        throw new Error(t('amountInvalid'));
+      }
+      const result = await updateCardAmount(businessId, editCard.id, trimmed);
+      const delta = result.coinsDelta;
+      setToast(
+        t('amountUpdatedToast', {
+          amount: trimmed,
+          delta: `${delta > 0 ? '+' : ''}${formatNumber(delta)}`,
+        }),
+      );
+      setEditCard(null);
+      cards.reload();
+    });
+  }
+
   const columns: Column<PhysicalCard>[] = [
     {
       key: 'cardCode',
@@ -145,7 +181,16 @@ function OwnerCardsPage() {
       header: t('colAmount'),
       render: (row) =>
         row.loadedAmountEtb !== null ? (
-          <span className="font-medium text-foreground/85">{row.loadedAmountEtb}</span>
+          <span className="flex items-center gap-2">
+            <span className="font-medium text-foreground/85">{row.loadedAmountEtb}</span>
+            <button
+              type="button"
+              className="text-xs font-medium text-brand hover:underline"
+              onClick={() => openEditAmount(row)}
+            >
+              {t('editAmount')}
+            </button>
+          </span>
         ) : (
           '—'
         ),
@@ -286,6 +331,40 @@ function OwnerCardsPage() {
           <DataTable rows={cards.data} columns={columns} rowKey={(r) => r.id} />
         )}
       </section>
+
+      <ConfirmDialog
+        open={editCard !== null}
+        title={t('editAmountTitle')}
+        description={t('editAmountHint', { code: editCard?.cardCode ?? '' })}
+        confirmLabel={t('amountSave')}
+        tone="primary"
+        busy={amountAction.busy}
+        error={amountAction.error}
+        onConfirm={() => void onSaveAmount()}
+        onCancel={closeEditAmount}
+      >
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onSaveAmount();
+          }}
+        >
+          <Field label={t('amountLabel')} hint={t('amountHint')} htmlFor="edit-amount">
+            <Input
+              id="edit-amount"
+              inputMode="decimal"
+              placeholder="500.00"
+              value={editAmount}
+              onChange={(event) => setEditAmount(event.target.value)}
+              autoFocus
+              autoComplete="off"
+              disabled={amountAction.busy}
+              required
+            />
+          </Field>
+        </form>
+      </ConfirmDialog>
 
       <Toast message={toast} onClose={() => setToast(null)} />
     </div>

@@ -35,6 +35,8 @@ import {
   TransferCoinsInput,
   TransferCoinsResponse,
   UpdateAdminCardInput,
+  UpdateCardAmountInput,
+  UpdateCardAmountResponse,
   UpdateCardStatusInput,
   UploadCardDesignResponse,
 } from './dto/cards.dto.js';
@@ -170,6 +172,18 @@ export class CardsController {
     @Body() input: UpdateCardStatusInput,
   ): Promise<PhysicalCardResponse> {
     return this.cards.updateStatus(requireUser(request), businessId, cardId, input);
+  }
+
+  @Patch('businesses/:businessId/cards/:cardId/amount')
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
+  @ApiOkResponse({ type: UpdateCardAmountResponse })
+  updateAmount(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('cardId', ParseUUIDPipe) cardId: string,
+    @Body() input: UpdateCardAmountInput,
+  ): Promise<UpdateCardAmountResponse> {
+    return this.cards.updateAmount(requireUser(request), businessId, cardId, input);
   }
 
   @Post('client/transfers')

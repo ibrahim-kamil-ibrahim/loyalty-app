@@ -107,6 +107,18 @@ export class UpdateCardStatusInput {
   status!: 'ACTIVE' | 'DISABLED';
 }
 
+export class UpdateCardAmountInput {
+  @ApiProperty({
+    description:
+      'New ETB amount loaded on the card. The coin difference is applied to the customer wallet.',
+    example: '450.00',
+  })
+  @Matches(/^\d+(\.\d{1,2})?$/, {
+    message: 'amountEtb must be a non-negative decimal like 0 or 500.00.',
+  })
+  amountEtb!: string;
+}
+
 export class TransferCoinsInput {
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
@@ -191,6 +203,17 @@ export class AssignCardResponse {
 
   @ApiProperty()
   smsStatus!: string;
+}
+
+export class UpdateCardAmountResponse {
+  @ApiProperty({ type: PhysicalCardResponse })
+  card!: PhysicalCardResponse;
+
+  @ApiProperty({
+    description: 'Signed coin change applied to the customer wallet (0 when unchanged).',
+    example: -2,
+  })
+  coinsDelta!: number;
 }
 
 export class TransferCoinsResponse {

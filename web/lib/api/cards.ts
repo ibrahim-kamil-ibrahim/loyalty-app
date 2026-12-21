@@ -143,3 +143,20 @@ export function updateCardStatus(
     body: JSON.stringify({ status }),
   });
 }
+
+export type UpdateCardAmountResult = {
+  card: PhysicalCard;
+  /** Signed coin change applied to the customer wallet (0 when unchanged). */
+  coinsDelta: number;
+};
+
+export function updateCardAmount(
+  businessId: string,
+  cardId: string,
+  amountEtb: string,
+): Promise<UpdateCardAmountResult> {
+  return apiJson<UpdateCardAmountResult>(`/businesses/${businessId}/cards/${cardId}/amount`, {
+    method: 'PATCH',
+    body: JSON.stringify({ amountEtb }),
+  });
+}

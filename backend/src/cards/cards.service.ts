@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { AuditService } from '../audit/audit.service.js';
-import { evaluateEarn } from '../coin-engine/coin-math.js';
+import { AuditService, auditData } from '../audit/audit.service.js';
+import { computeEarnCoins, decimalToScaled, evaluateEarn } from '../coin-engine/coin-math.js';
 import { startOfDayAddis } from '../coin-engine/addis-time.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { apiError } from '../common/api-error.js';
@@ -19,6 +19,8 @@ import type {
   TransferCoinsInput,
   TransferCoinsResponse,
   UpdateAdminCardInput,
+  UpdateCardAmountInput,
+  UpdateCardAmountResponse,
   UpdateCardStatusInput,
 } from './dto/cards.dto.js';
 
@@ -423,6 +425,184 @@ export class CardsService {
     };
   }
 
+  /**
+   * Edit the loaded ETB amount of an assigned card.
+   *
+   * Money rule: amount and wallet must stay consistent, so the coin-rule value
+   * of the difference moves with it — one append-only ADJUST ledger row plus an
+   * in-transaction audit row (never UPDATE/DELETE on transactions). Decreases
+   * are guarded by the wallet balance; all math is exact integer santim.
+   */
+  async updateAmount(
+    actor: AuthUser,
+    businessId: string,
+    cardId: string,
+    input: UpdateCardAmountInput,
+  ): Promise<UpdateCardAmountResponse> {
+    if (actor.role !== Role.SUPER_ADMIN) {
+      await this.tenancy.assertBusinessAccess(actor, businessId);
+    }
+
+    const newAmount = decimalToScaled(input.amountEtb, 2);
+
+    return this.prisma.$transaction(async (tx) => {
+      const card = await tx.physicalCard.findUnique({
+        where: { id: cardId },
+        include: {
+          business: { select: { name: true } },
+          customer: { select: { fullName: true, phone: true } },
+        },
+      });
+      if (!card || card.businessId !== businessId) {
+        throw apiError(
+          HttpStatus.NOT_FOUND,
+          'CARD_NOT_FOUND',
+          'Physical card not found for this business.',
+        );
+      }
+      if (card.assignedAt == null || card.customerId == null) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'CARD_NOT_ASSIGNED',
+          'Only cards connected to a customer have an amount to edit.',
+        );
+      }
+      const customerId = card.customerId;
+      const walletWhere = { customerId_businessId: { customerId, businessId } };
+
+      // Current amount = assign EARN row + every amount adjustment so far.
+      const ledgerRows = await tx.transaction.findMany({
+        where: {
+          businessId,
+          customerId,
+          OR: [
+            { idempotencyKey: `card-assign:${card.id}` },
+            { referenceId: `card-amount-adjust:${card.id}` },
+          ],
+        },
+        select: { amountEtb: true },
+      });
+      const currentAmount = ledgerRows.reduce(
+        (sum, row) =>
+          sum + (row.amountEtb == null ? 0n : decimalToScaled(row.amountEtb.toString(), 2)),
+        0n,
+      );
+
+      const delta = newAmount - currentAmount;
+      if (delta === 0n) {
+        const wallet = await tx.coinWallet.findUnique({
+          where: walletWhere,
+          select: { balance: true },
+        });
+        return {
+          card: toCardResponse(card, wallet?.balance ?? 0, formatSantim(newAmount)),
+          coinsDelta: 0,
+        };
+      }
+
+      const rule = await tx.coinRule.findUnique({
+        where: { businessId },
+        select: {
+          etbPerCoin: true,
+          bonusMultiplier: true,
+          redeemActivationCoins: true,
+          active: true,
+        },
+      });
+      if (!rule || !rule.active) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'COIN_RULE_INACTIVE',
+          'This business does not have an active coin rule.',
+        );
+      }
+
+      // Coin-rule value of the difference: same formula as EARN, but without
+      // purchase caps — a correction must keep amount and balance consistent.
+      const magnitude = delta > 0n ? delta : -delta;
+      const coins = computeEarnCoins(
+        formatSantim(magnitude),
+        rule.etbPerCoin.toString(),
+        rule.bonusMultiplier.toString(),
+      );
+      const coinsDelta = delta > 0n ? coins : -coins;
+
+      const wallet = await tx.coinWallet.findUnique({
+        where: walletWhere,
+        select: { balance: true, activatedAt: true },
+      });
+      if (!wallet) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'WALLET_NOT_FOUND',
+          'This customer has no wallet for this business.',
+        );
+      }
+      if (coinsDelta < 0 && wallet.balance < -coinsDelta) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INSUFFICIENT_BALANCE',
+          `The customer only has ${wallet.balance} coins; removing ${-coinsDelta} would overdraw the wallet.`,
+        );
+      }
+
+      const shouldActivate =
+        coinsDelta > 0 &&
+        wallet.activatedAt == null &&
+        rule.redeemActivationCoins != null &&
+        wallet.balance + coinsDelta >= rule.redeemActivationCoins;
+
+      const updatedWallet =
+        coinsDelta !== 0
+          ? await tx.coinWallet.update({
+              where: walletWhere,
+              data: {
+                balance: { increment: coinsDelta },
+                ...(shouldActivate ? { activatedAt: new Date() } : {}),
+              },
+              select: { balance: true },
+            })
+          : wallet;
+
+      // Append-only adjustment row: the new amount lives in the ledger.
+      await tx.transaction.create({
+        data: {
+          type: TransactionType.ADJUST,
+          customerId,
+          businessId,
+          staffId: actor.sub,
+          amountEtb: new Prisma.Decimal(formatSantim(delta)),
+          coins: coinsDelta,
+          referenceId: `card-amount-adjust:${card.id}`,
+        },
+      });
+
+      // Coin movement: audit inside the transaction so both commit or neither.
+      await tx.auditLog.create({
+        data: auditData({
+          actorId: actor.sub,
+          action: 'card.amount_edited',
+          entity: 'physical_card',
+          entityId: card.id,
+          metadata: {
+            businessId,
+            cardCode: card.cardCode,
+            customerId,
+            previousAmountEtb: formatSantim(currentAmount),
+            amountEtb: formatSantim(newAmount),
+            coinsDelta,
+            walletBalance: updatedWallet.balance,
+          },
+        }),
+      });
+
+      return {
+        card: toCardResponse(card, updatedWallet.balance, formatSantim(newAmount)),
+        coinsDelta,
+      };
+    }, SERIALIZABLE);
+  }
+
   async updateStatus(
     actor: AuthUser,
     businessId: string,
@@ -658,31 +838,52 @@ export class CardsService {
         : [];
     const balanceMap = new Map(wallets.map((w) => [w.customerId, w.balance]));
 
-    // ETB amount loaded at assignment time (ledger row written by assignCard).
+    // Loaded ETB amount: the assign EARN row plus every amount adjustment.
+    // The ledger is append-only — rows are summed per card, never rewritten.
     const assignedIds = cards.filter((c) => c.assignedAt != null).map((c) => c.id);
     const loadRows =
       assignedIds.length > 0
         ? await this.prisma.transaction.findMany({
             where: {
               businessId,
-              type: TransactionType.EARN,
-              idempotencyKey: { in: assignedIds.map((id) => `card-assign:${id}`) },
+              OR: [
+                { idempotencyKey: { in: assignedIds.map((id) => `card-assign:${id}`) } },
+                { referenceId: { in: assignedIds.map((id) => `card-amount-adjust:${id}`) } },
+              ],
             },
-            select: { idempotencyKey: true, amountEtb: true },
+            select: { idempotencyKey: true, referenceId: true, amountEtb: true },
           })
         : [];
-    const loadMap = new Map(
-      loadRows.map((t) => [t.idempotencyKey ?? '', t.amountEtb?.toString() ?? '0']),
-    );
+
+    const amountByCard = new Map<string, bigint>();
+    for (const row of loadRows) {
+      const cardId = row.idempotencyKey?.startsWith('card-assign:')
+        ? row.idempotencyKey.slice('card-assign:'.length)
+        : row.referenceId?.startsWith('card-amount-adjust:')
+          ? row.referenceId.slice('card-amount-adjust:'.length)
+          : null;
+      if (!cardId) continue;
+      const santim = row.amountEtb == null ? 0n : decimalToScaled(row.amountEtb.toString(), 2);
+      amountByCard.set(cardId, (amountByCard.get(cardId) ?? 0n) + santim);
+    }
 
     return cards.map((c) =>
       toCardResponse(
         c,
         c.customerId ? (balanceMap.get(c.customerId) ?? 0) : null,
-        c.assignedAt ? (loadMap.get(`card-assign:${c.id}`) ?? '0') : null,
+        c.assignedAt ? formatSantim(amountByCard.get(c.id) ?? 0n) : null,
       ),
     );
   }
+}
+
+/** Format integer santim (1 ETB = 100 santim) as a 2-decimal ETB string. */
+function formatSantim(value: bigint): string {
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const whole = abs / 100n;
+  const frac = (abs % 100n).toString().padStart(2, '0');
+  return `${negative ? '-' : ''}${whole}.${frac}`;
 }
 
 function toCardResponse(

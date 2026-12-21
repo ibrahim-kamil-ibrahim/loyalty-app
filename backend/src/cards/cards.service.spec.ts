@@ -7,6 +7,94 @@ const adminActor: AuthUser = { sub: 'admin-1', role: Role.SUPER_ADMIN };
 const ownerActor: AuthUser = { sub: 'owner-1', role: Role.OWNER };
 const clientActor: AuthUser = { sub: 'client-1', role: Role.CLIENT };
 
+const assignedCardRow = {
+  id: 'card-1',
+  businessId: 'biz-1',
+  cardCode: 'LC-1111-2222',
+  qrToken: 'LCARD:x',
+  designTemplate: 'navy-gold',
+  frontImageUrl: null,
+  backImageUrl: null,
+  status: 'ACTIVE',
+  customerId: 'cust-1',
+  assignedAt: new Date('2026-12-01T10:00:00Z'),
+  createdAt: new Date('2026-11-30T10:00:00Z'),
+  business: { name: 'History Hotel' },
+  customer: { fullName: 'Aden', phone: '+251912345678' },
+};
+
+type AdjustRow = {
+  type: string;
+  customerId: string;
+  businessId: string;
+  staffId: string;
+  amountEtb: { toNumber(): number };
+  coins: number;
+  referenceId: string;
+};
+
+type AuditRow = {
+  action: string;
+  entityId: string | null;
+  metadata: Record<string, unknown>;
+};
+
+/** In-memory transaction client double for updateAmount tests. */
+function amountTx(options: {
+  card?: Record<string, unknown>;
+  ledger?: Array<{ amountEtb: { toString(): string } }>;
+  rule?: Record<string, unknown> | null;
+  wallet?: { balance: number; activatedAt: Date | null } | null;
+  walletAfter?: { balance: number };
+}) {
+  const adjustRows: AdjustRow[] = [];
+  const auditRows: AuditRow[] = [];
+  const tx = {
+    physicalCard: {
+      findUnique: vi.fn().mockResolvedValue(options.card ?? assignedCardRow),
+    },
+    transaction: {
+      findMany: vi
+        .fn()
+        .mockResolvedValue(options.ledger ?? [{ amountEtb: { toString: () => '500.00' } }]),
+      create: vi.fn().mockImplementation(async ({ data }: { data: AdjustRow }) => {
+        adjustRows.push(data);
+        return {};
+      }),
+    },
+    coinRule: {
+      findUnique: vi.fn().mockResolvedValue(
+        options.rule === undefined
+          ? {
+              etbPerCoin: { toString: () => '50' },
+              bonusMultiplier: { toString: () => '1' },
+              redeemActivationCoins: 100,
+              active: true,
+            }
+          : options.rule,
+      ),
+    },
+    coinWallet: {
+      findUnique: vi.fn().mockResolvedValue(
+        options.wallet === undefined
+          ? { balance: 50, activatedAt: new Date('2026-12-01T10:00:00Z') }
+          : options.wallet,
+      ),
+      update: vi.fn().mockResolvedValue(options.walletAfter ?? { balance: 48 }),
+    },
+    auditLog: {
+      create: vi.fn().mockImplementation(async ({ data }: { data: AuditRow }) => {
+        auditRows.push(data);
+        return {};
+      }),
+    },
+  };
+  const prisma = {
+    $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+  };
+  return { tx, prisma, adjustRows, auditRows };
+}
+
 describe('CardsService', () => {
   it('generateBatch creates the requested number of cards for a business', async () => {
     const createdRows: Array<{ id: string; businessId: string; cardCode: string; qrToken: string }> =
@@ -237,9 +325,112 @@ describe('CardsService', () => {
     expect(prisma.transaction.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          idempotencyKey: { in: ['card-assign:card-1'] },
+          OR: [
+            { idempotencyKey: { in: ['card-assign:card-1'] } },
+            { referenceId: { in: ['card-amount-adjust:card-1'] } },
+          ],
         }),
       }),
     );
+  });
+
+  it('updateAmount decreases the amount, moves coins and appends an ADJUST row', async () => {
+    const { tx, prisma, adjustRows, auditRows } = amountTx({});
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    const result = await service.updateAmount(ownerActor, 'biz-1', 'card-1', { amountEtb: '400' });
+
+    expect(result.coinsDelta).toBe(-2);
+    expect(result.card.loadedAmountEtb).toBe('400.00');
+    expect(result.card.walletBalance).toBe(48);
+    // The 100 ETB difference at 50 ETB/coin moves exactly 2 coins down.
+    expect(tx.coinWallet.update).toHaveBeenCalledWith({
+      where: { customerId_businessId: { customerId: 'cust-1', businessId: 'biz-1' } },
+      data: { balance: { increment: -2 } },
+      select: { balance: true },
+    });
+    // One append-only ADJUST row — never an UPDATE/DELETE on transactions.
+    expect(adjustRows).toHaveLength(1);
+    expect(adjustRows[0]).toMatchObject({
+      type: 'ADJUST',
+      customerId: 'cust-1',
+      businessId: 'biz-1',
+      staffId: 'owner-1',
+      coins: -2,
+      referenceId: 'card-amount-adjust:card-1',
+    });
+    expect(adjustRows[0].amountEtb.toNumber()).toBe(-100);
+    // Audit row committed inside the same transaction.
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]).toMatchObject({ action: 'card.amount_edited', entityId: 'card-1' });
+  });
+
+  it('updateAmount increase adds coins and activates the wallet at the threshold', async () => {
+    const { tx, prisma, adjustRows } = amountTx({
+      rule: {
+        etbPerCoin: { toString: () => '50' },
+        bonusMultiplier: { toString: () => '1' },
+        redeemActivationCoins: 10,
+        active: true,
+      },
+      wallet: { balance: 8, activatedAt: null },
+      walletAfter: { balance: 10 },
+    });
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    const result = await service.updateAmount(ownerActor, 'biz-1', 'card-1', { amountEtb: '600' });
+
+    expect(result.coinsDelta).toBe(2);
+    expect(result.card.walletBalance).toBe(10);
+    // 8 + 2 reaches redeemActivationCoins (10), so the wallet activates.
+    expect(tx.coinWallet.update).toHaveBeenCalledWith({
+      where: { customerId_businessId: { customerId: 'cust-1', businessId: 'biz-1' } },
+      data: { balance: { increment: 2 }, activatedAt: expect.any(Date) },
+      select: { balance: true },
+    });
+    expect(adjustRows[0].amountEtb.toNumber()).toBe(100);
+  });
+
+  it('updateAmount rejects a decrease that would overdraw the wallet', async () => {
+    const { tx, prisma } = amountTx({ wallet: { balance: 1, activatedAt: new Date() } });
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    await expect(
+      service.updateAmount(ownerActor, 'biz-1', 'card-1', { amountEtb: '400' }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(tx.transaction.create).not.toHaveBeenCalled();
+    expect(tx.coinWallet.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('updateAmount refuses cards that were never connected to a customer', async () => {
+    const { tx, prisma } = amountTx({
+      card: { ...assignedCardRow, customerId: null, assignedAt: null },
+    });
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    await expect(
+      service.updateAmount(ownerActor, 'biz-1', 'card-1', { amountEtb: '400' }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(tx.transaction.findMany).not.toHaveBeenCalled();
+  });
+
+  it('updateAmount with the same amount is a no-op', async () => {
+    const { tx, prisma, adjustRows } = amountTx({});
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, {} as never);
+
+    const result = await service.updateAmount(ownerActor, 'biz-1', 'card-1', { amountEtb: '500' });
+
+    expect(result.coinsDelta).toBe(0);
+    expect(result.card.loadedAmountEtb).toBe('500.00');
+    expect(result.card.walletBalance).toBe(50);
+    expect(adjustRows).toHaveLength(0);
+    expect(tx.coinWallet.update).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 });

@@ -14,7 +14,6 @@ import {
   OwnersIcon,
   ReportsIcon,
   SettingsIcon,
-  SubscriptionsIcon,
 } from './icons';
 
 type NavItem = {
@@ -30,7 +29,6 @@ const NAV: NavItem[] = [
   { href: '/admin/cards', key: 'cards', Icon: CardsIcon },
   { href: '/admin/owners', key: 'owners', Icon: OwnersIcon },
   { href: '/admin/customers', key: 'customers', Icon: CustomersIcon },
-  { href: '/admin/subscriptions', key: 'subscriptions', Icon: SubscriptionsIcon },
   { href: '/admin/fraud', key: 'fraud', Icon: FraudIcon },
   { href: '/admin/broadcast', key: 'broadcast', Icon: BroadcastIcon },
   { href: '/admin/reports', key: 'reports', Icon: ReportsIcon },

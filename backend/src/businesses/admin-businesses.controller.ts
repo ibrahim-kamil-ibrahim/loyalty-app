@@ -67,7 +67,7 @@ export class AdminBusinessesController {
   @Roles(Role.SUPER_ADMIN)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({
-    description: 'Business deleted. Refused when coins or transactions exist.',
+    description: 'Business deleted along with its transactions and related records.',
   })
   adminRemove(
     @Req() request: AuthenticatedRequest,

@@ -118,8 +118,8 @@ export class BusinessesService {
   }
 
   /**
-   * Super admin deletes a business. Refused once coins or redemptions exist:
-   * the ledger is append-only, so such a business must be suspended instead.
+   * Super admin deletes a business along with its redemptions, transactions,
+   * wallets, and other business-scoped records.
    */
   async adminRemove(admin: AuthUser, businessId: string): Promise<void> {
     const business = await this.prisma.business.findUnique({
@@ -128,35 +128,28 @@ export class BusinessesService {
     });
     if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
 
-    const [wallets, transactions, redemptions] = await Promise.all([
-      this.prisma.coinWallet.count({ where: { businessId } }),
-      this.prisma.transaction.count({ where: { businessId } }),
-      this.prisma.redemption.count({ where: { businessId } }),
-    ]);
-    if (wallets + transactions + redemptions > 0) {
-      throw apiError(
-        409,
-        'BUSINESS_HAS_HISTORY',
-        'This business has coins or transactions. Suspend it instead.',
-      );
-    }
-
-    try {
-      await this.prisma.business.delete({ where: { id: businessId } });
-    } catch {
-      throw apiError(
-        409,
-        'BUSINESS_IN_USE',
-        'This business still has linked records and cannot be deleted. Suspend it instead.',
-      );
-    }
+    const { deletedRedemptions, deletedTransactions } = await this.prisma.$transaction(
+      async (tx) => {
+        const redemptions = await tx.redemption.deleteMany({ where: { businessId } });
+        const transactions = await tx.transaction.deleteMany({ where: { businessId } });
+        await tx.business.delete({ where: { id: businessId } });
+        return {
+          deletedRedemptions: redemptions.count,
+          deletedTransactions: transactions.count,
+        };
+      },
+    );
 
     this.audit.record({
       actorId: admin.sub,
       action: 'business.deleted',
       entity: 'business',
       entityId: businessId,
-      metadata: { name: business.name },
+      metadata: {
+        name: business.name,
+        deletedTransactions,
+        deletedRedemptions,
+      },
     });
   }
 

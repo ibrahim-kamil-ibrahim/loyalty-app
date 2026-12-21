@@ -139,7 +139,7 @@
       "updated": "Daldalli sirreeffame.",
       "delete": "Haqi",
       "deleteTitle": "Daldala kana haquu?",
-      "deleteBody": "{name} guutummaatti ni haqama. Daldalli koo'inii ykn daldala qabu haqamuu hin danda'u.",
+      "deleteBody": "{name} fi koo'iniin, daldalli (transactions), fi fayyadamni isaa hundi guutummaatti ni haqamu.",
       "deleted": "Daldalli haqame."
     },
     "customers": {

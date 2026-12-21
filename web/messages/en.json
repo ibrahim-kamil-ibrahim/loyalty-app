@@ -139,7 +139,7 @@
       "updated": "Business updated.",
       "delete": "Delete",
       "deleteTitle": "Delete this business?",
-      "deleteBody": "{name} will be removed permanently. Businesses with coins or transactions cannot be deleted.",
+      "deleteBody": "{name} and all of its coins, transactions, and redemptions will be removed permanently.",
       "deleted": "Business deleted."
     },
     "customers": {

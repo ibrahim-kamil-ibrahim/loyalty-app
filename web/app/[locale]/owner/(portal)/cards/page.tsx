@@ -9,6 +9,7 @@ import {
   type AssignCardResult,
   type PhysicalCard,
 } from '@/lib/api/cards';
+import { listBusinessCustomers } from '@/lib/api/owner';
 import { useBusiness } from '@/lib/business/business-provider';
 import { useAction, useApi } from '@/lib/hooks/use-api';
 import { formatDate, formatNumber } from '@/lib/utils';
@@ -17,8 +18,10 @@ import { DataTable, type Column } from '@/components/admin/data-table';
 import { PageHeader } from '@/components/admin/page-header';
 import { ErrorBlock, LoadingBlock, EmptyBlock } from '@/components/admin/states';
 import { Toast } from '@/components/admin/toast';
-import { Alert, Button, Field, Input, Spinner } from '@/components/admin/ui';
+import { Alert, Button, Field, Input, Select, Spinner } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
+
+const NEW_CUSTOMER_VALUE = '__NEW__';
 
 export default function Page() {
   return (
@@ -32,15 +35,36 @@ function OwnerCardsPage() {
   const t = useTranslations('owner.cards');
   const { businessId } = useBusiness();
   const cards = useApi(() => listOwnerCards(businessId), businessId);
+  const customers = useApi(() => listBusinessCustomers(businessId, { limit: 100 }), businessId);
 
   const [cardCode, setCardCode] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [amountEtb, setAmountEtb] = useState('');
   const [toast, setToast] = useState<string | null>(null);
 
+  const availableCards = (cards.data ?? []).filter((c) => c.status === 'GENERATED');
+  const customerList = customers.data?.data ?? [];
+  const isNewCustomer =
+    selectedCustomer === NEW_CUSTOMER_VALUE || (!customers.loading && customerList.length === 0);
+
   const assignAction = useAction();
   const toggleAction = useAction();
+
+  function onCustomerChange(value: string): void {
+    setSelectedCustomer(value);
+    if (!value || value === NEW_CUSTOMER_VALUE) {
+      setFullName('');
+      setPhone('');
+      return;
+    }
+    const found = customerList.find((w) => w.customer.id === value);
+    if (found) {
+      setFullName(found.customer.displayName?.trim() || found.customer.phone);
+      setPhone(found.customer.phone);
+    }
+  }
 
   async function onAssign(e: FormEvent): Promise<void> {
     e.preventDefault();
@@ -62,10 +86,12 @@ function OwnerCardsPage() {
         }),
       );
       setCardCode('');
+      setSelectedCustomer('');
       setFullName('');
       setPhone('');
       setAmountEtb('');
       cards.reload();
+      customers.reload();
     }
   }
 
@@ -153,32 +179,68 @@ function OwnerCardsPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={t('cardIdLabel')} hint={t('cardIdHint')} htmlFor="assign-card-id">
-            <Input
+            <Select
               id="assign-card-id"
-              placeholder="LC-A1B2-C3D4"
               value={cardCode}
               onChange={(e) => setCardCode(e.target.value)}
+              disabled={availableCards.length === 0}
               required
-            />
+            >
+              <option value="">
+                {availableCards.length === 0 ? t('noAvailableCards') : t('selectCardPlaceholder')}
+              </option>
+              {availableCards.map((card) => (
+                <option key={card.id} value={card.cardCode}>
+                  {card.cardCode}
+                </option>
+              ))}
+            </Select>
           </Field>
-          <Field label={t('fullNameLabel')} htmlFor="assign-name">
-            <Input
-              id="assign-name"
-              placeholder={t('fullNamePlaceholder')}
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              required
-            />
-          </Field>
-          <Field label={t('phoneLabel')} hint={t('phoneHint')} htmlFor="assign-phone">
-            <Input
-              id="assign-phone"
-              placeholder="+2519..."
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              required
-            />
-          </Field>
+
+          {customerList.length > 0 ? (
+            <Field label={t('customerLabel')} htmlFor="assign-customer">
+              <Select
+                id="assign-customer"
+                value={selectedCustomer}
+                onChange={(e) => onCustomerChange(e.target.value)}
+                required={!isNewCustomer}
+              >
+                <option value="">{t('selectCustomerPlaceholder')}</option>
+                {customerList.map((wallet) => (
+                  <option key={wallet.customer.id} value={wallet.customer.id}>
+                    {wallet.customer.displayName
+                      ? `${wallet.customer.displayName} (${wallet.customer.phone})`
+                      : wallet.customer.phone}
+                  </option>
+                ))}
+                <option value={NEW_CUSTOMER_VALUE}>{t('addNewCustomerOption')}</option>
+              </Select>
+            </Field>
+          ) : null}
+
+          {isNewCustomer ? (
+            <>
+              <Field label={t('fullNameLabel')} htmlFor="assign-name">
+                <Input
+                  id="assign-name"
+                  placeholder={t('fullNamePlaceholder')}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label={t('phoneLabel')} hint={t('phoneHint')} htmlFor="assign-phone">
+                <Input
+                  id="assign-phone"
+                  placeholder="+2519..."
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  required
+                />
+              </Field>
+            </>
+          ) : null}
+
           <Field label={t('amountLabel')} hint={t('amountHint')} htmlFor="assign-amount">
             <Input
               id="assign-amount"
@@ -192,7 +254,7 @@ function OwnerCardsPage() {
         </div>
 
         <div className="flex justify-end">
-          <Button type="submit" disabled={assignAction.busy}>
+          <Button type="submit" disabled={assignAction.busy || availableCards.length === 0}>
             {assignAction.busy ? <Spinner /> : null}
             {t('assignButton')}
           </Button>

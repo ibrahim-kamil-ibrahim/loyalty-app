@@ -157,13 +157,6 @@ export class CardsService {
     if (!existing || existing.businessId !== businessId) {
       throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found.');
     }
-    if (existing.customerId && existing.status === 'ACTIVE') {
-      throw apiError(
-        HttpStatus.CONFLICT,
-        'CARD_ACTIVE_CANNOT_DELETE',
-        'Disable an active customer card before deleting it.',
-      );
-    }
 
     await this.prisma.physicalCard.delete({ where: { id: cardId } });
 
@@ -180,10 +173,7 @@ export class CardsService {
 
   async deleteAllAdminCards(actor: AuthUser, businessId: string): Promise<DeleteCardsResponse> {
     const result = await this.prisma.physicalCard.deleteMany({
-      where: {
-        businessId,
-        customerId: null,
-      },
+      where: { businessId },
     });
 
     this.audit.record({

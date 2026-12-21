@@ -240,7 +240,7 @@ describe('CardsService', () => {
     );
   });
 
-  it('deleteAdminCard blocks active customer cards and deleteAllAdminCards deletes unassigned only', async () => {
+  it('deleteAdminCard deletes active customer cards and deleteAllAdminCards deletes all business cards', async () => {
     const prisma = {
       physicalCard: {
         findUnique: vi.fn().mockResolvedValue({
@@ -249,20 +249,21 @@ describe('CardsService', () => {
           status: 'ACTIVE',
           customerId: 'cust-1',
         }),
+        delete: vi.fn().mockResolvedValue({ id: 'card-1' }),
         deleteMany: vi.fn().mockResolvedValue({ count: 5 }),
       },
     };
     const audit = { record: vi.fn() };
     const service = new CardsService(prisma as never, {} as never, audit as never, {} as never);
 
-    await expect(service.deleteAdminCard(adminActor, 'biz-1', 'card-1')).rejects.toMatchObject({
-      status: 409,
-    });
+    const deletedOne = await service.deleteAdminCard(adminActor, 'biz-1', 'card-1');
+    expect(deletedOne.deletedCount).toBe(1);
+    expect(prisma.physicalCard.delete).toHaveBeenCalledWith({ where: { id: 'card-1' } });
 
     const deletedAll = await service.deleteAllAdminCards(adminActor, 'biz-1');
     expect(deletedAll.deletedCount).toBe(5);
     expect(prisma.physicalCard.deleteMany).toHaveBeenCalledWith({
-      where: { businessId: 'biz-1', customerId: null },
+      where: { businessId: 'biz-1' },
     });
   });
 

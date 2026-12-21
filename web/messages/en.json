@@ -374,9 +374,9 @@
       "deleteOneTitle": "Delete Card",
       "deleteOneBody": "Are you sure you want to delete card {code}? This cannot be undone.",
       "deletedOneToast": "Card deleted.",
-      "deleteAllTitle": "Delete All Unassigned Cards",
-      "deleteAllBody": "This will delete all unassigned cards for this business. Active customer cards are kept.",
-      "deletedAllToast": "Deleted {count} unassigned cards."
+      "deleteAllTitle": "Delete All Cards",
+      "deleteAllBody": "This will delete all cards for this business, including assigned cards. This cannot be undone.",
+      "deletedAllToast": "Deleted {count} cards."
     }
   },
   "common": {

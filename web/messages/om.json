@@ -374,9 +374,9 @@
       "deleteOneTitle": "Kaardii Haqi",
       "deleteOneBody": "Kaardii {code} haquu barbaaddaa? Deebisuun hin danda'amu.",
       "deletedOneToast": "Kaardiin haqameera.",
-      "deleteAllTitle": "Kaardiiwwan Hin Kennamne Hunda Haqi",
-      "deleteAllBody": "Kaardiiwwan dhaabbata kanaaf hin kennamne hundi ni haqamu. Kaardii maamilaa hojirra jiran hin tuqaman.",
-      "deletedAllToast": "Kaardiin hin kennamne {count} haqameera."
+      "deleteAllTitle": "Kaardiiwwan Hunda Haqi",
+      "deleteAllBody": "Kaardiiwwan dhaabbata kanaa hundi, kan maamilatti kennaman dabalatee, ni haqamu. Deebisuun hin danda'amu.",
+      "deletedAllToast": "Kaardiin {count} haqameera."
     }
   },
   "common": {

@@ -214,7 +214,7 @@ function AdminCardsPage() {
     });
     if (ok) {
       if (deleteTarget === 'ALL') {
-        setCards((prev) => prev.filter((c) => c.customerId !== null));
+        setCards([]);
         setToast(t('deletedAllToast', { count: deletedCount }));
       } else {
         setCards((prev) => prev.filter((c) => c.id !== deleteTarget.id));
@@ -497,7 +497,6 @@ function AdminCardsPage() {
                       <Button
                         size="sm"
                         variant="danger"
-                        disabled={card.customerId !== null && card.status === 'ACTIVE'}
                         onClick={() => {
                           deleteAction.reset();
                           setDeleteTarget(card);

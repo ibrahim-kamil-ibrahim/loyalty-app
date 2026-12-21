@@ -374,9 +374,9 @@
       "deleteOneTitle": "ካርድ ሰርዝ",
       "deleteOneBody": "ካርድ {code}ን መሰረዝ ይፈልጋሉ? ይህን መመለስ አይቻልም።",
       "deletedOneToast": "ካርዱ ተሰርዟል።",
-      "deleteAllTitle": "ያልተሰጡ ካርዶችን በሙሉ ሰርዝ",
-      "deleteAllBody": "ለዚህ ንግድ ቤት ያልተሰጡ ካርዶች በሙሉ ይሰረዛሉ። ንቁ የደንበኛ ካርዶች አይነኩም።",
-      "deletedAllToast": "{count} ያልተሰጡ ካርዶች ተሰርዘዋል።"
+      "deleteAllTitle": "ሁሉንም ካርዶች ሰርዝ",
+      "deleteAllBody": "ለዚህ ንግድ ቤት ያሉ ካርዶች በሙሉ (የተሰጡ ካርዶችን ጨምሮ) ይሰረዛሉ። ይህን መመለስ አይቻልም።",
+      "deletedAllToast": "{count} ካርዶች ተሰርዘዋል።"
     }
   },
   "common": {

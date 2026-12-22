@@ -85,6 +85,8 @@ export class AuthService {
 
     const now = new Date();
     let user = await this.prisma.user.findUnique({ where: { phone } });
+    let claimedExistingCoins: number | undefined;
+    let claimedBusinessesCount: number | undefined;
 
     if (!user) {
       if (acceptedTerms !== true) {
@@ -157,6 +159,23 @@ export class AuthService {
         entityId: user.id,
         metadata: { method: 'otp', createdByBusinessId: user.createdByBusinessId },
       });
+
+      const existingWallets = await this.prisma.coinWallet.findMany({
+        where: { customerId: user.id },
+        select: { balance: true },
+      });
+      claimedBusinessesCount = existingWallets.length;
+      claimedExistingCoins = existingWallets.reduce((sum, w) => sum + w.balance, 0);
+
+      if (claimedExistingCoins > 0) {
+        await this.prisma.notification.create({
+          data: {
+            userId: user.id,
+            title: 'Welcome! You already have coins',
+            body: `Your account is now active with ${claimedExistingCoins} coins waiting across ${claimedBusinessesCount} business(es).`,
+          },
+        });
+      }
     } else if (!user.phoneVerifiedAt) {
       user = await this.prisma.user.update({
         where: { id: user.id },
@@ -172,7 +191,14 @@ export class AuthService {
       metadata: { method: 'otp', role: user.role },
     });
 
-    return this.issue(user);
+    const tokens = await this.issue(user);
+    if (claimedExistingCoins !== undefined) {
+      tokens.claimedExistingCoins = claimedExistingCoins;
+    }
+    if (claimedBusinessesCount !== undefined) {
+      tokens.claimedBusinessesCount = claimedBusinessesCount;
+    }
+    return tokens;
   }
 
   /** Phone (mobile) or email (web) + password sign-in, for every role. */

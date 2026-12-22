@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:loyalty/core/network/api_exception.dart';
 import 'package:loyalty/core/storage/prefs.dart';
 import 'package:loyalty/features/auth/application/auth_controller.dart';
+import 'package:loyalty/features/auth/data/auth_api.dart';
 import 'package:loyalty/features/auth/domain/app_user.dart';
 import 'package:loyalty/features/auth/presentation/login_screen.dart';
 import 'package:loyalty/features/home/presentation/home_screen.dart';
@@ -37,7 +38,7 @@ class _FakeAuthController extends AuthController {
   }
 
   @override
-  Future<AppUser> verifyOtp({
+  Future<AuthSession> verifyOtp({
     required String phone,
     required String code,
     required bool acceptedTerms,
@@ -55,7 +56,11 @@ class _FakeAuthController extends AuthController {
       fullName: null,
     );
     state = AsyncData(created);
-    return created;
+    return AuthSession(
+      accessToken: 'fake-access',
+      refreshToken: 'fake-refresh',
+      user: created,
+    );
   }
 
   @override

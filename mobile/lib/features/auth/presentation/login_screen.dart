@@ -125,7 +125,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final language = Localizations.localeOf(context).languageCode.toUpperCase();
 
     try {
-      await ref
+      final session = await ref
           .read(authControllerProvider.notifier)
           .verifyOtp(
             phone: phone,
@@ -133,6 +133,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             acceptedTerms: true,
             language: language,
           );
+      if (mounted && session.claimedExistingCoins > 0) {
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final lang = Localizations.localeOf(context).languageCode;
+        final msg = lang == 'om'
+            ? 'Baga nagaan dhufte! Duraanuu koo\'inii ${session.claimedExistingCoins} qabda.'
+            : lang == 'am'
+            ? 'እንኳን ደህና መጡ! ቀድሞውኑ ${session.claimedExistingCoins} ኮይን አለዎት።'
+            : 'Welcome! You already have ${session.claimedExistingCoins} coins waiting in your wallet.';
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
     } on ApiException catch (error) {
       if (mounted) {
         setState(() {

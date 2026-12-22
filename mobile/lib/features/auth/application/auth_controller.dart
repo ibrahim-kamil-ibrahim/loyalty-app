@@ -7,6 +7,7 @@ import '../../../core/network/auth_events.dart';
 import '../../../core/session/session_manager.dart';
 import '../../../core/storage/prefs.dart';
 import '../../push/push_service.dart';
+import '../data/auth_api.dart';
 import '../data/auth_repository.dart';
 import '../domain/app_user.dart';
 
@@ -47,7 +48,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
   Future<void> requestOtp(String phone) =>
       ref.read(authRepositoryProvider).requestOtp(phone);
 
-  Future<AppUser> verifyOtp({
+  Future<AuthSession> verifyOtp({
     required String phone,
     required String code,
     required bool acceptedTerms,
@@ -64,7 +65,7 @@ class AuthController extends AsyncNotifier<AppUser?> {
         .save(access: session.accessToken, refresh: session.refreshToken);
     state = AsyncData(session.user);
     unawaited(PushService.register(ref));
-    return session.user;
+    return session;
   }
 
   Future<AppUser> updateProfile({

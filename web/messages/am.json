@@ -727,7 +727,18 @@
       "sortOldest": "ቀድሞ የተቀላቀሉ",
       "sortHighestBalance": "ከፍተኛ ቀሪ ሂሳብ",
       "sortLowestBalance": "ዝቅተኛ ቀሪ ሂሳብ",
-      "sortNameAsc": "ስም (A–Z)"
+      "sortNameAsc": "ስም (A–Z)",
+      "addButton": "ደንበኛ ጨምር",
+      "addTitle": "ያለ OTP ደንበኛ ይመዝግቡ",
+      "addSubtitle": "ደንበኛን በስልክ ቁጥር አስቀድመው ይመዝግቡ። በመተግበሪያው በOTP ሲገቡ መለያቸው እና ኮይናቸው በራስ-ሰር ይገናኛል።",
+      "addPhoneHint": "የኢትዮጵያ ሞባይል (09... ወይም +2519...)",
+      "addFullNameLabel": "ሙሉ ስም (አማራጭ)",
+      "addFullNamePlaceholder": "አበበ ቢቂላ",
+      "addInitialCoinsLabel": "መነሻ ኮይኖች (አማራጭ)",
+      "addInitialCoinsHint": "ከንግዱ የመቀላቀያ ጉርሻ በተጨማሪ ይታከላል።",
+      "addCoinsInvalid": "መነሻ ኮይኖች 0 ወይም ከዚያ በላይ መሆን አለባቸው።",
+      "addSubmit": "ደንበኛ መዝግብ",
+      "addSuccessToast": "ደንበኛው ተመዝግቧል ({code}) — {coins} ኮይን።"
     },
     "transactions": {
       "title": "ግብይቶች",

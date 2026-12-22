@@ -727,7 +727,18 @@
       "sortOldest": "Duraa jalqaba",
       "sortHighestBalance": "Haftee guddaa",
       "sortLowestBalance": "Haftee xiqqaa",
-      "sortNameAsc": "Maqaa (A–Z)"
+      "sortNameAsc": "Maqaa (A–Z)",
+      "addButton": "Maamila dabali",
+      "addTitle": "OTP malee maamila galmeessi",
+      "addSubtitle": "Lakkoofsa bilbilaatiin maamila galmeessi. Yeroo app irratti OTP dhaan seenan herregaa fi koo'iniin duraan jiru isaaniif dhufa.",
+      "addPhoneHint": "Mobaayila Itoophiyaa (09... ykn +2519...)",
+      "addFullNameLabel": "Maqaa guutuu (filannoo)",
+      "addFullNamePlaceholder": "Abebe Bikila",
+      "addInitialCoinsLabel": "Koo'inii jalqabaa (filannoo)",
+      "addInitialCoinsHint": "Join bonus daldalaa irratti dabalama.",
+      "addCoinsInvalid": "Koo'iniin jalqabaa 0 ykn isaa ol ta'uu qaba.",
+      "addSubmit": "Maamila galmeessi",
+      "addSuccessToast": "Maamilli galmaa'eera ({code}) — koo'inii {coins}."
     },
     "transactions": {
       "title": "Daldala",

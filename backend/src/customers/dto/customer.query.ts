@@ -5,9 +5,11 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   Length,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -133,6 +135,34 @@ export class CustomerWalletResponse {
     description: 'Redeem-activation wallet state (Phase 1: visible + manually settable).',
   })
   wallet!: CustomerWalletState;
+}
+
+/** POST /businesses/:businessId/customers */
+export class AddCustomerInput {
+  @ApiProperty({ example: '0911223344', description: 'Ethiopian mobile number (OTP not required).' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(32)
+  phone!: string;
+
+  @ApiPropertyOptional({ example: 'Abebe Bikila' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: 0, minimum: 0, maximum: 100000 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100000)
+  initialCoins?: number;
+
+  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM'], default: 'EN' })
+  @IsOptional()
+  @IsIn(['EN', 'AM', 'OM'])
+  language?: Language;
 }
 
 /** POST /businesses/:businessId/customers/:customerId/activate-wallet */

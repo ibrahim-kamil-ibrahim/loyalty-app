@@ -1,13 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
 import type { AuthUser } from '../common/auth.types.js';
+import { allocateCustomerCode } from '../common/customer-code.js';
 import { decodeCursor, encodeCursor, pageSize, type Page } from '../common/pagination.js';
-import { maskPhone } from '../common/phone.js';
+import { maskPhone, normalizeEthiopianPhone } from '../common/phone.js';
+import { Role } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { SmsService } from '../sms/sms.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import type {
   ActivateWalletInput,
+  AddCustomerInput,
   CustomerQuery,
   CustomerWalletResponse,
   CustomerWalletState,
@@ -25,7 +29,212 @@ export class CustomersService {
     private readonly prisma: PrismaService,
     private readonly tenancy: TenancyService,
     private readonly audit: AuditService,
+    private readonly sms: SmsService,
   ) {}
+
+  async addCustomer(
+    user: AuthUser,
+    businessId: string,
+    input: AddCustomerInput,
+  ): Promise<CustomerWalletResponse> {
+    await this.tenancy.assertBusinessAccess(user, businessId);
+
+    const phone = normalizeEthiopianPhone(input.phone);
+    if (!/^\+251[79]\d{8}$/.test(phone)) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_PHONE',
+        'Use a valid Ethiopian phone number (e.g. 0911223344 or +251911223344).',
+      );
+    }
+
+    const fullName = input.fullName?.trim() || null;
+    const initialCoins = input.initialCoins ?? 0;
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const business = await tx.business.findUnique({
+        where: { id: businessId },
+        select: { id: true, name: true },
+      });
+      if (!business) {
+        throw apiError(HttpStatus.NOT_FOUND, 'BUSINESS_NOT_FOUND', 'Business not found.');
+      }
+
+      let customer = await tx.user.findUnique({
+        where: { phone },
+        select: {
+          id: true,
+          phone: true,
+          fullName: true,
+          email: true,
+          language: true,
+          claimedAt: true,
+          smsOptOut: true,
+          role: true,
+        },
+      });
+
+      if (!customer) {
+        customer = await tx.user.create({
+          data: {
+            phone,
+            fullName,
+            role: Role.CLIENT,
+            language: input.language ?? 'EN',
+            createdByBusinessId: businessId,
+            createdByUserId: user.sub,
+          },
+          select: {
+            id: true,
+            phone: true,
+            fullName: true,
+            email: true,
+            language: true,
+            claimedAt: true,
+            smsOptOut: true,
+            role: true,
+          },
+        });
+      } else if (!customer.fullName && fullName) {
+        customer = await tx.user.update({
+          where: { id: customer.id },
+          data: { fullName },
+          select: {
+            id: true,
+            phone: true,
+            fullName: true,
+            email: true,
+            language: true,
+            claimedAt: true,
+            smsOptOut: true,
+            role: true,
+          },
+        });
+      }
+
+      const existingWallet = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: customer.id, businessId } },
+        select: { customerId: true },
+      });
+      if (existingWallet) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'CUSTOMER_ALREADY_JOINED',
+          'This customer is already registered with your business.',
+        );
+      }
+
+      const rule = await tx.coinRule.findUnique({
+        where: { businessId },
+        select: { active: true, joinBonusCoins: true, redeemActivationCoins: true },
+      });
+      const bonus = rule?.active && rule.joinBonusCoins > 0 ? rule.joinBonusCoins : 0;
+      const startingBalance = bonus + initialCoins;
+      const now = new Date();
+      const threshold = rule?.redeemActivationCoins ?? null;
+      const activatedAt = threshold == null || startingBalance >= threshold ? now : null;
+      const customerCode = await allocateCustomerCode(tx, businessId);
+
+      const wallet = await tx.coinWallet.create({
+        data: {
+          customerId: customer.id,
+          businessId,
+          balance: startingBalance,
+          customerCode,
+          activatedAt,
+        },
+      });
+
+      if (bonus > 0) {
+        await tx.transaction.create({
+          data: {
+            type: 'ADJUST',
+            customerId: customer.id,
+            businessId,
+            staffId: user.sub,
+            coins: bonus,
+            referenceId: 'join-bonus',
+            idempotencyKey: `join-bonus:${customer.id}`,
+          },
+        });
+      }
+
+      if (initialCoins > 0) {
+        await tx.transaction.create({
+          data: {
+            type: 'ADJUST',
+            customerId: customer.id,
+            businessId,
+            staffId: user.sub,
+            coins: initialCoins,
+            referenceId: 'owner-add-customer',
+            idempotencyKey: `owner-add:${customer.id}`,
+          },
+        });
+      }
+
+      await tx.notification.create({
+        data: {
+          userId: customer.id,
+          title: `Welcome to ${business.name}`,
+          body:
+            startingBalance > 0
+              ? `Your Customer ID is ${customerCode} with ${startingBalance} coins waiting in your wallet.`
+              : `Your Customer ID at ${business.name} is ${customerCode}.`,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: user.sub,
+          action: 'customer.owner_added',
+          entity: 'coin_wallet',
+          entityId: `${businessId}:${customer.id}`,
+          metadata: {
+            businessId,
+            customerId: customer.id,
+            customerCode,
+            joinBonusCoins: bonus,
+            initialCoins,
+            startingBalance,
+          },
+        },
+      });
+
+      return {
+        businessName: business.name,
+        smsOptOut: customer.smsOptOut,
+        response: {
+          customer: {
+            id: customer.id,
+            phone: customer.phone,
+            fullName: customer.fullName,
+            displayName: customer.fullName ?? maskPhone(customer.phone),
+            email: customer.email,
+            language: customer.language,
+            claimed: customer.claimedAt != null,
+            smsOptOut: customer.smsOptOut,
+          },
+          balance: wallet.balance,
+          customerCode: wallet.customerCode ?? null,
+          joinedAt: wallet.createdAt.toISOString(),
+          wallet: buildWalletState(wallet, threshold),
+        } satisfies CustomerWalletResponse,
+      };
+    });
+
+    if (!result.smsOptOut) {
+      const code = result.response.customerCode ?? '';
+      const coins = result.response.balance;
+      const msg =
+        coins > 0
+          ? `${result.businessName}: Welcome! Your Customer ID is ${code} with ${coins} coins waiting. Sign up on the app with this phone number to view your coins.`
+          : `${result.businessName}: Welcome! Your Customer ID is ${code}. Sign up on the app with this phone number anytime.`;
+      await this.sms.sendSMS(phone, msg).catch(() => {});
+    }
+
+    return result.response;
+  }
 
   async list(
     user: AuthUser,

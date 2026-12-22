@@ -727,7 +727,18 @@
       "sortOldest": "Oldest joined",
       "sortHighestBalance": "Highest balance",
       "sortLowestBalance": "Lowest balance",
-      "sortNameAsc": "Name (A–Z)"
+      "sortNameAsc": "Name (A–Z)",
+      "addButton": "Add customer",
+      "addTitle": "Add customer without OTP",
+      "addSubtitle": "Pre-register a customer by phone. When they sign up on the app with OTP, their account and coins are claimed automatically.",
+      "addPhoneHint": "Ethiopian mobile (09... or +2519...)",
+      "addFullNameLabel": "Full name (optional)",
+      "addFullNamePlaceholder": "Abebe Bikila",
+      "addInitialCoinsLabel": "Initial coins (optional)",
+      "addInitialCoinsHint": "Added on top of any active business join bonus.",
+      "addCoinsInvalid": "Initial coins must be 0 or greater.",
+      "addSubmit": "Register customer",
+      "addSuccessToast": "Customer added ({code}) with {coins} coins."
     },
     "transactions": {
       "title": "Transactions",

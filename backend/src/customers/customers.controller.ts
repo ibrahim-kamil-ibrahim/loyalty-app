@@ -5,7 +5,12 @@ import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import { CustomersService } from './customers.service.js';
-import { ActivateWalletInput, CustomerQuery, SmsOptOutInput } from './dto/customer.query.js';
+import {
+  ActivateWalletInput,
+  AddCustomerInput,
+  CustomerQuery,
+  SmsOptOutInput,
+} from './dto/customer.query.js';
 
 /** Owner: who has joined the business, with their balance. */
 @ApiTags('customers')
@@ -22,6 +27,17 @@ export class CustomersController {
     @Query() query: CustomerQuery,
   ) {
     return this.customers.list(requireUser(request), businessId, query);
+  }
+
+  @Post()
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Pre-registers a customer by phone number without OTP.' })
+  addCustomer(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: AddCustomerInput,
+  ) {
+    return this.customers.addCustomer(requireUser(request), businessId, input);
   }
 
   @Get('analytics')

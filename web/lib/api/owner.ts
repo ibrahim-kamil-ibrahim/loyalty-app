@@ -428,6 +428,30 @@ export function listBusinessCustomers(
   });
 }
 
+export async function addBusinessCustomer(
+  businessId: string,
+  input: {
+    phone: string;
+    fullName?: string;
+    initialCoins?: number;
+    language?: 'EN' | 'AM' | 'OM';
+  },
+): Promise<CustomerWallet> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/businesses/${businessId}/customers`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as CustomerWallet;
+  });
+}
+
 export function getBusinessCustomerAnalytics(businessId: string): Promise<CustomerAnalytics> {
   return withReauth(async () => {
     const token = getAccessToken();

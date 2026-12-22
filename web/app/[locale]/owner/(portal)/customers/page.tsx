@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   activateCustomerWallet,
+  addBusinessCustomer,
   getBusinessCustomerAnalytics,
   listBusinessCustomers,
   listBusinessTransactions,
@@ -22,7 +23,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { EmptyBlock } from '@/components/admin/states';
 import { Toast } from '@/components/admin/toast';
-import { Button, Field, Input, Select } from '@/components/admin/ui';
+import { Alert, Button, Field, Input, Select, Spinner } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
 
 export default function Page() {
@@ -90,8 +91,46 @@ function CustomersPage() {
   const [selected, setSelected] = useState<CustomerWallet | null>(null);
   const [activateOpen, setActivateOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
+  const [addPhone, setAddPhone] = useState('');
+  const [addFullName, setAddFullName] = useState('');
+  const [addInitialCoins, setAddInitialCoins] = useState('0');
+  const [addLanguage, setAddLanguage] = useState<'EN' | 'OM' | 'AM'>('EN');
   const [toast, setToast] = useState<string | null>(null);
   const action = useAction();
+  const addAction = useAction();
+
+  async function onAddCustomer(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    const coins = addInitialCoins.trim() === '' ? 0 : Math.floor(Number(addInitialCoins));
+    let created: CustomerWallet | null = null;
+    const ok = await addAction.run(async () => {
+      if (!Number.isFinite(coins) || coins < 0) {
+        throw new Error(t('addCoinsInvalid'));
+      }
+      created = await addBusinessCustomer(businessId, {
+        phone: addPhone.trim(),
+        fullName: addFullName.trim() || undefined,
+        initialCoins: coins,
+        language: addLanguage,
+      });
+    });
+    if (ok && created) {
+      const added: CustomerWallet = created;
+      setAddOpen(false);
+      setAddPhone('');
+      setAddFullName('');
+      setAddInitialCoins('0');
+      setToast(
+        t('addSuccessToast', {
+          code: added.customerCode ?? '',
+          coins: formatNumber(added.balance),
+        }),
+      );
+      paged.reload();
+      analytics.reload();
+    }
+  }
 
   async function onActivate(): Promise<void> {
     if (!selected || reason.trim().length < 3) return;
@@ -250,7 +289,20 @@ function CustomersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t('title')} subtitle={t('subtitle')} />
+      <PageHeader
+        title={t('title')}
+        subtitle={t('subtitle')}
+        actions={
+          <Button
+            onClick={() => {
+              addAction.reset();
+              setAddOpen(true);
+            }}
+          >
+            {t('addButton')}
+          </Button>
+        }
+      />
 
       {/* Customer Analysis */}
       <section className="flex flex-col gap-4">
@@ -655,6 +707,69 @@ function CustomersPage() {
           />
         </Field>
       </ConfirmDialog>
+
+      <Drawer
+        open={addOpen}
+        title={t('addTitle')}
+        subtitle={t('addSubtitle')}
+        onClose={() => setAddOpen(false)}
+      >
+        <form onSubmit={onAddCustomer} className="flex flex-col gap-4">
+          {addAction.error ? <Alert tone="error">{addAction.error}</Alert> : null}
+
+          <Field label={t('phone')} hint={t('addPhoneHint')} htmlFor="add-cust-phone">
+            <Input
+              id="add-cust-phone"
+              placeholder="0911223344"
+              value={addPhone}
+              onChange={(e) => setAddPhone(e.target.value)}
+              required
+            />
+          </Field>
+
+          <Field label={t('addFullNameLabel')} htmlFor="add-cust-name">
+            <Input
+              id="add-cust-name"
+              placeholder={t('addFullNamePlaceholder')}
+              value={addFullName}
+              onChange={(e) => setAddFullName(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('addInitialCoinsLabel')} hint={t('addInitialCoinsHint')} htmlFor="add-cust-coins">
+            <Input
+              id="add-cust-coins"
+              type="number"
+              min={0}
+              max={100000}
+              value={addInitialCoins}
+              onChange={(e) => setAddInitialCoins(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('language')} htmlFor="add-cust-lang">
+            <Select
+              id="add-cust-lang"
+              value={addLanguage}
+              onChange={(e) => setAddLanguage(e.target.value as 'EN' | 'OM' | 'AM')}
+            >
+              <option value="EN">{languageLabel('EN')}</option>
+              <option value="OM">{languageLabel('OM')}</option>
+              <option value="AM">{languageLabel('AM')}</option>
+            </Select>
+          </Field>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setAddOpen(false)}>
+              {tCommon('cancel')}
+            </Button>
+            <Button type="submit" disabled={addAction.busy}>
+              {addAction.busy ? <Spinner /> : null}
+              {t('addSubmit')}
+            </Button>
+          </div>
+        </form>
+      </Drawer>
 
       <Toast message={toast} onClose={() => setToast(null)} />
     </div>

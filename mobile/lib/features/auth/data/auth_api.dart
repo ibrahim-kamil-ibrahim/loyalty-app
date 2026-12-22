@@ -7,11 +7,15 @@ class AuthSession {
     required this.accessToken,
     required this.refreshToken,
     required this.user,
+    this.claimedExistingCoins = 0,
+    this.claimedBusinessesCount = 0,
   });
 
   final String accessToken;
   final String refreshToken;
   final AppUser user;
+  final int claimedExistingCoins;
+  final int claimedBusinessesCount;
 }
 
 class AuthApi {
@@ -31,6 +35,8 @@ class AuthApi {
       accessToken: data['accessToken'] as String,
       refreshToken: data['refreshToken'] as String,
       user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+      claimedExistingCoins: (data['claimedExistingCoins'] as num?)?.toInt() ?? 0,
+      claimedBusinessesCount: (data['claimedBusinessesCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -60,6 +66,8 @@ class AuthApi {
       accessToken: data['accessToken'] as String,
       refreshToken: data['refreshToken'] as String,
       user: AppUser.fromJson(data['user'] as Map<String, dynamic>),
+      claimedExistingCoins: (data['claimedExistingCoins'] as num?)?.toInt() ?? 0,
+      claimedBusinessesCount: (data['claimedBusinessesCount'] as num?)?.toInt() ?? 0,
     );
   }
 

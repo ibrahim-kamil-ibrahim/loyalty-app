@@ -22,6 +22,7 @@ class _FakeStaffRepository extends StaffRepository {
   Future<EarnResult> earn({
     String? clientToken,
     String? phone,
+    String? customerCode,
     required String amountEtb,
     required String idempotencyKey,
   }) async {

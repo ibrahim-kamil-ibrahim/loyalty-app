@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
+import { allocateCustomerCode } from '../common/customer-code.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { pageSize, toPage, decodeCursor, cursorWhere, type Page } from '../common/pagination.js';
 import { toBusinessResponse, type BusinessResponse } from '../businesses/dto/business.response.js';
@@ -85,8 +86,9 @@ export class ClientService {
       const activatedAt =
         rule?.redeemActivationCoins != null && bonus >= rule.redeemActivationCoins ? now : null;
 
+      const customerCode = await allocateCustomerCode(tx, businessId);
       const created = await tx.coinWallet.create({
-        data: { customerId: user.sub, businessId, balance: bonus, activatedAt },
+        data: { customerId: user.sub, businessId, balance: bonus, customerCode, activatedAt },
       });
 
       if (bonus > 0) {
@@ -121,6 +123,7 @@ export class ClientService {
       businessName: business.name,
       businessStatus: business.status,
       balance: wallet.balance,
+      customerCode: wallet.customerCode ?? null,
       joinedAt: wallet.createdAt.toISOString(),
     };
   }
@@ -150,6 +153,7 @@ export class ClientService {
         businessId: row.businessId,
         businessName: row.business.name,
         balance: row.balance,
+        customerCode: row.customerCode ?? null,
         joinedAt: row.createdAt.toISOString(),
         activated,
         threshold,

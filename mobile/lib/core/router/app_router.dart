@@ -106,7 +106,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final extra = state.extra;
           if (extra is EarnTarget) {
-            return EnterAmountScreen(clientToken: extra.clientToken, phone: extra.phone);
+            return EnterAmountScreen(
+              clientToken: extra.clientToken,
+              phone: extra.phone,
+              customerCode: extra.customerCode,
+            );
           }
           if (extra is String) {
             return EnterAmountScreen(clientToken: extra);

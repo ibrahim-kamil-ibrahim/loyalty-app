@@ -55,6 +55,8 @@ export class CustomerWalletResponse {
   @ApiProperty({ type: CustomerSummary }) customer!: CustomerSummary;
   @ApiProperty({ example: 30, description: 'Cached balance for this business.' })
   balance!: number;
+  @ApiPropertyOptional({ nullable: true, example: 'HH-AA001' })
+  customerCode!: string | null;
   @ApiProperty({ description: 'When the customer joined (wallet row created).' })
   joinedAt!: string;
   @ApiProperty({

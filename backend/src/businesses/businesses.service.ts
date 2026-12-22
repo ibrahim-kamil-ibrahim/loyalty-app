@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
+import { normalizeBusinessPrefix } from '../common/customer-code.js';
 import type { AuthUser } from '../common/auth.types.js';
 import {
   cursorWhere,
@@ -71,9 +72,14 @@ export class BusinessesService {
       );
     }
 
-    const { ownerId, ...profile } = input;
+    const { ownerId, customerIdPrefix, ...profile } = input;
     const business = await this.prisma.business.create({
-      data: { ...profile, ownerId, status: 'PENDING' },
+      data: {
+        ...profile,
+        ownerId,
+        customerIdPrefix: normalizeBusinessPrefix(customerIdPrefix, input.name),
+        status: 'PENDING',
+      },
     });
 
     this.audit.record({

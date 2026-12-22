@@ -32,6 +32,13 @@ const pushNotify = vi.fn();
 const smsSend = vi.fn();
 
 const txMock = {
+  business: {
+    update: vi.fn().mockResolvedValue({
+      name: 'History Hotel',
+      customerIdPrefix: 'HH',
+      nextCustomerSeq: 1,
+    }),
+  },
   coinRule: { findUnique: coinRuleFindUnique },
   campaign: { findFirst: campaignFindFirst },
   transaction: { create: txCreate, aggregate: txAggregate },
@@ -124,7 +131,11 @@ describe('EarnService', () => {
 
     expect(walletUpsert).toHaveBeenCalledWith({
       where: { customerId_businessId: { customerId: 'client-1', businessId: 'business-1' } },
-      create: { customerId: 'client-1', businessId: 'business-1', balance: 20 },
+      create: expect.objectContaining({
+        customerId: 'client-1',
+        businessId: 'business-1',
+        balance: 20,
+      }),
       update: { balance: { increment: 20 } },
     });
     expect(txCreate).toHaveBeenCalledWith({

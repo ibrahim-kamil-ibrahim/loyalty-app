@@ -94,6 +94,11 @@ function CustomersPage() {
             <p className="font-semibold text-foreground/90">
               {wallet.customer.displayName || wallet.customer.phone}
             </p>
+            {wallet.customerCode ? (
+              <span className="inline-flex rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900 ring-1 ring-amber-400/40 ring-inset">
+                {wallet.customerCode}
+              </span>
+            ) : null}
             {!wallet.customer.claimed ? (
               <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-300/60 ring-inset">
                 {t('unclaimed')}
@@ -209,6 +214,13 @@ function CustomersPage() {
               <DetailRow label={tCommon('id')}>
                 <code className="text-xs">{selected.customer.id}</code>
               </DetailRow>
+              {selected.customerCode ? (
+                <DetailRow label={t('customerCode')}>
+                  <code className="rounded bg-amber-50 px-2 py-0.5 font-mono text-xs font-semibold text-amber-900">
+                    {selected.customerCode}
+                  </code>
+                </DetailRow>
+              ) : null}
               <DetailRow label={t('phone')}>{selected.customer.phone}</DetailRow>
               <DetailRow label={t('email')}>{selected.customer.email ?? '—'}</DetailRow>
               <DetailRow label={t('appStatus')}>

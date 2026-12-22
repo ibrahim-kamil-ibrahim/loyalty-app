@@ -34,28 +34,46 @@ export class RedemptionConfirmInput {
   idempotencyKey?: string;
 }
 
-/** POST /staff/redemptions/phone-request — send a 6-digit redeem OTP to a phone customer. */
+/** POST /staff/redemptions/phone-request — send a 6-digit redeem OTP to a phone or customerCode customer. */
 export class PhoneRedemptionRequestInput {
-  @ApiProperty({ example: '+251911123456' })
-  @Transform(({ value }) => normalizeEthiopianPhone(value))
+  @ApiPropertyOptional({ example: '+251911123456' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' && value.trim() ? normalizeEthiopianPhone(value) : undefined))
   @Matches(/^\+251[1-9]\d{8}$/, {
     message: 'phone must be an Ethiopian number, e.g. +251911234567 or 0911234567',
   })
-  phone!: string;
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'HH-AA001', description: 'Per-business customer ID' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[A-Z]{2}-[A-Z]{2}\d{3}$/, {
+    message: 'customerCode must match e.g. HH-AA001',
+  })
+  customerCode?: string;
 
   @ApiProperty({ example: '3f0b9a52-6f0e-4b7a-9a1e-2c8d5e4f7b11' })
   @IsUUID()
   serviceId!: string;
 }
 
-/** POST /staff/redemptions/phone-confirm — verify OTP and debit coins for a phone customer. */
+/** POST /staff/redemptions/phone-confirm — verify OTP and debit coins for a phone or customerCode customer. */
 export class PhoneRedemptionConfirmInput {
-  @ApiProperty({ example: '+251911123456' })
-  @Transform(({ value }) => normalizeEthiopianPhone(value))
+  @ApiPropertyOptional({ example: '+251911123456' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' && value.trim() ? normalizeEthiopianPhone(value) : undefined))
   @Matches(/^\+251[1-9]\d{8}$/, {
     message: 'phone must be an Ethiopian number, e.g. +251911234567 or 0911234567',
   })
-  phone!: string;
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'HH-AA001', description: 'Per-business customer ID' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[A-Z]{2}-[A-Z]{2}\d{3}$/, {
+    message: 'customerCode must match e.g. HH-AA001',
+  })
+  customerCode?: string;
 
   @ApiProperty({ example: '3f0b9a52-6f0e-4b7a-9a1e-2c8d5e4f7b11' })
   @IsUUID()

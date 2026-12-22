@@ -5,6 +5,7 @@ import { computeEarnCoins, decimalToScaled, evaluateEarn } from '../coin-engine/
 import { startOfDayAddis } from '../coin-engine/addis-time.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { apiError } from '../common/api-error.js';
+import { allocateCustomerCode } from '../common/customer-code.js';
 import { normalizeEthiopianPhone } from '../common/phone.js';
 import { Prisma, Role, TransactionType } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -320,12 +321,17 @@ export class CardsService {
       const shouldActivate =
         rule?.redeemActivationCoins == null || balanceAfter >= rule.redeemActivationCoins;
 
+      const customerCode = existingWallet
+        ? undefined
+        : await allocateCustomerCode(tx, businessId);
+
       const wallet = await tx.coinWallet.upsert({
         where: { customerId_businessId: { customerId: customer.id, businessId } },
         create: {
           customerId: customer.id,
           businessId,
           balance: coinsLoaded,
+          customerCode,
           activatedAt: shouldActivate ? now : null,
         },
         update: {
@@ -724,12 +730,20 @@ export class CardsService {
       }
 
       const now = new Date();
+      const existingRecipientWallet = await tx.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: recipient.id, businessId: business.id } },
+        select: { customerId: true },
+      });
+      const recipientCode = existingRecipientWallet
+        ? undefined
+        : await allocateCustomerCode(tx, business.id);
       await tx.coinWallet.upsert({
         where: { customerId_businessId: { customerId: recipient.id, businessId: business.id } },
         create: {
           customerId: recipient.id,
           businessId: business.id,
           balance: input.coins,
+          customerCode: recipientCode,
           activatedAt: rule?.redeemActivationCoins == null ? now : null,
         },
         update: { balance: { increment: input.coins } },

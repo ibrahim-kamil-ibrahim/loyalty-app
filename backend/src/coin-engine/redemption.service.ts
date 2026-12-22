@@ -436,18 +436,20 @@ export class RedemptionService {
     const binding = await requireStaffBinding(this.prisma, user);
     if (!this.otp) throw new Error('OtpService is not configured.');
 
+    if (!input.phone && !input.customerCode) {
+      throw apiError(400, 'VALIDATION_ERROR', 'Provide either phone or customerCode.');
+    }
+
     const [service, customer] = await Promise.all([
       this.prisma.service.findFirst({
         where: { id: input.serviceId, businessId: binding.businessId, status: 'ACTIVE' },
       }),
-      this.prisma.user.findUnique({
-        where: { phone: input.phone },
-        select: { id: true, role: true, status: true },
-      }),
+      this.resolveCustomerForRedeem(binding.businessId, input),
     ]);
 
+    const phone = customer?.phone ?? input.phone;
     if (!service) throw apiError(404, 'SERVICE_NOT_FOUND', 'Service not found.');
-    if (!customer || customer.role !== 'CLIENT') {
+    if (!customer || customer.role !== 'CLIENT' || !phone) {
       throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
     }
     if (customer.status !== 'ACTIVE') {
@@ -500,7 +502,7 @@ export class RedemptionService {
       throw apiError(422, 'SERVICE_OUT_OF_STOCK', 'This service is out of stock.');
     }
 
-    await this.otp.requestRedeemOtp(input.phone);
+    await this.otp.requestRedeemOtp(phone);
 
     await this.prisma.auditLog.create({
       data: auditData({
@@ -511,7 +513,7 @@ export class RedemptionService {
         metadata: {
           businessId: binding.businessId,
           customerId: customer.id,
-          phone: maskPhone(input.phone),
+          phone: maskPhone(phone),
         },
       }),
     });
@@ -549,25 +551,27 @@ export class RedemptionService {
       }
     }
 
+    if (!input.phone && !input.customerCode) {
+      throw apiError(400, 'VALIDATION_ERROR', 'Provide either phone or customerCode.');
+    }
+
     const [service, customer] = await Promise.all([
       this.prisma.service.findFirst({
         where: { id: input.serviceId, businessId: binding.businessId, status: 'ACTIVE' },
       }),
-      this.prisma.user.findUnique({
-        where: { phone: input.phone },
-        select: { id: true, role: true, status: true, smsOptOut: true, claimedAt: true },
-      }),
+      this.resolveCustomerForRedeem(binding.businessId, input),
     ]);
 
+    const phone = customer?.phone ?? input.phone;
     if (!service) throw apiError(404, 'SERVICE_NOT_FOUND', 'Service not found.');
-    if (!customer || customer.role !== 'CLIENT') {
+    if (!customer || customer.role !== 'CLIENT' || !phone) {
       throw apiError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found for this business.');
     }
     if (customer.status !== 'ACTIVE') {
       throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
     }
 
-    await this.otp.verify(input.phone, input.code, 'REDEEM');
+    await this.otp.verify(phone, input.code, 'REDEEM');
 
     const now = new Date();
     const outcome = await this.prisma.$transaction(async (tx) => {
@@ -675,7 +679,7 @@ export class RedemptionService {
             serviceId: service.id,
             coins: service.priceCoins,
             method: 'phone_otp',
-            phone: maskPhone(input.phone),
+            phone: maskPhone(phone),
           },
         }),
       });
@@ -695,7 +699,7 @@ export class RedemptionService {
 
     if (this.sms && !customer.smsOptOut && customer.claimedAt == null) {
       void this.sms.sendSMS(
-        input.phone,
+        phone,
         `Redeemed ${service.name} (-${service.priceCoins} coins). Remaining balance: ${outcome.balanceAfter} coins.`,
       );
     }
@@ -764,6 +768,34 @@ export class RedemptionService {
       balanceAfter: wallet?.balance ?? 0,
       confirmedAt: (redemption.usedAt ?? prior.createdAt).toISOString(),
     };
+  }
+
+  private async resolveCustomerForRedeem(
+    businessId: string,
+    input: { phone?: string; customerCode?: string },
+  ) {
+    const select = {
+      id: true,
+      phone: true,
+      role: true,
+      status: true,
+      smsOptOut: true,
+      claimedAt: true,
+    } as const;
+
+    if (input.phone) {
+      return this.prisma.user.findUnique({ where: { phone: input.phone }, select });
+    }
+    if (input.customerCode) {
+      const wallet = await this.prisma.coinWallet.findUnique({
+        where: {
+          businessId_customerCode: { businessId, customerCode: input.customerCode },
+        },
+        select: { customer: { select } },
+      });
+      return wallet?.customer ?? null;
+    }
+    return null;
   }
 
   private toRequestResponse(

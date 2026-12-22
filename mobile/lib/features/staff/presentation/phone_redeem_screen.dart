@@ -73,8 +73,10 @@ class _PhoneRedeemScreenState extends ConsumerState<PhoneRedeemScreen> {
 
   Future<void> _sendOtp() async {
     final l10n = AppLocalizations.of(context);
+    final upper = normalizeCustomerCode(_phone.text);
+    final isCode = customerCodePattern.hasMatch(upper);
     final phone = normalizePhone(_phone.text);
-    if (!ethiopianPhonePattern.hasMatch(phone)) {
+    if (!isCode && !ethiopianPhonePattern.hasMatch(phone)) {
       setState(() => _error = l10n.phoneInvalid);
       return;
     }
@@ -94,7 +96,8 @@ class _PhoneRedeemScreenState extends ConsumerState<PhoneRedeemScreen> {
 
     try {
       await ref.read(staffRepositoryProvider).requestPhoneRedemption(
-            phone: phone,
+            phone: isCode ? null : phone,
+            customerCode: isCode ? upper : null,
             serviceId: _selectedServiceId!,
           );
       if (mounted) {
@@ -125,6 +128,8 @@ class _PhoneRedeemScreenState extends ConsumerState<PhoneRedeemScreen> {
 
   Future<void> _confirm() async {
     final l10n = AppLocalizations.of(context);
+    final upper = normalizeCustomerCode(_phone.text);
+    final isCode = customerCodePattern.hasMatch(upper);
     final phone = normalizePhone(_phone.text);
     final code = _otp.text.trim();
     if (code.length != 6) {
@@ -139,7 +144,8 @@ class _PhoneRedeemScreenState extends ConsumerState<PhoneRedeemScreen> {
 
     try {
       final result = await ref.read(staffRepositoryProvider).confirmPhoneRedemption(
-            phone: phone,
+            phone: isCode ? null : phone,
+            customerCode: isCode ? upper : null,
             serviceId: _selectedServiceId!,
             code: code,
             idempotencyKey: newIdempotencyKey(),
@@ -181,11 +187,12 @@ class _PhoneRedeemScreenState extends ConsumerState<PhoneRedeemScreen> {
           TextField(
             controller: _phone,
             enabled: !_busy && !_otpSent,
-            keyboardType: TextInputType.phone,
+            keyboardType: TextInputType.text,
+            textCapitalization: TextCapitalization.characters,
             decoration: InputDecoration(
-              labelText: l10n.phoneLabel,
-              hintText: l10n.phonePlaceholder,
-              prefixIcon: const Icon(Icons.phone_iphone_rounded),
+              labelText: '${l10n.phoneLabel} / ID',
+              hintText: '0911234567 / HH-AA001',
+              prefixIcon: const Icon(Icons.badge_outlined),
             ),
           ),
           const SizedBox(height: 16),

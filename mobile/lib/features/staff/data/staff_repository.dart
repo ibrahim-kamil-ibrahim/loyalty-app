@@ -41,6 +41,7 @@ class StaffApi {
   Future<EarnResult> earn({
     String? clientToken,
     String? phone,
+    String? customerCode,
     required String amountEtb,
     required String idempotencyKey,
   }) async {
@@ -49,6 +50,7 @@ class StaffApi {
       data: {
         'clientToken': ?clientToken,
         'phone': ?phone,
+        'customerCode': ?customerCode,
         'amountEtb': amountEtb,
         'idempotencyKey': idempotencyKey,
       },
@@ -64,18 +66,24 @@ class StaffApi {
   }
 
   Future<int> requestPhoneRedemption({
-    required String phone,
+    String? phone,
+    String? customerCode,
     required String serviceId,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/staff/redemptions/phone-request',
-      data: {'phone': phone, 'serviceId': serviceId},
+      data: {
+        'phone': ?phone,
+        'customerCode': ?customerCode,
+        'serviceId': serviceId,
+      },
     );
     return (response.data?['expiresInSeconds'] as int?) ?? 300;
   }
 
   Future<RedemptionResult> confirmPhoneRedemption({
-    required String phone,
+    String? phone,
+    String? customerCode,
     required String serviceId,
     required String code,
     required String idempotencyKey,
@@ -83,7 +91,8 @@ class StaffApi {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/staff/redemptions/phone-confirm',
       data: {
-        'phone': phone,
+        'phone': ?phone,
+        'customerCode': ?customerCode,
         'serviceId': serviceId,
         'code': code,
         'idempotencyKey': idempotencyKey,
@@ -136,12 +145,14 @@ class StaffRepository {
   Future<EarnResult> earn({
     String? clientToken,
     String? phone,
+    String? customerCode,
     required String amountEtb,
     required String idempotencyKey,
   }) =>
       mapDioErrors(() => _api.earn(
             clientToken: clientToken,
             phone: phone,
+            customerCode: customerCode,
             amountEtb: amountEtb,
             idempotencyKey: idempotencyKey,
           ));
@@ -149,19 +160,26 @@ class StaffRepository {
   Future<List<StaffServiceItem>> services() => mapDioErrors(() => _api.services());
 
   Future<int> requestPhoneRedemption({
-    required String phone,
+    String? phone,
+    String? customerCode,
     required String serviceId,
   }) =>
-      mapDioErrors(() => _api.requestPhoneRedemption(phone: phone, serviceId: serviceId));
+      mapDioErrors(() => _api.requestPhoneRedemption(
+            phone: phone,
+            customerCode: customerCode,
+            serviceId: serviceId,
+          ));
 
   Future<RedemptionResult> confirmPhoneRedemption({
-    required String phone,
+    String? phone,
+    String? customerCode,
     required String serviceId,
     required String code,
     required String idempotencyKey,
   }) =>
       mapDioErrors(() => _api.confirmPhoneRedemption(
             phone: phone,
+            customerCode: customerCode,
             serviceId: serviceId,
             code: code,
             idempotencyKey: idempotencyKey,

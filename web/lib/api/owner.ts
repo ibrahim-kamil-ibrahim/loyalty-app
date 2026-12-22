@@ -67,6 +67,7 @@ export type CustomerWallet = {
     claimed: boolean;
     smsOptOut: boolean;
   };
+  customerCode: string | null;
   balance: number;
   joinedAt: string;
   wallet: CustomerWalletState;

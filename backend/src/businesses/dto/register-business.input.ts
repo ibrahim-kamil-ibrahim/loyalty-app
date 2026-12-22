@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUrl, IsUUID, Length, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString, IsUrl, IsUUID, Length, Matches, MaxLength } from 'class-validator';
 
 /** POST /admin/businesses — super admin registers a business for an owner. */
 export class RegisterBusinessInput {
@@ -40,4 +41,13 @@ export class RegisterBusinessInput {
   @IsOptional()
   @IsUrl()
   logoUrl?: string;
+
+  @ApiPropertyOptional({
+    example: 'HH',
+    description: '2-letter uppercase prefix for auto-generated Customer IDs (e.g. HH -> HH-AA001).',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[A-Z]{2}$/, { message: 'customerIdPrefix must be 2 letters (e.g. HH)' })
+  customerIdPrefix?: string;
 }

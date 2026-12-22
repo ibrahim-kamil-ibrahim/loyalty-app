@@ -158,11 +158,17 @@ describe('CardsService', () => {
     const tx = {
       business: {
         findUnique: vi.fn().mockResolvedValue({ id: 'biz-1', name: 'History Hotel', status: 'ACTIVE' }),
+        update: vi.fn().mockResolvedValue({
+          name: 'History Hotel',
+          customerIdPrefix: 'HH',
+          nextCustomerSeq: 1,
+        }),
       },
       coinWallet: {
         findUnique: vi
           .fn()
           .mockResolvedValueOnce({ balance: 50, activatedAt: new Date() })
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ balance: 40 }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         upsert: vi.fn().mockResolvedValue({}),

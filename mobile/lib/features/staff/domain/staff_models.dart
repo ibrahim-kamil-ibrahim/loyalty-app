@@ -249,11 +249,12 @@ class RedemptionResult {
 }
 
 class EarnTarget {
-  const EarnTarget({this.clientToken, this.phone})
-      : assert(clientToken != null || phone != null);
+  const EarnTarget({this.clientToken, this.phone, this.customerCode})
+      : assert(clientToken != null || phone != null || customerCode != null);
 
   final String? clientToken;
   final String? phone;
+  final String? customerCode;
 }
 
 class StaffServiceItem {

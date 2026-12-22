@@ -31,6 +31,7 @@ export function listBusinesses(query: {
 export function registerBusiness(input: {
   ownerId: string;
   name: string;
+  customerIdPrefix?: string;
   category?: string;
   description?: string;
   address?: string;
@@ -151,6 +152,7 @@ export function updateBusiness(
   businessId: string,
   input: {
     name?: string;
+    customerIdPrefix?: string;
     logoUrl?: string;
     category?: string;
     description?: string;

@@ -484,6 +484,7 @@ class WalletCard extends StatelessWidget {
     required this.joinedLabel,
     required this.coinsLabel,
     required this.onTap,
+    this.customerCode,
     this.activated = true,
     this.threshold,
     this.unlockProgressLabel,
@@ -495,6 +496,7 @@ class WalletCard extends StatelessWidget {
   final String joinedLabel;
   final String coinsLabel;
   final VoidCallback onTap;
+  final String? customerCode;
   final bool activated;
   final int? threshold;
   final String? unlockProgressLabel;
@@ -549,7 +551,7 @@ class WalletCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      joinedLabel,
+                      customerCode != null ? '$customerCode · $joinedLabel' : joinedLabel,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurface.withValues(
                           alpha: 0.5,

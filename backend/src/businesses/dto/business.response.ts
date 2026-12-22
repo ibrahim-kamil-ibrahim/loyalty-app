@@ -10,6 +10,7 @@ export class BusinessResponse {
   @ApiPropertyOptional({ nullable: true }) description!: string | null;
   @ApiPropertyOptional({ nullable: true }) address!: string | null;
   @ApiPropertyOptional({ nullable: true }) city!: string | null;
+  @ApiPropertyOptional({ nullable: true, example: 'HH' }) customerIdPrefix!: string | null;
   @ApiProperty({ enum: ['PENDING', 'ACTIVE', 'SUSPENDED'] }) status!: BusinessStatus;
   @ApiProperty() createdAt!: string;
 }
@@ -25,6 +26,7 @@ export function toBusinessResponse(business: Business): BusinessResponse {
     description: business.description,
     address: business.address,
     city: business.city,
+    customerIdPrefix: business.customerIdPrefix,
     status: business.status,
     createdAt: business.createdAt.toISOString(),
   };

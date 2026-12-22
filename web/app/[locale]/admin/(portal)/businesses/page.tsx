@@ -58,12 +58,19 @@ function BusinessesPage() {
   const [editing, setEditing] = useState<Business | null>(null);
   const [editForm, setEditForm] = useState({
     name: '',
+    customerIdPrefix: '',
     city: '',
     category: '',
     address: '',
     description: '',
   });
-  const [form, setForm] = useState({ ownerId: '', name: '', city: '', category: '' });
+  const [form, setForm] = useState({
+    ownerId: '',
+    name: '',
+    customerIdPrefix: '',
+    city: '',
+    category: '',
+  });
   const [owners, setOwners] = useState<AdminCustomer[]>([]);
   const [ownersError, setOwnersError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -115,6 +122,7 @@ function BusinessesPage() {
       await registerBusiness({
         ownerId: form.ownerId,
         name: form.name,
+        customerIdPrefix: form.customerIdPrefix.trim().toUpperCase() || undefined,
         city: form.city || undefined,
         category: form.category || undefined,
       });
@@ -123,7 +131,7 @@ function BusinessesPage() {
 
     setNotice(t('registered'));
     setRegisterOpen(false);
-    setForm({ ownerId: '', name: '', city: '', category: '' });
+    setForm({ ownerId: '', name: '', customerIdPrefix: '', city: '', category: '' });
     paged.reload();
   }
 
@@ -132,6 +140,7 @@ function BusinessesPage() {
     const ok = await action.run(async () => {
       await updateBusiness(editing.id, {
         name: editForm.name,
+        customerIdPrefix: editForm.customerIdPrefix.trim().toUpperCase() || undefined,
         city: editForm.city || undefined,
         category: editForm.category || undefined,
         address: editForm.address || undefined,
@@ -156,6 +165,7 @@ function BusinessesPage() {
     action.reset();
     setEditForm({
       name: business.name,
+      customerIdPrefix: business.customerIdPrefix ?? '',
       city: business.city ?? '',
       category: business.category ?? '',
       address: business.address ?? '',
@@ -180,7 +190,14 @@ function BusinessesPage() {
       header: t('name'),
       render: (business) => (
         <div>
-          <p className="font-semibold text-foreground/90">{business.name}</p>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold text-foreground/90">{business.name}</p>
+            {business.customerIdPrefix ? (
+              <span className="inline-flex rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 ring-1 ring-slate-300/60 ring-inset">
+                {business.customerIdPrefix}-AA001
+              </span>
+            ) : null}
+          </div>
           <p className="text-xs text-foreground/45">{business.city ?? '—'}</p>
         </div>
       ),
@@ -346,6 +363,11 @@ function BusinessesPage() {
             <DetailRow label={tCommon('status')}>
               <StatusBadge status={selected.status} />
             </DetailRow>
+            <DetailRow label={t('customerIdPrefix')}>
+              <code className="text-xs font-semibold">
+                {selected.customerIdPrefix ? `${selected.customerIdPrefix}-AA001` : '—'}
+              </code>
+            </DetailRow>
             <DetailRow label={t('category')}>{selected.category ?? '—'}</DetailRow>
             <DetailRow label={t('city')}>{selected.city ?? '—'}</DetailRow>
             <DetailRow label={t('address')}>{selected.address ?? '—'}</DetailRow>
@@ -384,6 +406,20 @@ function BusinessesPage() {
               id="editName"
               value={editForm.name}
               onChange={(event) => setEditForm({ ...editForm, name: event.target.value })}
+            />
+          </Field>
+          <Field label={t('customerIdPrefix')} hint={t('customerIdPrefixHint')} htmlFor="editPrefix">
+            <Input
+              id="editPrefix"
+              maxLength={2}
+              placeholder={t('customerIdPrefixPlaceholder')}
+              value={editForm.customerIdPrefix}
+              onChange={(event) =>
+                setEditForm({
+                  ...editForm,
+                  customerIdPrefix: event.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase(),
+                })
+              }
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -454,6 +490,20 @@ function BusinessesPage() {
               placeholder={t('namePlaceholder')}
               value={form.name}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
+            />
+          </Field>
+          <Field label={t('customerIdPrefix')} hint={t('customerIdPrefixHint')} htmlFor="customerIdPrefix">
+            <Input
+              id="customerIdPrefix"
+              maxLength={2}
+              placeholder={t('customerIdPrefixPlaceholder')}
+              value={form.customerIdPrefix}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  customerIdPrefix: event.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase(),
+                })
+              }
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">

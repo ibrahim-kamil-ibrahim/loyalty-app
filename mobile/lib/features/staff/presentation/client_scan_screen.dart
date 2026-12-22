@@ -48,31 +48,44 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
 
   Future<void> _enterPhone() async {
     final l10n = AppLocalizations.of(context);
-    var phoneDraft = '';
+    var draft = '';
     String? error;
 
-    final phone = await showDialog<String>(
+    EarnTarget? parseTarget(String raw) {
+      final upper = normalizeCustomerCode(raw);
+      if (customerCodePattern.hasMatch(upper)) {
+        return EarnTarget(customerCode: upper);
+      }
+      final normalized = normalizePhone(raw);
+      if (ethiopianPhonePattern.hasMatch(normalized)) {
+        return EarnTarget(phone: normalized);
+      }
+      return null;
+    }
+
+    final target = await showDialog<EarnTarget>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
           title: Text(l10n.staffEnterPhoneTitle),
           content: TextField(
             autofocus: true,
-            keyboardType: TextInputType.phone,
-            onChanged: (value) => phoneDraft = value,
+            keyboardType: TextInputType.text,
+            textCapitalization: TextCapitalization.characters,
+            onChanged: (value) => draft = value,
             decoration: InputDecoration(
-              labelText: l10n.phoneLabel,
-              hintText: l10n.phonePlaceholder,
+              labelText: '${l10n.phoneLabel} / ID',
+              hintText: '0911234567 / HH-AA001',
               errorText: error,
-              prefixIcon: const Icon(Icons.phone_iphone_rounded),
+              prefixIcon: const Icon(Icons.badge_outlined),
             ),
             onSubmitted: (_) {
-              final normalized = normalizePhone(phoneDraft);
-              if (!ethiopianPhonePattern.hasMatch(normalized)) {
+              final parsed = parseTarget(draft);
+              if (parsed == null) {
                 setDialogState(() => error = l10n.phoneInvalid);
                 return;
               }
-              Navigator.of(dialogContext).pop(normalized);
+              Navigator.of(dialogContext).pop(parsed);
             },
           ),
           actions: [
@@ -82,12 +95,12 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
             ),
             FilledButton(
               onPressed: () {
-                final normalized = normalizePhone(phoneDraft);
-                if (!ethiopianPhonePattern.hasMatch(normalized)) {
+                final parsed = parseTarget(draft);
+                if (parsed == null) {
                   setDialogState(() => error = l10n.phoneInvalid);
                   return;
                 }
-                Navigator.of(dialogContext).pop(normalized);
+                Navigator.of(dialogContext).pop(parsed);
               },
               child: Text(l10n.commonContinue),
             ),
@@ -96,10 +109,10 @@ class _ClientScanScreenState extends State<ClientScanScreen> {
       ),
     );
 
-    if (phone != null && mounted) {
+    if (target != null && mounted) {
       _handled = true;
       HapticFeedback.mediumImpact();
-      context.pushReplacement('/staff/amount', extra: EarnTarget(phone: phone));
+      context.pushReplacement('/staff/amount', extra: target);
     }
   }
 

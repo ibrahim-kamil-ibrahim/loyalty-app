@@ -79,11 +79,13 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
   Future<void> enqueue({
     String? clientToken,
     String? phone,
+    String? customerCode,
     required String amountEtb,
   }) async {
     final item = PendingEarn.capture(
       clientToken: clientToken,
       phone: phone,
+      customerCode: customerCode,
       amountEtb: amountEtb,
     );
     state = [...state, item];
@@ -101,6 +103,7 @@ class PendingSyncController extends Notifier<List<PendingEarn>> {
           final result = await ref.read(staffRepositoryProvider).earn(
                 clientToken: item.clientToken,
                 phone: item.phone,
+                customerCode: item.customerCode,
                 amountEtb: item.amountEtb,
                 idempotencyKey: item.idempotencyKey,
               );

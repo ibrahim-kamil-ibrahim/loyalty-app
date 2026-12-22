@@ -3,7 +3,7 @@ import { Transform } from 'class-transformer';
 import { IsOptional, IsString, Length, Matches } from 'class-validator';
 import { normalizeEthiopianPhone } from '../../common/phone.js';
 
-/** POST /staff/earn — award coins via client QR token OR customer phone number. */
+/** POST /staff/earn — award coins via client QR token, phone number, or Customer ID. */
 export class EarnInput {
   @ApiPropertyOptional({
     description: 'Short-lived client QR token (GET /client/qr), valid for 2 minutes.',
@@ -23,6 +23,17 @@ export class EarnInput {
     message: 'phone must be an Ethiopian number, e.g. +251911234567 or 0911234567',
   })
   phone?: string;
+
+  @ApiPropertyOptional({
+    example: 'HH-AA001',
+    description: 'Business-scoped Customer ID (used instead of QR or phone).',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @Matches(/^[A-Z]{2}-[A-Z]{2}\d{3}$/, {
+    message: 'customerCode must be a valid Customer ID like HH-AA001',
+  })
+  customerCode?: string;
 
   @ApiProperty({ example: '250.00', description: 'ETB amount, at most 2 decimals.' })
   @Matches(/^\d{1,10}(\.\d{1,2})?$/, { message: 'amountEtb must be a decimal amount like 250 or 250.50' })

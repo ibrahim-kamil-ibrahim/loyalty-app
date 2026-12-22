@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { apiError } from '../common/api-error.js';
+import { allocateCustomerCode } from '../common/customer-code.js';
 import { auditData } from '../audit/audit.service.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { maskPhone } from '../common/phone.js';
@@ -53,8 +54,12 @@ export class EarnService {
 
   async earn(user: AuthUser, input: EarnInput): Promise<EarnResponse> {
     const binding = await requireStaffBinding(this.prisma, user);
-    if (!input.clientToken && !input.phone) {
-      throw apiError(422, 'EARN_CLIENT_REQUIRED', 'Provide either clientToken or phone.');
+    if (!input.clientToken && !input.phone && !input.customerCode) {
+      throw apiError(
+        422,
+        'EARN_CLIENT_REQUIRED',
+        'Provide clientToken, phone, or customerCode.',
+      );
     }
 
     let clientId: string;
@@ -62,7 +67,11 @@ export class EarnService {
     let clientClaimedAt: Date | null;
     let clientSmsOptOut: boolean;
     let newlyCreatedUnclaimed = false;
-    const method: 'qr' | 'phone' = input.clientToken ? 'qr' : 'phone';
+    const method: 'qr' | 'phone' | 'customer_id' = input.clientToken
+      ? 'qr'
+      : input.customerCode
+        ? 'customer_id'
+        : 'phone';
 
     if (input.clientToken) {
       if (input.clientToken.startsWith('LCARD:')) {
@@ -99,6 +108,30 @@ export class EarnService {
       clientPhone = client.phone;
       clientClaimedAt = client.claimedAt;
       clientSmsOptOut = client.smsOptOut;
+    } else if (input.customerCode) {
+      const wallet = await this.prisma.coinWallet.findUnique({
+        where: {
+          businessId_customerCode: {
+            businessId: binding.businessId,
+            customerCode: input.customerCode,
+          },
+        },
+        include: {
+          customer: {
+            select: { id: true, role: true, status: true, phone: true, claimedAt: true, smsOptOut: true },
+          },
+        },
+      });
+      if (!wallet || wallet.customer.role !== 'CLIENT') {
+        throw apiError(404, 'CLIENT_NOT_FOUND', 'Customer ID not found for this business.');
+      }
+      if (wallet.customer.status !== 'ACTIVE') {
+        throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
+      }
+      clientId = wallet.customer.id;
+      clientPhone = wallet.customer.phone;
+      clientClaimedAt = wallet.customer.claimedAt;
+      clientSmsOptOut = wallet.customer.smsOptOut;
     } else {
       const phone = input.phone!;
       let client = await this.prisma.user.findUnique({
@@ -267,6 +300,10 @@ export class EarnService {
               existingWallet?.activatedAt == null &&
               balanceAfter >= rule.redeemActivationCoins;
 
+            const customerCode = existingWallet
+              ? undefined
+              : await allocateCustomerCode(tx, binding.businessId);
+
             const wallet = await tx.coinWallet.upsert({
               where: {
                 customerId_businessId: {
@@ -278,6 +315,7 @@ export class EarnService {
                 customerId: clientId,
                 businessId: binding.businessId,
                 balance: coins,
+                customerCode,
                 ...(activatedNow ? { activatedAt: now } : {}),
               },
               update: {

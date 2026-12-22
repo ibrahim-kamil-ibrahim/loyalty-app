@@ -17,3 +17,7 @@ String normalizePhone(String raw) {
 }
 
 final ethiopianPhonePattern = RegExp(r'^\+251[1-9]\d{8}$');
+
+String normalizeCustomerCode(String raw) => raw.trim().toUpperCase();
+
+final customerCodePattern = RegExp(r'^[A-Z]{2}-[A-Z]{2}\d{3}$');

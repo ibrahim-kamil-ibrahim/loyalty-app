@@ -82,6 +82,7 @@ class WalletScreen extends ConsumerWidget {
                   WalletCard(
                     businessName: wallet.businessName,
                     balance: wallet.balance,
+                    customerCode: wallet.customerCode,
                     joinedLabel: l10n.walletJoined(formatDayMonthYear(wallet.joinedAt)),
                     coinsLabel: l10n.walletCoins,
                     activated: wallet.activated,

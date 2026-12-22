@@ -10,6 +10,7 @@ export class ClientWalletResponse {
   @ApiProperty() businessId!: string;
   @ApiProperty() businessName!: string;
   @ApiProperty({ example: 30 }) balance!: number;
+  @ApiPropertyOptional({ nullable: true, example: 'HH-AA001' }) customerCode!: string | null;
   @ApiProperty() joinedAt!: string;
   @ApiProperty({
     example: true,
@@ -89,5 +90,6 @@ export class JoinedBusinessResponse {
   @ApiProperty() businessName!: string;
   @ApiProperty({ enum: ['PENDING', 'ACTIVE', 'SUSPENDED'] }) businessStatus!: BusinessStatus;
   @ApiProperty() balance!: number;
+  @ApiPropertyOptional({ nullable: true, example: 'HH-AA001' }) customerCode!: string | null;
   @ApiProperty() joinedAt!: string;
 }

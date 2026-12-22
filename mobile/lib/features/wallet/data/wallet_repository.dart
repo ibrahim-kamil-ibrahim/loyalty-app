@@ -14,6 +14,7 @@ class Wallet {
     required this.businessName,
     required this.balance,
     required this.joinedAt,
+    this.customerCode,
     this.activated = true,
     this.threshold,
     this.coinsToActivate,
@@ -23,6 +24,7 @@ class Wallet {
   final String businessName;
   final int balance;
   final String joinedAt;
+  final String? customerCode;
   final bool activated;
   final int? threshold;
   final int? coinsToActivate;
@@ -42,6 +44,7 @@ class Wallet {
         businessName: json['businessName'] as String,
         balance: json['balance'] as int,
         joinedAt: json['joinedAt'] as String,
+        customerCode: json['customerCode'] as String?,
         activated: json['activated'] as bool? ?? true,
         threshold: json['threshold'] as int?,
         coinsToActivate: json['coinsToActivate'] as int?,
@@ -52,6 +55,7 @@ class Wallet {
         'businessName': businessName,
         'balance': balance,
         'joinedAt': joinedAt,
+        'customerCode': customerCode,
         'activated': activated,
         'threshold': threshold,
         'coinsToActivate': coinsToActivate,

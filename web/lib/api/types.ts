@@ -23,6 +23,7 @@ export type Business = {
   address: string | null;
   city: string | null;
   status: 'PENDING' | 'ACTIVE' | 'SUSPENDED';
+  customerIdPrefix: string | null;
   createdAt: string;
 };
 

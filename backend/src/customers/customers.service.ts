@@ -41,7 +41,12 @@ export class CustomersService {
       where: {
         businessId,
         ...(query.search
-          ? { customer: { phone: { contains: query.search, mode: 'insensitive' } } }
+          ? {
+              OR: [
+                { customer: { phone: { contains: query.search, mode: 'insensitive' } } },
+                { customerCode: { contains: query.search, mode: 'insensitive' } },
+              ],
+            }
           : {}),
         ...(cursor
           ? {
@@ -88,6 +93,7 @@ export class CustomersService {
           smsOptOut: row.customer.smsOptOut,
         },
         balance: row.balance,
+        customerCode: row.customerCode ?? null,
         joinedAt: row.createdAt.toISOString(),
         wallet: buildWalletState(row, threshold),
       })),
@@ -155,6 +161,7 @@ export class CustomersService {
         email: updated.customer.email,
         language: updated.customer.language,
       },
+      customerCode: updated.customerCode,
       balance: updated.balance,
       joinedAt: updated.createdAt.toISOString(),
       wallet: buildWalletState(updated, threshold),

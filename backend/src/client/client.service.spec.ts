@@ -136,6 +136,13 @@ describe('ClientService.joinBusiness', () => {
   it('awards joinBonusCoins once on first join and writes an ADJUST transaction', async () => {
     const joinedAt = new Date('2026-12-21T12:00:00.000Z');
     const tx = {
+      business: {
+        update: vi.fn().mockResolvedValue({
+          name: 'History Hotel',
+          customerIdPrefix: 'HH',
+          nextCustomerSeq: 1,
+        }),
+      },
       coinWallet: {
         findUnique: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({
@@ -170,7 +177,13 @@ describe('ClientService.joinBusiness', () => {
 
     expect(res.balance).toBe(10);
     expect(tx.coinWallet.create).toHaveBeenCalledWith({
-      data: { customerId: 'client-1', businessId: 'biz-1', balance: 10, activatedAt: null },
+      data: {
+        customerId: 'client-1',
+        businessId: 'biz-1',
+        balance: 10,
+        customerCode: 'HH-AA001',
+        activatedAt: null,
+      },
     });
     expect(tx.transaction.create).toHaveBeenCalledWith({
       data: {
@@ -187,6 +200,13 @@ describe('ClientService.joinBusiness', () => {
   it('does not award joinBonusCoins again when already joined', async () => {
     const joinedAt = new Date('2026-12-20T12:00:00.000Z');
     const tx = {
+      business: {
+        update: vi.fn().mockResolvedValue({
+          name: 'History Hotel',
+          customerIdPrefix: 'HH',
+          nextCustomerSeq: 1,
+        }),
+      },
       coinWallet: {
         findUnique: vi.fn().mockResolvedValue({
           customerId: 'client-1',

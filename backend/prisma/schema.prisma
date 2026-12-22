@@ -179,8 +179,10 @@ model Business {
   category    String?        @db.VarChar(80)
   description String?
   address     String?
-  city        String?        @db.VarChar(80)
-  status      BusinessStatus @default(PENDING)
+  city             String?        @db.VarChar(80)
+  customerIdPrefix String?        @map("customer_id_prefix") @db.VarChar(2)
+  nextCustomerSeq  Int            @default(0) @map("next_customer_seq")
+  status           BusinessStatus @default(PENDING)
   createdAt   DateTime       @default(now()) @map("created_at")
 
   staff         Staff[]
@@ -248,14 +250,17 @@ model CoinWallet {
   business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   // CACHE ONLY. Authoritative balance = SUM(transactions.coins) for this pair.
   // Update it in the same DB transaction that inserts the transaction row.
-  balance    Int      @default(0)
+  balance      Int       @default(0)
+  customerCode String?   @map("customer_code") @db.VarChar(16)
   // Sticky redeem-activation flag. NULL = not yet activated. Existing wallets
   // are backfilled to now() by migration so current customers are not locked.
   activatedAt  DateTime? @map("activated_at")
   createdAt  DateTime @default(now()) @map("created_at")
 
   @@id([customerId, businessId])
+  @@unique([businessId, customerCode])
   @@index([businessId])
+  @@index([customerCode])
   @@map("coin_wallets")
 }
 

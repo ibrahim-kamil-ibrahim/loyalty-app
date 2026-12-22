@@ -4,14 +4,16 @@ import { useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   activateCustomerWallet,
+  getBusinessCustomerAnalytics,
   listBusinessCustomers,
   listBusinessTransactions,
   setCustomerSmsOptOut,
+  type CustomerSortOption,
   type CustomerWallet,
 } from '@/lib/api/owner';
 import { useBusiness } from '@/lib/business/business-provider';
 import { useAction, useApi, usePaged } from '@/lib/hooks/use-api';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatNumber } from '@/lib/utils';
 import { StatusBadge } from '@/components/admin/badge';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { DataTable, type Column } from '@/components/admin/data-table';
@@ -20,7 +22,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { EmptyBlock } from '@/components/admin/states';
 import { Toast } from '@/components/admin/toast';
-import { Button, Field, Input } from '@/components/admin/ui';
+import { Button, Field, Input, Select } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
 
 export default function Page() {
@@ -38,10 +40,51 @@ function CustomersPage() {
 
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'ACTIVE' | 'LOCKED'>('');
+  const [claimedFilter, setClaimedFilter] = useState<'' | 'CLAIMED' | 'UNCLAIMED'>('');
+  const [languageFilter, setLanguageFilter] = useState<'' | 'EN' | 'OM' | 'AM'>('');
+  const [smsFilter, setSmsFilter] = useState<'' | 'ENABLED' | 'OPTED_OUT'>('');
+  const [minBalanceDraft, setMinBalanceDraft] = useState('');
+  const [maxBalanceDraft, setMaxBalanceDraft] = useState('');
+  const [minBalance, setMinBalance] = useState<number | undefined>(undefined);
+  const [maxBalance, setMaxBalance] = useState<number | undefined>(undefined);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [sort, setSort] = useState<CustomerSortOption>('newest');
+
+  const analytics = useApi(() => getBusinessCustomerAnalytics(businessId), businessId);
+
+  const filterKey = [
+    businessId,
+    search,
+    statusFilter,
+    claimedFilter,
+    languageFilter,
+    smsFilter,
+    minBalance ?? '',
+    maxBalance ?? '',
+    fromDate,
+    toDate,
+    sort,
+  ].join('|');
 
   const paged = usePaged(
-    (cursor) => listBusinessCustomers(businessId, { search: search || undefined, cursor, limit: 10 }),
-    `${businessId}|${search}`,
+    (cursor) =>
+      listBusinessCustomers(businessId, {
+        search: search || undefined,
+        status: statusFilter || undefined,
+        claimed: claimedFilter || undefined,
+        language: languageFilter || undefined,
+        smsOptOut: smsFilter || undefined,
+        minBalance,
+        maxBalance,
+        from: fromDate || undefined,
+        to: toDate || undefined,
+        sort,
+        cursor,
+        limit: 10,
+      }),
+    filterKey,
   );
 
   const [selected, setSelected] = useState<CustomerWallet | null>(null);
@@ -62,6 +105,7 @@ function CustomersPage() {
       setReason('');
       setToast(t('activatedToast'));
       paged.reload();
+      analytics.reload();
     }
   }
 
@@ -78,6 +122,7 @@ function CustomersPage() {
       setSelected(updated);
       setToast(t('smsOptOutToast'));
       paged.reload();
+      analytics.reload();
     }
   }
 
@@ -155,26 +200,336 @@ function CustomersPage() {
     },
   ];
 
-  function onSearch(event: FormEvent<HTMLFormElement>): void {
+  function onApplyFilters(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     setSearch(searchDraft.trim());
+    const minVal = minBalanceDraft.trim() === '' ? undefined : Number(minBalanceDraft);
+    const maxVal = maxBalanceDraft.trim() === '' ? undefined : Number(maxBalanceDraft);
+    setMinBalance(minVal !== undefined && Number.isFinite(minVal) && minVal >= 0 ? Math.floor(minVal) : undefined);
+    setMaxBalance(maxVal !== undefined && Number.isFinite(maxVal) && maxVal >= 0 ? Math.floor(maxVal) : undefined);
   }
 
+  function onClearFilters(): void {
+    setSearchDraft('');
+    setSearch('');
+    setStatusFilter('');
+    setClaimedFilter('');
+    setLanguageFilter('');
+    setSmsFilter('');
+    setMinBalanceDraft('');
+    setMaxBalanceDraft('');
+    setMinBalance(undefined);
+    setMaxBalance(undefined);
+    setFromDate('');
+    setToDate('');
+    setSort('newest');
+  }
+
+  const activeFilterCount = [
+    search,
+    statusFilter,
+    claimedFilter,
+    languageFilter,
+    smsFilter,
+    minBalance !== undefined ? 'min' : '',
+    maxBalance !== undefined ? 'max' : '',
+    fromDate,
+    toDate,
+    sort !== 'newest' ? sort : '',
+  ].filter(Boolean).length;
+
+  const stats = analytics.data;
+  const activationPct =
+    stats && stats.totalCustomers > 0
+      ? Math.round((stats.activeWallets / stats.totalCustomers) * 100)
+      : 0;
+  const appPct =
+    stats && stats.totalCustomers > 0
+      ? Math.round((stats.claimedCustomers / stats.totalCustomers) * 100)
+      : 0;
+
   return (
-    <div>
+    <div className="flex flex-col gap-6">
       <PageHeader title={t('title')} subtitle={t('subtitle')} />
 
-      <form onSubmit={onSearch} className="mb-4 flex flex-wrap items-center gap-2">
-        <Input
-          value={searchDraft}
-          onChange={(event) => setSearchDraft(event.target.value)}
-          placeholder={t('searchPlaceholder')}
-          aria-label={tCommon('search')}
-          className="max-w-xs"
-        />
-        <Button type="submit" variant="secondary">
-          {tCommon('search')}
-        </Button>
+      {/* Customer Analysis */}
+      <section className="flex flex-col gap-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-foreground/55">{t('analysisTotalCustomers')}</p>
+            <p className="mt-1 text-2xl font-bold text-foreground">
+              {stats ? formatNumber(stats.totalCustomers) : '—'}
+            </p>
+            {stats ? (
+              <p className="mt-1 text-xs text-emerald-700">
+                {t('analysisNewGrowth', { week: stats.newLast7Days, month: stats.newLast30Days })}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-foreground/55">{t('analysisWalletHealth')}</p>
+            <p className="mt-1 text-2xl font-bold text-brand">
+              {stats ? `${formatNumber(stats.activeWallets)} (${activationPct}%)` : '—'}
+            </p>
+            {stats ? (
+              <p className="mt-1 text-xs text-foreground/55">
+                {t('analysisLockedCount', { count: formatNumber(stats.lockedWallets) })}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-foreground/55">{t('analysisAppAdoption')}</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-700">
+              {stats ? `${formatNumber(stats.claimedCustomers)} (${appPct}%)` : '—'}
+            </p>
+            {stats ? (
+              <p className="mt-1 text-xs text-foreground/55">
+                {t('analysisUnclaimedCount', { count: formatNumber(stats.unclaimedCustomers) })}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium text-foreground/55">{t('analysisTotalCoins')}</p>
+            <p className="mt-1 text-2xl font-bold text-amber-700">
+              {stats ? formatNumber(stats.totalCoins) : '—'}
+            </p>
+            {stats ? (
+              <p className="mt-1 text-xs text-foreground/55">
+                {t('analysisAvgBalance', { avg: stats.avgBalance })}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        {stats ? (
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* Language & SMS breakdown */}
+            <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-foreground/85">
+                  {t('analysisLanguageTitle')}
+                </h2>
+                <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-medium text-brand">
+                  {t('analysisSmsSummary', {
+                    enabled: formatNumber(stats.smsEnabledCount),
+                    optedOut: formatNumber(stats.smsOptOutCount),
+                  })}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2.5">
+                {(['EN', 'OM', 'AM'] as const).map((lang) => {
+                  const count = stats.languages[lang] ?? 0;
+                  const pct =
+                    stats.totalCustomers > 0
+                      ? Math.round((count / stats.totalCustomers) * 100)
+                      : 0;
+                  return (
+                    <div key={lang} className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-foreground/80">{languageLabel(lang)}</span>
+                        <span className="text-foreground/60">
+                          {formatNumber(count)} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-brand transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Top 5 customers */}
+            <div className="rounded-2xl border border-brand/10 bg-white p-4 shadow-sm">
+              <h2 className="mb-3 text-sm font-semibold text-foreground/85">
+                {t('analysisTopCustomers')}
+              </h2>
+              {stats.topCustomers.length === 0 ? (
+                <p className="text-xs text-foreground/50">{t('empty')}</p>
+              ) : (
+                <ul className="divide-y divide-brand/5">
+                  {stats.topCustomers.map((c, idx) => (
+                    <li
+                      key={c.id}
+                      className="flex items-center justify-between gap-3 py-2 text-xs"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-soft font-bold text-brand">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-foreground/90">
+                            {c.displayName}
+                          </p>
+                          <p className="text-[11px] text-foreground/50">
+                            {c.customerCode ? `${c.customerCode} · ` : ''}
+                            {c.phone}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-500/20 ring-inset">
+                        {formatNumber(c.balance)} {t('coins')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {/* Comprehensive Filters */}
+      <form
+        onSubmit={onApplyFilters}
+        className="flex flex-col gap-3 rounded-2xl border border-brand/10 bg-white p-4 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground/85">
+            {t('filtersTitle')}
+            {activeFilterCount > 0 ? (
+              <span className="ms-2 rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white">
+                {activeFilterCount}
+              </span>
+            ) : null}
+          </h2>
+          {activeFilterCount > 0 ? (
+            <button
+              type="button"
+              onClick={onClearFilters}
+              className="text-xs font-semibold text-brand hover:underline"
+            >
+              {t('clearFilters')}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <Field label={tCommon('search')} htmlFor="filter-search">
+            <Input
+              id="filter-search"
+              value={searchDraft}
+              onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder={t('searchPlaceholder')}
+            />
+          </Field>
+
+          <Field label={t('status')} htmlFor="filter-status">
+            <Select
+              id="filter-status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as '' | 'ACTIVE' | 'LOCKED')}
+            >
+              <option value="">{tCommon('all')}</option>
+              <option value="ACTIVE">{tCommon('statuses.ACTIVE')}</option>
+              <option value="LOCKED">{tCommon('statuses.LOCKED')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('appStatus')} htmlFor="filter-app">
+            <Select
+              id="filter-app"
+              value={claimedFilter}
+              onChange={(e) => setClaimedFilter(e.target.value as '' | 'CLAIMED' | 'UNCLAIMED')}
+            >
+              <option value="">{tCommon('all')}</option>
+              <option value="CLAIMED">{t('appInstalled')}</option>
+              <option value="UNCLAIMED">{t('unclaimed')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('language')} htmlFor="filter-lang">
+            <Select
+              id="filter-lang"
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value as '' | 'EN' | 'OM' | 'AM')}
+            >
+              <option value="">{tCommon('all')}</option>
+              <option value="EN">{languageLabel('EN')}</option>
+              <option value="OM">{languageLabel('OM')}</option>
+              <option value="AM">{languageLabel('AM')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('smsStatus')} htmlFor="filter-sms">
+            <Select
+              id="filter-sms"
+              value={smsFilter}
+              onChange={(e) => setSmsFilter(e.target.value as '' | 'ENABLED' | 'OPTED_OUT')}
+            >
+              <option value="">{tCommon('all')}</option>
+              <option value="ENABLED">{t('smsEnabled')}</option>
+              <option value="OPTED_OUT">{t('smsOptedOut')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('filterMinBalance')} htmlFor="filter-min-bal">
+            <Input
+              id="filter-min-bal"
+              type="number"
+              min={0}
+              placeholder="0"
+              value={minBalanceDraft}
+              onChange={(e) => setMinBalanceDraft(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('filterMaxBalance')} htmlFor="filter-max-bal">
+            <Input
+              id="filter-max-bal"
+              type="number"
+              min={0}
+              placeholder="1000"
+              value={maxBalanceDraft}
+              onChange={(e) => setMaxBalanceDraft(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('filterJoinedFrom')} htmlFor="filter-from">
+            <Input
+              id="filter-from"
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('filterJoinedTo')} htmlFor="filter-to">
+            <Input
+              id="filter-to"
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+            />
+          </Field>
+
+          <Field label={t('sortBy')} htmlFor="filter-sort">
+            <Select
+              id="filter-sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value as CustomerSortOption)}
+            >
+              <option value="newest">{t('sortNewest')}</option>
+              <option value="oldest">{t('sortOldest')}</option>
+              <option value="highest_balance">{t('sortHighestBalance')}</option>
+              <option value="lowest_balance">{t('sortLowestBalance')}</option>
+              <option value="name_asc">{t('sortNameAsc')}</option>
+            </Select>
+          </Field>
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <Button type="submit" variant="secondary">
+            {t('applyFilters')}
+          </Button>
+        </div>
       </form>
 
       <DataTable

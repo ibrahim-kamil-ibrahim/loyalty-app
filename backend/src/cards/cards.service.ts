@@ -91,12 +91,42 @@ export class CardsService {
       where: { id: { in: rows.map((r) => r.id) } },
       orderBy: { createdAt: 'desc' },
       include: {
-        business: { select: { name: true } },
+        business: { select: { name: true, logoUrl: true } },
         customer: { select: { fullName: true, phone: true } },
       },
     });
 
     return created.map((c) => toCardResponse(c, null));
+  }
+
+  async updateBusinessLogo(
+    actor: AuthUser,
+    businessId: string,
+    logoUrl: string | null,
+  ): Promise<{ logoUrl: string | null }> {
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { id: true },
+    });
+    if (!business) {
+      throw apiError(HttpStatus.NOT_FOUND, 'BUSINESS_NOT_FOUND', 'Business not found.');
+    }
+
+    const updated = await this.prisma.business.update({
+      where: { id: businessId },
+      data: { logoUrl },
+      select: { logoUrl: true },
+    });
+
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'business.logo_updated',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { logoUrl: updated.logoUrl },
+    });
+
+    return { logoUrl: updated.logoUrl };
   }
 
   async listForAdmin(businessId: string): Promise<PhysicalCardResponse[]> {
@@ -155,7 +185,7 @@ export class CardsService {
           : {}),
       },
       include: {
-        business: { select: { name: true } },
+        business: { select: { name: true, logoUrl: true } },
         customer: { select: { fullName: true, phone: true } },
       },
     });
@@ -338,7 +368,7 @@ export class CardsService {
           assignedById: actor.sub,
         },
         include: {
-          business: { select: { name: true } },
+          business: { select: { name: true, logoUrl: true } },
           customer: { select: { fullName: true, phone: true } },
         },
       });
@@ -418,7 +448,7 @@ export class CardsService {
       const card = await tx.physicalCard.findUnique({
         where: { id: cardId },
         include: {
-          business: { select: { name: true } },
+          business: { select: { name: true, logoUrl: true } },
           customer: { select: { fullName: true, phone: true } },
         },
       });
@@ -575,7 +605,7 @@ export class CardsService {
       where: { id: cardId },
       data: { status: input.status },
       include: {
-        business: { select: { name: true } },
+        business: { select: { name: true, logoUrl: true } },
         customer: { select: { fullName: true, phone: true } },
       },
     });
@@ -779,7 +809,7 @@ export class CardsService {
       orderBy: { createdAt: 'desc' },
       take: 250,
       include: {
-        business: { select: { name: true } },
+        business: { select: { name: true, logoUrl: true } },
         customer: { select: { fullName: true, phone: true } },
       },
     });
@@ -859,7 +889,7 @@ function toCardResponse(
     customerId: string | null;
     assignedAt: Date | null;
     createdAt: Date;
-    business: { name: string };
+    business: { name: string; logoUrl?: string | null };
     customer: { fullName: string | null; phone: string } | null;
   },
   walletBalance: number | null,
@@ -869,6 +899,7 @@ function toCardResponse(
     id: card.id,
     businessId: card.businessId,
     businessName: card.business.name,
+    businessLogoUrl: card.business.logoUrl ?? null,
     cardCode: card.cardCode,
     qrToken: card.qrToken,
     designTemplate: card.designTemplate,

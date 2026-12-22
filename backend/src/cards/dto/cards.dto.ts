@@ -90,6 +90,14 @@ export class UpdateAdminCardInput {
   bonusMultiplier?: string;
 }
 
+export class UpdateBusinessLogoInput {
+  @ApiPropertyOptional({ nullable: true, description: 'Uploaded business logo path (/uploads/...).' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  logoUrl?: string | null;
+}
+
 export class UploadCardDesignResponse {
   @ApiProperty()
   imageUrl!: string;
@@ -171,6 +179,9 @@ export class PhysicalCardResponse {
 
   @ApiProperty()
   businessName!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  businessLogoUrl!: string | null;
 
   @ApiProperty()
   cardCode!: string;

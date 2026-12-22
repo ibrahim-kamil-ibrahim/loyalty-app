@@ -35,6 +35,7 @@ import {
   TransferCoinsInput,
   TransferCoinsResponse,
   UpdateAdminCardInput,
+  UpdateBusinessLogoInput,
   UpdateCardAmountInput,
   UpdateCardAmountResponse,
   UpdateCardStatusInput,
@@ -106,6 +107,17 @@ export class CardsController {
     @Param('businessId', ParseUUIDPipe) businessId: string,
   ): Promise<PhysicalCardResponse[]> {
     return this.cards.listForAdmin(businessId);
+  }
+
+  @Patch('admin/businesses/:businessId/cards/logo')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Updates the business logo displayed on physical cards.' })
+  updateBusinessLogo(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: UpdateBusinessLogoInput,
+  ): Promise<{ logoUrl: string | null }> {
+    return this.cards.updateBusinessLogo(requireUser(request), businessId, input.logoUrl ?? null);
   }
 
   @Patch('admin/businesses/:businessId/cards/:cardId')

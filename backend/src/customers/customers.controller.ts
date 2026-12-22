@@ -24,6 +24,16 @@ export class CustomersController {
     return this.customers.list(requireUser(request), businessId, query);
   }
 
+  @Get('analytics')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Customer analytics summary for the business.' })
+  analytics(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ) {
+    return this.customers.analytics(requireUser(request), businessId);
+  }
+
   /**
    * Manually mark one customer's wallet redeem-active. Sets activatedAt, writes
    * no ledger row, requires a reason, and is audit-logged + tenant-checked.

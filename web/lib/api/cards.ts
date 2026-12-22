@@ -7,6 +7,7 @@ export type PhysicalCard = {
   id: string;
   businessId: string;
   businessName: string;
+  businessLogoUrl: string | null;
   cardCode: string;
   qrToken: string;
   designTemplate: CardDesignTemplate;
@@ -109,6 +110,16 @@ export function updateAdminCard(
   return apiJson<PhysicalCard>(`/admin/businesses/${businessId}/cards/${cardId}`, {
     method: 'PATCH',
     body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminBusinessLogo(
+  businessId: string,
+  logoUrl: string | null,
+): Promise<{ logoUrl: string | null }> {
+  return apiJson<{ logoUrl: string | null }>(`/admin/businesses/${businessId}/cards/logo`, {
+    method: 'PATCH',
+    body: JSON.stringify({ logoUrl }),
   });
 }
 

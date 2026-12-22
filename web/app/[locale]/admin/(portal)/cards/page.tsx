@@ -8,6 +8,7 @@ import {
   deleteAllAdminCards,
   generateAdminCards,
   listAdminCards,
+  updateAdminBusinessLogo,
   updateAdminCard,
   uploadCardDesignImage,
   type CardDesignTemplate,
@@ -62,7 +63,7 @@ function AdminCardsPage() {
   const [bonusMultiplier, setBonusMultiplier] = useState('1');
   const [frontImageUrl, setFrontImageUrl] = useState<string | null>(null);
   const [backImageUrl, setBackImageUrl] = useState<string | null>(null);
-  const [uploadingSide, setUploadingSide] = useState<'front' | 'back' | null>(null);
+  const [uploadingSide, setUploadingSide] = useState<'front' | 'back' | 'logo' | null>(null);
 
   const [editingCard, setEditingCard] = useState<PhysicalCard | null>(null);
   const [editTemplate, setEditTemplate] = useState<CardDesignTemplate>('navy-gold');
@@ -147,6 +148,44 @@ function AdminCardsPage() {
         else setBackImageUrl(res.imageUrl);
       }
       setToast(t('uploadSuccess'));
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : t('loadError'));
+    } finally {
+      setUploadingSide(null);
+    }
+  }
+
+  async function handleBusinessLogoUpload(e: ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !businessId) return;
+
+    setUploadingSide('logo');
+    try {
+      const uploaded = await uploadCardDesignImage(file);
+      const updated = await updateAdminBusinessLogo(businessId, uploaded.imageUrl);
+      setBusinesses((prev) =>
+        prev.map((b) => (b.id === businessId ? { ...b, logoUrl: updated.logoUrl } : b)),
+      );
+      setCards((prev) => prev.map((c) => ({ ...c, businessLogoUrl: updated.logoUrl })));
+      setToast(t('logoUploadSuccess'));
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : t('loadError'));
+    } finally {
+      setUploadingSide(null);
+    }
+  }
+
+  async function handleClearBusinessLogo(): Promise<void> {
+    if (!businessId) return;
+    setUploadingSide('logo');
+    try {
+      const updated = await updateAdminBusinessLogo(businessId, null);
+      setBusinesses((prev) =>
+        prev.map((b) => (b.id === businessId ? { ...b, logoUrl: updated.logoUrl } : b)),
+      );
+      setCards((prev) => prev.map((c) => ({ ...c, businessLogoUrl: updated.logoUrl })));
+      setToast(t('logoRemovedToast'));
     } catch (err) {
       setToast(err instanceof Error ? err.message : t('loadError'));
     } finally {
@@ -415,8 +454,17 @@ function AdminCardsPage() {
                   </Field>
                 </div>
 
-                {/* Front & Back custom design uploads */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {/* Business Logo + Front & Back custom design uploads */}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <DesignUploadBox
+                    label={t('businessLogoLabel')}
+                    uploadText={t('uploadDesign')}
+                    clearText={t('clearDesign')}
+                    imageUrl={selectedBusiness?.logoUrl ?? null}
+                    uploading={uploadingSide === 'logo'}
+                    onFileChange={(e) => void handleBusinessLogoUpload(e)}
+                    onClear={() => void handleClearBusinessLogo()}
+                  />
                   <DesignUploadBox
                     label={t('frontDesignLabel')}
                     uploadText={t('uploadDesign')}
@@ -506,6 +554,7 @@ function AdminCardsPage() {
                   >
                     <MasterCardPreview
                       businessName={card.businessName}
+                      businessLogoUrl={card.businessLogoUrl ?? selectedBusiness?.logoUrl ?? null}
                       cardCode={card.cardCode}
                       qrToken={card.qrToken}
                       designTemplate={card.designTemplate}
@@ -517,6 +566,7 @@ function AdminCardsPage() {
                       onPrint={(qrDataUrl) =>
                         openSingleCardPrintWindow({
                           businessName: card.businessName,
+                          businessLogoUrl: card.businessLogoUrl ?? selectedBusiness?.logoUrl ?? null,
                           cardCode: card.cardCode,
                           qrToken: card.qrToken,
                           designTemplate: card.designTemplate,

@@ -35,20 +35,66 @@ export class CustomersService {
     await this.tenancy.assertBusinessAccess(user, businessId);
 
     const limit = pageSize(query.limit);
-    const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
+    const sort = query.sort ?? 'newest';
+    const isOffsetCursor = query.cursor?.startsWith('offset:') ?? false;
+    const offset = isOffsetCursor ? Math.max(0, Number(query.cursor!.slice('offset:'.length)) || 0) : 0;
+    const cursor = !isOffsetCursor && query.cursor ? decodeCursor(query.cursor) : undefined;
+
+    const search = query.search?.trim();
+    const balanceFilter: { gte?: number; lte?: number } = {};
+    if (query.minBalance !== undefined) balanceFilter.gte = query.minBalance;
+    if (query.maxBalance !== undefined) balanceFilter.lte = query.maxBalance;
+
+    const createdAtFilter: { gte?: Date; lte?: Date } = {};
+    if (query.from) createdAtFilter.gte = new Date(query.from);
+    if (query.to) {
+      const end = new Date(query.to);
+      if (query.to.length <= 10) {
+        end.setUTCHours(23, 59, 59, 999);
+      }
+      createdAtFilter.lte = end;
+    }
+
+    const customerWhere: Record<string, unknown> = {};
+    if (query.claimed === 'CLAIMED') customerWhere.claimedAt = { not: null };
+    if (query.claimed === 'UNCLAIMED') customerWhere.claimedAt = null;
+    if (query.language) customerWhere.language = query.language;
+    if (query.smsOptOut === 'ENABLED') customerWhere.smsOptOut = false;
+    if (query.smsOptOut === 'OPTED_OUT') customerWhere.smsOptOut = true;
+
+    const orderBy =
+      sort === 'oldest'
+        ? [{ createdAt: 'asc' as const }, { customerId: 'asc' as const }]
+        : sort === 'highest_balance'
+          ? [{ balance: 'desc' as const }, { createdAt: 'desc' as const }, { customerId: 'desc' as const }]
+          : sort === 'lowest_balance'
+            ? [{ balance: 'asc' as const }, { createdAt: 'desc' as const }, { customerId: 'desc' as const }]
+            : sort === 'name_asc'
+              ? [{ customer: { fullName: 'asc' as const } }, { customerId: 'asc' as const }]
+              : [{ createdAt: 'desc' as const }, { customerId: 'desc' as const }];
 
     const rows = await this.prisma.coinWallet.findMany({
       where: {
         businessId,
-        ...(query.search
+        ...(query.status === 'ACTIVE'
+          ? { activatedAt: { not: null } }
+          : query.status === 'LOCKED'
+            ? { activatedAt: null }
+            : {}),
+        ...(Object.keys(balanceFilter).length > 0 ? { balance: balanceFilter } : {}),
+        ...(Object.keys(createdAtFilter).length > 0 ? { createdAt: createdAtFilter } : {}),
+        ...(Object.keys(customerWhere).length > 0 ? { customer: customerWhere } : {}),
+        ...(search
           ? {
               OR: [
-                { customer: { phone: { contains: query.search, mode: 'insensitive' } } },
-                { customerCode: { contains: query.search, mode: 'insensitive' } },
+                { customer: { phone: { contains: search, mode: 'insensitive' } } },
+                { customer: { fullName: { contains: search, mode: 'insensitive' } } },
+                { customer: { email: { contains: search, mode: 'insensitive' } } },
+                { customerCode: { contains: search, mode: 'insensitive' } },
               ],
             }
           : {}),
-        ...(cursor
+        ...(cursor && sort === 'newest'
           ? {
               OR: [
                 { createdAt: { lt: cursor.createdAt } },
@@ -56,8 +102,17 @@ export class CustomersService {
               ],
             }
           : {}),
+        ...(cursor && sort === 'oldest'
+          ? {
+              OR: [
+                { createdAt: { gt: cursor.createdAt } },
+                { createdAt: cursor.createdAt, customerId: { gt: cursor.id } },
+              ],
+            }
+          : {}),
       },
-      orderBy: [{ createdAt: 'desc' }, { customerId: 'desc' }],
+      orderBy,
+      ...(sort !== 'newest' && sort !== 'oldest' ? { skip: offset } : {}),
       take: limit + 1,
       include: {
         customer: {
@@ -99,8 +154,97 @@ export class CustomersService {
       })),
       nextCursor:
         hasMore && last
-          ? encodeCursor({ createdAt: last.createdAt, id: last.customerId })
+          ? sort === 'newest' || sort === 'oldest'
+            ? encodeCursor({ createdAt: last.createdAt, id: last.customerId })
+            : `offset:${offset + limit}`
           : null,
+    };
+  }
+
+  async analytics(user: AuthUser, businessId: string) {
+    await this.tenancy.assertBusinessAccess(user, businessId);
+
+    const now = new Date();
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const wallets = await this.prisma.coinWallet.findMany({
+      where: { businessId },
+      orderBy: [{ balance: 'desc' }, { createdAt: 'asc' }],
+      select: {
+        balance: true,
+        customerCode: true,
+        activatedAt: true,
+        createdAt: true,
+        customer: {
+          select: {
+            id: true,
+            phone: true,
+            fullName: true,
+            language: true,
+            claimedAt: true,
+            smsOptOut: true,
+          },
+        },
+      },
+    });
+
+    const totalCustomers = wallets.length;
+    let activeWallets = 0;
+    let lockedWallets = 0;
+    let claimedCustomers = 0;
+    let unclaimedCustomers = 0;
+    let smsEnabledCount = 0;
+    let smsOptOutCount = 0;
+    let totalCoins = 0;
+    let newLast7Days = 0;
+    let newLast30Days = 0;
+    const languages = { EN: 0, OM: 0, AM: 0 };
+
+    for (const w of wallets) {
+      if (w.activatedAt != null) activeWallets += 1;
+      else lockedWallets += 1;
+
+      if (w.customer.claimedAt != null) claimedCustomers += 1;
+      else unclaimedCustomers += 1;
+
+      if (w.customer.smsOptOut) smsOptOutCount += 1;
+      else smsEnabledCount += 1;
+
+      totalCoins += w.balance;
+      if (w.createdAt >= sevenDaysAgo) newLast7Days += 1;
+      if (w.createdAt >= thirtyDaysAgo) newLast30Days += 1;
+
+      if (w.customer.language === 'OM') languages.OM += 1;
+      else if (w.customer.language === 'AM') languages.AM += 1;
+      else languages.EN += 1;
+    }
+
+    const avgBalance = totalCustomers > 0 ? Math.round((totalCoins / totalCustomers) * 10) / 10 : 0;
+
+    const topCustomers = wallets.slice(0, 5).map((w) => ({
+      id: w.customer.id,
+      displayName: w.customer.fullName ?? maskPhone(w.customer.phone),
+      phone: w.customer.phone,
+      customerCode: w.customerCode ?? null,
+      balance: w.balance,
+      activated: w.activatedAt != null,
+    }));
+
+    return {
+      totalCustomers,
+      activeWallets,
+      lockedWallets,
+      claimedCustomers,
+      unclaimedCustomers,
+      smsEnabledCount,
+      smsOptOutCount,
+      totalCoins,
+      avgBalance,
+      newLast7Days,
+      newLast30Days,
+      languages,
+      topCustomers,
     };
   }
 

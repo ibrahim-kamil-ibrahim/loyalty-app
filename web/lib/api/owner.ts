@@ -73,6 +73,51 @@ export type CustomerWallet = {
   wallet: CustomerWalletState;
 };
 
+export type CustomerSortOption =
+  | 'newest'
+  | 'oldest'
+  | 'highest_balance'
+  | 'lowest_balance'
+  | 'name_asc';
+
+export type CustomerListFilters = {
+  search?: string;
+  status?: 'ACTIVE' | 'LOCKED';
+  claimed?: 'CLAIMED' | 'UNCLAIMED';
+  language?: 'EN' | 'AM' | 'OM';
+  smsOptOut?: 'ENABLED' | 'OPTED_OUT';
+  minBalance?: number;
+  maxBalance?: number;
+  from?: string;
+  to?: string;
+  sort?: CustomerSortOption;
+  cursor?: string;
+  limit?: number;
+};
+
+export type CustomerAnalytics = {
+  totalCustomers: number;
+  activeWallets: number;
+  lockedWallets: number;
+  claimedCustomers: number;
+  unclaimedCustomers: number;
+  smsEnabledCount: number;
+  smsOptOutCount: number;
+  totalCoins: number;
+  avgBalance: number;
+  newLast7Days: number;
+  newLast30Days: number;
+  languages: { EN: number; OM: number; AM: number };
+  topCustomers: Array<{
+    id: string;
+    displayName: string;
+    phone: string;
+    customerCode: string | null;
+    balance: number;
+    activated: boolean;
+  }>;
+};
+
 export type LedgerRow = {
   id: string;
   type: 'EARN' | 'REDEEM' | 'ADJUST' | 'EXPIRE';
@@ -365,15 +410,34 @@ export function resetStaffPassword(
 
 export function listBusinessCustomers(
   businessId: string,
-  query: { search?: string; cursor?: string; limit?: number } = {},
+  query: CustomerListFilters = {},
 ): Promise<Page<CustomerWallet>> {
-  return withReauth(async () =>
-    unwrap<Page<CustomerWallet>>(
-      await backend.GET('/api/v1/businesses/{businessId}/customers', {
-        params: { path: { businessId }, query },
-      }),
-    ),
-  );
+  return withReauth(async () => {
+    const params = new URLSearchParams();
+    for (const [key, val] of Object.entries(query)) {
+      if (val !== undefined && val !== '') params.set(key, String(val));
+    }
+    const qs = params.toString();
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/businesses/${businessId}/customers${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as Page<CustomerWallet>;
+  });
+}
+
+export function getBusinessCustomerAnalytics(businessId: string): Promise<CustomerAnalytics> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/businesses/${businessId}/customers/analytics`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as CustomerAnalytics;
+  });
 }
 
 export function activateCustomerWallet(

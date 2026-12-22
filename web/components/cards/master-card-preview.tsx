@@ -37,8 +37,16 @@ export function resolveCardImageUrl(path: string | null | undefined): string | n
   return `${API_URL}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+function businessInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return 'LC';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
 export function MasterCardPreview({
   businessName,
+  businessLogoUrl,
   cardCode,
   qrToken,
   designTemplate,
@@ -50,6 +58,7 @@ export function MasterCardPreview({
   backLabel = 'Back',
 }: {
   businessName: string;
+  businessLogoUrl?: string | null;
   cardCode: string;
   qrToken: string;
   designTemplate: CardDesignTemplate;
@@ -65,6 +74,8 @@ export function MasterCardPreview({
   const style = TEMPLATES[designTemplate] ?? TEMPLATES['navy-gold'];
   const frontBg = resolveCardImageUrl(frontImageUrl);
   const backBg = resolveCardImageUrl(backImageUrl);
+  const logoSrc = resolveCardImageUrl(businessLogoUrl);
+  const initials = businessInitials(businessName);
 
   useEffect(() => {
     let active = true;
@@ -133,10 +144,20 @@ export function MasterCardPreview({
                   {businessName}
                 </h3>
               </div>
-              <div className="flex items-center -space-x-2">
-                <span className="size-6 rounded-full bg-[#EB001B]/90" />
-                <span className="size-6 rounded-full bg-[#F79E1B]/90" />
-              </div>
+              {logoSrc ? (
+                <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white/95 p-1 shadow-sm ring-1 ring-amber-300/50">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={logoSrc}
+                    alt={businessName}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-amber-300/50 bg-white/10 text-xs font-extrabold tracking-wider text-amber-300 shadow-sm backdrop-blur-xs">
+                  {initials}
+                </div>
+              )}
             </div>
 
             <div className="flex items-end justify-between gap-3">
@@ -204,6 +225,7 @@ export function MasterCardPreview({
 
 type PrintableCard = {
   businessName: string;
+  businessLogoUrl?: string | null;
   cardCode: string;
   qrToken: string;
   designTemplate: CardDesignTemplate;
@@ -218,6 +240,11 @@ function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string
 
   const frontImg = resolveCardImageUrl(card.frontImageUrl);
   const backImg = resolveCardImageUrl(card.backImageUrl);
+  const logoImg = resolveCardImageUrl(card.businessLogoUrl);
+  const initials = esc(businessInitials(card.businessName));
+  const logoHtml = logoImg
+    ? `<div class="biz-logo"><img src="${esc(logoImg)}" alt="${esc(card.businessName)}" /></div>`
+    : `<div class="biz-monogram" style="color:${style.accent}; border-color:${style.accent}">${initials}</div>`;
   const frontBgCss = frontImg
     ? `background-image: linear-gradient(180deg, rgba(10,16,28,0.35), rgba(10,16,28,0.55)), url('${esc(frontImg)}'); background-size: cover; background-position: center;`
     : `background: ${style.printBg};`;
@@ -233,7 +260,7 @@ function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string
           <div class="tag" style="color:${style.accent}">Loyalty Member Card</div>
           <div class="biz">${esc(card.businessName)}</div>
         </div>
-        <div class="circles"><div class="c1"></div><div class="c2"></div></div>
+        ${logoHtml}
       </div>
       <div class="bottom">
         <div>
@@ -281,10 +308,9 @@ function openPrintDocument(title: string, bodyHtml: string) {
     .top { display: flex; justify-content: space-between; align-items: flex-start; }
     .tag { font-size: 7pt; letter-spacing: 1.5px; text-transform: uppercase; font-weight: 700; }
     .biz { font-size: 12pt; font-weight: 800; margin-top: 2px; }
-    .circles { display: flex; }
-    .c1, .c2 { width: 6mm; height: 6mm; border-radius: 50%; }
-    .c1 { background: #EB001B; opacity: 0.9; }
-    .c2 { background: #F79E1B; opacity: 0.9; margin-left: -2mm; }
+    .biz-logo { width: 9mm; height: 9mm; border-radius: 2mm; background: rgba(255,255,255,0.95); padding: 0.7mm; box-sizing: border-box; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .biz-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .biz-monogram { width: 8.5mm; height: 8.5mm; border-radius: 2mm; border: 0.4mm solid; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 9pt; font-weight: 800; letter-spacing: 0.5px; }
     .stripe { height: 6mm; background: rgba(0,0,0,0.55); border-radius: 1mm; }
     .bottom { display: flex; justify-content: space-between; align-items: flex-end; }
     .label { font-size: 6.5pt; text-transform: uppercase; color: rgba(255,255,255,0.75); }

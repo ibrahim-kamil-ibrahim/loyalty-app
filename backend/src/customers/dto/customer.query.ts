@@ -1,15 +1,84 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Length,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import type { Language } from '../../generated/prisma/client.js';
 
+export const CUSTOMER_SORT_OPTIONS = [
+  'newest',
+  'oldest',
+  'highest_balance',
+  'lowest_balance',
+  'name_asc',
+] as const;
+export type CustomerSortOption = (typeof CUSTOMER_SORT_OPTIONS)[number];
+
 /** GET /businesses/:businessId/customers */
 export class CustomerQuery extends PaginationQuery {
-  @ApiPropertyOptional({ description: 'Matches the customer phone (prefix, case-insensitive).' })
+  @ApiPropertyOptional({ description: 'Matches phone, Customer ID, name, or email.' })
   @IsOptional()
   @IsString()
-  @MaxLength(30)
+  @MaxLength(60)
   search?: string;
+
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'LOCKED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'LOCKED'])
+  status?: 'ACTIVE' | 'LOCKED';
+
+  @ApiPropertyOptional({ enum: ['CLAIMED', 'UNCLAIMED'] })
+  @IsOptional()
+  @IsIn(['CLAIMED', 'UNCLAIMED'])
+  claimed?: 'CLAIMED' | 'UNCLAIMED';
+
+  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM'] })
+  @IsOptional()
+  @IsIn(['EN', 'AM', 'OM'])
+  language?: Language;
+
+  @ApiPropertyOptional({ enum: ['ENABLED', 'OPTED_OUT'] })
+  @IsOptional()
+  @IsIn(['ENABLED', 'OPTED_OUT'])
+  smsOptOut?: 'ENABLED' | 'OPTED_OUT';
+
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  minBalance?: number;
+
+  @ApiPropertyOptional({ minimum: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  maxBalance?: number;
+
+  @ApiPropertyOptional({ description: 'Joined on or after (ISO date).' })
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @ApiPropertyOptional({ description: 'Joined on or before (ISO date).' })
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  @ApiPropertyOptional({ enum: CUSTOMER_SORT_OPTIONS, default: 'newest' })
+  @IsOptional()
+  @IsIn(CUSTOMER_SORT_OPTIONS)
+  sort?: CustomerSortOption;
 }
 
 export class CustomerSummary {

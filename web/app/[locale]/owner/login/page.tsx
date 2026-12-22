@@ -1,10 +1,10 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { Link, useRouter } from '@/i18n/navigation';
-import { login, logout } from '@/lib/api/auth';
-import { ApiError } from '@/lib/api/client';
+import { getMe, login, logout } from '@/lib/api/auth';
+import { ApiError, getAccessToken, refreshSession } from '@/lib/api/client';
 import { LocaleSwitcher } from '@/components/locale-switcher';
 import { Alert, Button, Field, Input, Spinner } from '@/components/admin/ui';
 
@@ -17,6 +17,25 @@ export default function OwnerLoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const hasSession = getAccessToken() !== null || (await refreshSession('owner'));
+      if (!hasSession || cancelled) return;
+      try {
+        const me = await getMe();
+        if (!cancelled && me.role === 'OWNER') {
+          router.replace('/owner');
+        }
+      } catch {
+        // Stay on login page.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();

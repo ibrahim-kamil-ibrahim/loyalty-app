@@ -71,13 +71,23 @@ export function unwrap<T>(result: {
 
 let refreshing: Promise<boolean> | null = null;
 
+function currentPortal(): 'admin' | 'owner' | null {
+  if (typeof window === 'undefined') return null;
+  const segments = window.location.pathname.split('/');
+  if (segments.includes('owner')) return 'owner';
+  if (segments.includes('admin')) return 'admin';
+  return null;
+}
+
 /**
  * Exchanges the httpOnly refresh cookie for a new access token (the Next route
  * handler talks to the backend and rotates the cookie). Deduplicated so a page
  * with several parallel requests refreshes once.
  */
-export function refreshSession(): Promise<boolean> {
-  refreshing ??= fetch('/api/auth/refresh', { method: 'POST' })
+export function refreshSession(portal?: 'admin' | 'owner' | null): Promise<boolean> {
+  const target = portal ?? currentPortal();
+  const query = target ? `?portal=${target}` : '';
+  refreshing ??= fetch(`/api/auth/refresh${query}`, { method: 'POST' })
     .then(async (response) => {
       if (!response.ok) {
         setAccessToken(null);

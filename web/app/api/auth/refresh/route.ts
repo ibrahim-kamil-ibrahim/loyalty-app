@@ -1,19 +1,21 @@
 import { cookies } from 'next/headers';
-import { REFRESH_COOKIE, refreshCookieOptions } from '@/lib/auth/cookie';
+import { REFRESH_COOKIE, refreshCookieName, refreshCookieOptions } from '@/lib/auth/cookie';
 
 const SERVER_API_URL =
   process.env.API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 /**
- * POST /api/auth/refresh
+ * POST /api/auth/refresh?portal=admin|owner
  *
  * Reads the httpOnly refresh cookie, exchanges it with the backend (rotation:
  * the old token is revoked), stores the rotated token back in the cookie and
  * returns only the access token to the browser.
  */
-export async function POST(): Promise<Response> {
+export async function POST(request: Request): Promise<Response> {
+  const portal = new URL(request.url).searchParams.get('portal');
+  const cookieName = refreshCookieName(portal);
   const jar = await cookies();
-  const refreshToken = jar.get(REFRESH_COOKIE)?.value;
+  const refreshToken = jar.get(cookieName)?.value ?? jar.get(REFRESH_COOKIE)?.value;
 
   if (!refreshToken) {
     return Response.json({ error: 'NO_SESSION' }, { status: 401 });
@@ -37,12 +39,12 @@ export async function POST(): Promise<Response> {
   }
 
   if (!upstream.ok) {
-    jar.delete(REFRESH_COOKIE);
+    jar.delete(cookieName);
     return Response.json({ error: 'SESSION_EXPIRED' }, { status: 401 });
   }
 
   const data = (await upstream.json()) as { accessToken: string; refreshToken: string };
-  jar.set(REFRESH_COOKIE, data.refreshToken, refreshCookieOptions());
+  jar.set(cookieName, data.refreshToken, refreshCookieOptions());
 
   return Response.json({ accessToken: data.accessToken });
 }

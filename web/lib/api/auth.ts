@@ -20,10 +20,17 @@ export async function login(email: string, password: string): Promise<LoginResul
     user: { role: Me['role'] };
   }>(response);
 
+  const portal =
+    data.user.role === 'SUPER_ADMIN'
+      ? 'admin'
+      : data.user.role === 'OWNER'
+        ? 'owner'
+        : undefined;
+
   const session = await fetch('/api/auth/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refreshToken: data.refreshToken }),
+    body: JSON.stringify({ refreshToken: data.refreshToken, portal }),
   });
   if (!session.ok) throw new Error('Could not start a session.');
 
@@ -33,7 +40,16 @@ export async function login(email: string, password: string): Promise<LoginResul
 
 /** Clears the refresh cookie and the in-memory access token. */
 export async function logout(): Promise<void> {
-  await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+  const portal =
+    typeof window !== 'undefined'
+      ? window.location.pathname.split('/').includes('owner')
+        ? 'owner'
+        : window.location.pathname.split('/').includes('admin')
+          ? 'admin'
+          : null
+      : null;
+  const query = portal ? `?portal=${portal}` : '';
+  await fetch(`/api/auth/logout${query}`, { method: 'POST' }).catch(() => undefined);
   setAccessToken(null);
 }
 

@@ -1,6 +1,12 @@
 /** Name and options of the httpOnly cookie that carries the refresh token. */
 export const REFRESH_COOKIE = 'loyalty_refresh';
 
+export function refreshCookieName(portal?: string | null): string {
+  if (portal === 'admin') return 'loyalty_admin_refresh';
+  if (portal === 'owner') return 'loyalty_owner_refresh';
+  return REFRESH_COOKIE;
+}
+
 export function refreshCookieOptions() {
   return {
     httpOnly: true,

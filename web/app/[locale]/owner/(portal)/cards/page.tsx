@@ -49,6 +49,17 @@ function OwnerCardsPage() {
   const [editAmount, setEditAmount] = useState('');
 
   const availableCards = (cards.data ?? []).filter((c) => c.status === 'GENERATED');
+  const selectedCard = availableCards.find((c) => c.cardCode === cardCode) ?? null;
+  const previewCoins = (() => {
+    if (!selectedCard) return null;
+    const amt = Number(amountEtb);
+    const rate = Number(selectedCard.etbPerCoin);
+    const mult = Number(selectedCard.bonusMultiplier);
+    if (!Number.isFinite(amt) || amt <= 0 || !Number.isFinite(rate) || rate <= 0 || !Number.isFinite(mult) || mult <= 0) {
+      return null;
+    }
+    return Math.floor((amt / rate) * mult);
+  })();
   const customerList = customers.data?.data ?? [];
   const isNewCustomer =
     selectedCustomer === NEW_CUSTOMER_VALUE || (!customers.loading && customerList.length === 0);
@@ -146,7 +157,14 @@ function OwnerCardsPage() {
     {
       key: 'cardCode',
       header: t('colCardId'),
-      render: (row) => <span className="font-mono font-semibold text-brand">{row.cardCode}</span>,
+      render: (row) => (
+        <div>
+          <span className="font-mono font-semibold text-brand">{row.cardCode}</span>
+          <p className="text-[11px] text-foreground/55">
+            {row.etbPerCoin} ETB = 1 coin (×{row.bonusMultiplier})
+          </p>
+        </div>
+      ),
     },
     {
       key: 'status',
@@ -296,7 +314,15 @@ function OwnerCardsPage() {
             </>
           ) : null}
 
-          <Field label={t('amountLabel')} hint={t('amountHint')} htmlFor="assign-amount">
+          <Field
+            label={t('amountLabel')}
+            hint={
+              selectedCard
+                ? `${t('cardRuleBadge', { etb: selectedCard.etbPerCoin, multiplier: selectedCard.bonusMultiplier })}${previewCoins !== null ? ` · ${t('coinsPreview', { coins: formatNumber(previewCoins) })}` : ''}`
+                : t('amountHint')
+            }
+            htmlFor="assign-amount"
+          >
             <Input
               id="assign-amount"
               inputMode="decimal"
@@ -350,7 +376,15 @@ function OwnerCardsPage() {
             void onSaveAmount();
           }}
         >
-          <Field label={t('amountLabel')} hint={t('amountHint')} htmlFor="edit-amount">
+          <Field
+            label={t('amountLabel')}
+            hint={
+              editCard
+                ? t('cardRuleBadge', { etb: editCard.etbPerCoin, multiplier: editCard.bonusMultiplier })
+                : t('amountHint')
+            }
+            htmlFor="edit-amount"
+          >
             <Input
               id="edit-amount"
               inputMode="decimal"

@@ -1,8 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { AuditService, auditData } from '../audit/audit.service.js';
-import { computeEarnCoins, decimalToScaled, evaluateEarn } from '../coin-engine/coin-math.js';
-import { startOfDayAddis } from '../coin-engine/addis-time.js';
+import { computeEarnCoins, decimalToScaled } from '../coin-engine/coin-math.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { apiError } from '../common/api-error.js';
 import { allocateCustomerCode } from '../common/customer-code.js';
@@ -52,6 +51,16 @@ export class CardsService {
     const designTemplate = input.designTemplate ?? 'navy-gold';
     const frontImageUrl = input.frontImageUrl ?? null;
     const backImageUrl = input.backImageUrl ?? null;
+    const etbPerCoin = input.etbPerCoin?.trim() || '100.00';
+    const bonusMultiplier = input.bonusMultiplier?.trim() || '1.00';
+    if (decimalToScaled(etbPerCoin, 2) <= 0n || decimalToScaled(bonusMultiplier, 2) <= 0n) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_CARD_RULE',
+        'etbPerCoin and bonusMultiplier must be greater than zero.',
+      );
+    }
+
     const rows = Array.from({ length: input.count }, () => {
       const suffix = randomBytes(4).toString('hex').toUpperCase();
       return {
@@ -62,6 +71,8 @@ export class CardsService {
         designTemplate,
         frontImageUrl,
         backImageUrl,
+        etbPerCoin: new Prisma.Decimal(etbPerCoin),
+        bonusMultiplier: new Prisma.Decimal(bonusMultiplier),
         createdById: actor.sub,
       };
     });
@@ -73,7 +84,7 @@ export class CardsService {
       action: 'card.batch_generated',
       entity: 'business',
       entityId: business.id,
-      metadata: { count: input.count, designTemplate },
+      metadata: { count: input.count, designTemplate, etbPerCoin, bonusMultiplier },
     });
 
     const created = await this.prisma.physicalCard.findMany({
@@ -118,6 +129,17 @@ export class CardsService {
       throw apiError(HttpStatus.NOT_FOUND, 'CARD_NOT_FOUND', 'Physical card not found.');
     }
 
+    if (
+      (input.etbPerCoin !== undefined && decimalToScaled(input.etbPerCoin, 2) <= 0n) ||
+      (input.bonusMultiplier !== undefined && decimalToScaled(input.bonusMultiplier, 2) <= 0n)
+    ) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_CARD_RULE',
+        'etbPerCoin and bonusMultiplier must be greater than zero.',
+      );
+    }
+
     const updated = await this.prisma.physicalCard.update({
       where: { id: cardId },
       data: {
@@ -125,6 +147,12 @@ export class CardsService {
         ...(input.frontImageUrl !== undefined ? { frontImageUrl: input.frontImageUrl } : {}),
         ...(input.backImageUrl !== undefined ? { backImageUrl: input.backImageUrl } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.etbPerCoin !== undefined
+          ? { etbPerCoin: new Prisma.Decimal(input.etbPerCoin.trim()) }
+          : {}),
+        ...(input.bonusMultiplier !== undefined
+          ? { bonusMultiplier: new Prisma.Decimal(input.bonusMultiplier.trim()) }
+          : {}),
       },
       include: {
         business: { select: { name: true } },
@@ -250,76 +278,21 @@ export class CardsService {
         });
       }
 
-      const rule = await tx.coinRule.findUnique({
-        where: { businessId },
-        select: {
-          etbPerCoin: true,
-          bonusMultiplier: true,
-          dailyLimitPerCustomer: true,
-          minPurchaseEtb: true,
-          maxCoinsPerTransaction: true,
-          maxWalletBalance: true,
-          redeemActivationCoins: true,
-          active: true,
-        },
-      });
-
       const existingWallet = await tx.coinWallet.findUnique({
         where: { customerId_businessId: { customerId: customer.id, businessId } },
         select: { balance: true, activatedAt: true },
       });
 
-      let coinsLoaded = 0;
-      if (amountNum > 0) {
-        if (!rule || !rule.active) {
-          throw apiError(
-            HttpStatus.UNPROCESSABLE_ENTITY,
-            'COIN_RULE_INACTIVE',
-            'This business does not have an active coin rule.',
-          );
-        }
-
-        const earnedTodayAgg =
-          rule.dailyLimitPerCustomer > 0
-            ? await tx.transaction.aggregate({
-                where: {
-                  businessId,
-                  customerId: customer.id,
-                  type: TransactionType.EARN,
-                  createdAt: { gte: startOfDayAddis(new Date()) },
-                },
-                _sum: { coins: true },
-              })
-            : null;
-
-        const evalResult = evaluateEarn({
-          amountEtb: input.amountEtb,
-          etbPerCoin: rule.etbPerCoin.toString(),
-          multiplier: rule.bonusMultiplier.toString(),
-          limits: {
-            dailyLimitPerCustomer: rule.dailyLimitPerCustomer,
-            minPurchaseEtb: rule.minPurchaseEtb?.toString() ?? null,
-            maxCoinsPerTransaction: rule.maxCoinsPerTransaction,
-            maxWalletBalance: rule.maxWalletBalance,
-          },
-          walletBalance: existingWallet?.balance ?? 0,
-          earnedToday: earnedTodayAgg?._sum.coins ?? 0,
-        });
-
-        if (!evalResult.ok) {
-          throw apiError(
-            HttpStatus.UNPROCESSABLE_ENTITY,
-            'EARN_BELOW_MIN_PURCHASE',
-            'Initial amount is below the business minimum purchase.',
-          );
-        }
-        coinsLoaded = evalResult.coins;
-      }
+      const cardEtbPerCoin = card.etbPerCoin?.toString() ?? '100.00';
+      const cardMultiplier = card.bonusMultiplier?.toString() ?? '1.00';
+      const coinsLoaded =
+        amountNum > 0
+          ? computeEarnCoins(input.amountEtb, cardEtbPerCoin, cardMultiplier)
+          : 0;
 
       const now = new Date();
-      const balanceAfter = (existingWallet?.balance ?? 0) + coinsLoaded;
-      const shouldActivate =
-        rule?.redeemActivationCoins == null || balanceAfter >= rule.redeemActivationCoins;
+      // Prepaid physical card: customer paid upfront, so wallet activates immediately.
+      const shouldActivate = true;
 
       const customerCode = existingWallet
         ? undefined
@@ -496,30 +469,15 @@ export class CardsService {
         };
       }
 
-      const rule = await tx.coinRule.findUnique({
-        where: { businessId },
-        select: {
-          etbPerCoin: true,
-          bonusMultiplier: true,
-          redeemActivationCoins: true,
-          active: true,
-        },
-      });
-      if (!rule || !rule.active) {
-        throw apiError(
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          'COIN_RULE_INACTIVE',
-          'This business does not have an active coin rule.',
-        );
-      }
+      const cardEtbPerCoin = card.etbPerCoin?.toString() ?? '100.00';
+      const cardMultiplier = card.bonusMultiplier?.toString() ?? '1.00';
 
-      // Coin-rule value of the difference: same formula as EARN, but without
-      // purchase caps — a correction must keep amount and balance consistent.
+      // Prepaid physical card rule value of the difference.
       const magnitude = delta > 0n ? delta : -delta;
       const coins = computeEarnCoins(
         formatSantim(magnitude),
-        rule.etbPerCoin.toString(),
-        rule.bonusMultiplier.toString(),
+        cardEtbPerCoin,
+        cardMultiplier,
       );
       const coinsDelta = delta > 0n ? coins : -coins;
 
@@ -542,11 +500,7 @@ export class CardsService {
         );
       }
 
-      const shouldActivate =
-        coinsDelta > 0 &&
-        wallet.activatedAt == null &&
-        rule.redeemActivationCoins != null &&
-        wallet.balance + coinsDelta >= rule.redeemActivationCoins;
+      const shouldActivate = coinsDelta > 0 && wallet.activatedAt == null;
 
       const updatedWallet =
         coinsDelta !== 0
@@ -899,6 +853,8 @@ function toCardResponse(
     designTemplate: string;
     frontImageUrl: string | null;
     backImageUrl: string | null;
+    etbPerCoin?: { toString(): string } | string;
+    bonusMultiplier?: { toString(): string } | string;
     status: string;
     customerId: string | null;
     assignedAt: Date | null;
@@ -918,6 +874,8 @@ function toCardResponse(
     designTemplate: card.designTemplate,
     frontImageUrl: card.frontImageUrl,
     backImageUrl: card.backImageUrl,
+    etbPerCoin: card.etbPerCoin ? card.etbPerCoin.toString() : '100.00',
+    bonusMultiplier: card.bonusMultiplier ? card.bonusMultiplier.toString() : '1.00',
     status: card.status,
     customerId: card.customerId,
     customerName: card.customer?.fullName ?? null,

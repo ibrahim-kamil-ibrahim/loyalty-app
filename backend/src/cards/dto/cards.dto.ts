@@ -40,6 +40,18 @@ export class GenerateCardsInput {
   @IsString()
   @MaxLength(300)
   backImageUrl?: string;
+
+  @ApiPropertyOptional({ example: '1.00', description: 'ETB required per 1 coin on prepaid card load.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+(\.\d{1,2})?$/, { message: 'etbPerCoin must be a positive decimal like 1 or 100.00.' })
+  etbPerCoin?: string;
+
+  @ApiPropertyOptional({ example: '1.00', description: 'Base multiplier applied to prepaid card load.' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+(\.\d{1,2})?$/, { message: 'bonusMultiplier must be a positive decimal like 1 or 1.50.' })
+  bonusMultiplier?: string;
 }
 
 export class UpdateAdminCardInput {
@@ -64,6 +76,18 @@ export class UpdateAdminCardInput {
   @IsOptional()
   @IsIn(['GENERATED', 'ACTIVE', 'DISABLED'])
   status?: 'GENERATED' | 'ACTIVE' | 'DISABLED';
+
+  @ApiPropertyOptional({ example: '1.00' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+(\.\d{1,2})?$/, { message: 'etbPerCoin must be a positive decimal like 1 or 100.00.' })
+  etbPerCoin?: string;
+
+  @ApiPropertyOptional({ example: '1.00' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d+(\.\d{1,2})?$/, { message: 'bonusMultiplier must be a positive decimal like 1 or 1.50.' })
+  bonusMultiplier?: string;
 }
 
 export class UploadCardDesignResponse {
@@ -162,6 +186,12 @@ export class PhysicalCardResponse {
 
   @ApiPropertyOptional({ nullable: true })
   backImageUrl!: string | null;
+
+  @ApiProperty({ example: '100.00' })
+  etbPerCoin!: string;
+
+  @ApiProperty({ example: '1.00' })
+  bonusMultiplier!: string;
 
   @ApiProperty({ enum: ['GENERATED', 'ACTIVE', 'DISABLED'] })
   status!: string;

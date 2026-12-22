@@ -15,6 +15,8 @@ const assignedCardRow = {
   designTemplate: 'navy-gold',
   frontImageUrl: null,
   backImageUrl: null,
+  etbPerCoin: { toString: () => '50' },
+  bonusMultiplier: { toString: () => '1' },
   status: 'ACTIVE',
   customerId: 'cust-1',
   assignedAt: new Date('2026-12-01T10:00:00Z'),
@@ -114,6 +116,8 @@ describe('CardsService', () => {
             designTemplate: 'navy-gold',
             frontImageUrl: null,
             backImageUrl: null,
+            etbPerCoin: { toString: () => '25.00' },
+            bonusMultiplier: { toString: () => '2.00' },
             status: 'GENERATED',
             customerId: null,
             assignedAt: null,
@@ -130,13 +134,95 @@ describe('CardsService', () => {
     const result = await service.generateBatch(adminActor, 'biz-1', {
       count: 3,
       designTemplate: 'navy-gold',
+      etbPerCoin: '25.00',
+      bonusMultiplier: '2.00',
     });
 
     expect(result).toHaveLength(3);
     expect(result[0].cardCode).toMatch(/^LC-[0-9A-F]{4}-[0-9A-F]{4}$/);
     expect(result[0].qrToken).toMatch(/^LCARD:[0-9a-f]{36}$/);
+    expect(result[0].etbPerCoin).toBe('25.00');
+    expect(result[0].bonusMultiplier).toBe('2.00');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'card.batch_generated', entityId: 'biz-1' }),
+    );
+  });
+
+  it('assignCard uses the physical card rule and activates the wallet immediately without a business coinRule', async () => {
+    const nowCard = {
+      id: 'card-1',
+      businessId: 'biz-1',
+      cardCode: 'LC-1111-2222',
+      qrToken: 'LCARD:x',
+      designTemplate: 'navy-gold',
+      frontImageUrl: null,
+      backImageUrl: null,
+      etbPerCoin: { toString: () => '10.00' },
+      bonusMultiplier: { toString: () => '2.00' },
+      status: 'GENERATED',
+      customerId: null,
+      assignedAt: null,
+      createdAt: new Date('2026-12-20T12:00:00Z'),
+      business: { id: 'biz-1', name: 'History Hotel', status: 'ACTIVE' },
+    };
+    const tx = {
+      physicalCard: {
+        findUnique: vi.fn().mockResolvedValue(nowCard),
+        update: vi.fn().mockResolvedValue({
+          ...nowCard,
+          status: 'ACTIVE',
+          customerId: 'cust-1',
+          assignedAt: new Date('2026-12-22T12:00:00Z'),
+          customer: { fullName: 'Abebe', phone: '+251911223344' },
+        }),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'cust-1',
+          fullName: 'Abebe',
+          phone: '+251911223344',
+          role: Role.CLIENT,
+        }),
+      },
+      business: {
+        update: vi.fn().mockResolvedValue({
+          name: 'History Hotel',
+          customerIdPrefix: 'HH',
+          nextCustomerSeq: 1,
+        }),
+      },
+      coinWallet: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockResolvedValue({ balance: 100 }),
+      },
+      transaction: { create: vi.fn().mockResolvedValue({}) },
+      notification: { create: vi.fn().mockResolvedValue({}) },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: vi.fn().mockImplementation(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    };
+    const tenancy = { assertBusinessAccess: vi.fn().mockResolvedValue(undefined) };
+    const sms = { sendSMS: vi.fn().mockResolvedValue({ status: 'sent', chunks: 1 }) };
+    const service = new CardsService(prisma as never, tenancy as never, {} as never, sms as never);
+
+    // 500 ETB / 10 ETB per coin * 2.00 multiplier = 100 coins
+    const res = await service.assignCard(ownerActor, 'biz-1', {
+      cardCode: 'LC-1111-2222',
+      fullName: 'Abebe',
+      phone: '0911223344',
+      amountEtb: '500.00',
+    });
+
+    expect(res.coinsLoaded).toBe(100);
+    expect(res.walletBalance).toBe(100);
+    expect(tx.coinWallet.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          balance: 100,
+          activatedAt: expect.any(Date),
+        }),
+      }),
     );
   });
 
@@ -301,6 +387,8 @@ describe('CardsService', () => {
             designTemplate: 'navy-gold',
             frontImageUrl: null,
             backImageUrl: null,
+            etbPerCoin: { toString: () => '25.00' },
+            bonusMultiplier: { toString: () => '2.00' },
             status: 'GENERATED',
             customerId: null,
             assignedAt: null,
@@ -373,14 +461,8 @@ describe('CardsService', () => {
     expect(auditRows[0]).toMatchObject({ action: 'card.amount_edited', entityId: 'card-1' });
   });
 
-  it('updateAmount increase adds coins and activates the wallet at the threshold', async () => {
+  it('updateAmount increase adds coins and activates an unactivated wallet', async () => {
     const { tx, prisma, adjustRows } = amountTx({
-      rule: {
-        etbPerCoin: { toString: () => '50' },
-        bonusMultiplier: { toString: () => '1' },
-        redeemActivationCoins: 10,
-        active: true,
-      },
       wallet: { balance: 8, activatedAt: null },
       walletAfter: { balance: 10 },
     });
@@ -391,7 +473,6 @@ describe('CardsService', () => {
 
     expect(result.coinsDelta).toBe(2);
     expect(result.card.walletBalance).toBe(10);
-    // 8 + 2 reaches redeemActivationCoins (10), so the wallet activates.
     expect(tx.coinWallet.update).toHaveBeenCalledWith({
       where: { customerId_businessId: { customerId: 'cust-1', businessId: 'biz-1' } },
       data: { balance: { increment: 2 }, activatedAt: expect.any(Date) },

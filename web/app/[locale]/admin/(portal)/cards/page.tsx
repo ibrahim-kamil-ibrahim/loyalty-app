@@ -58,12 +58,16 @@ function AdminCardsPage() {
 
   const [count, setCount] = useState('10');
   const [designTemplate, setDesignTemplate] = useState<CardDesignTemplate>('navy-gold');
+  const [etbPerCoin, setEtbPerCoin] = useState('1');
+  const [bonusMultiplier, setBonusMultiplier] = useState('1');
   const [frontImageUrl, setFrontImageUrl] = useState<string | null>(null);
   const [backImageUrl, setBackImageUrl] = useState<string | null>(null);
   const [uploadingSide, setUploadingSide] = useState<'front' | 'back' | null>(null);
 
   const [editingCard, setEditingCard] = useState<PhysicalCard | null>(null);
   const [editTemplate, setEditTemplate] = useState<CardDesignTemplate>('navy-gold');
+  const [editEtbPerCoin, setEditEtbPerCoin] = useState('1');
+  const [editBonusMultiplier, setEditBonusMultiplier] = useState('1');
   const [editFrontUrl, setEditFrontUrl] = useState<string | null>(null);
   const [editBackUrl, setEditBackUrl] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<PhysicalCardStatus>('GENERATED');
@@ -156,13 +160,20 @@ function AdminCardsPage() {
     const num = Number(count);
     if (!Number.isInteger(num) || num < 1 || num > 200) return;
 
+    const rate = etbPerCoin.trim();
+    const mult = bonusMultiplier.trim();
     let created: PhysicalCard[] = [];
     const ok = await generateAction.run(async () => {
+      if (!/^\d+(\.\d{1,2})?$/.test(rate) || Number(rate) <= 0 || !/^\d+(\.\d{1,2})?$/.test(mult) || Number(mult) <= 0) {
+        throw new Error(t('invalidCardRule'));
+      }
       created = await generateAdminCards(businessId, {
         count: num,
         designTemplate,
         frontImageUrl,
         backImageUrl,
+        etbPerCoin: rate,
+        bonusMultiplier: mult,
       });
     });
     if (ok && created.length > 0) {
@@ -175,6 +186,8 @@ function AdminCardsPage() {
     editAction.reset();
     setEditingCard(card);
     setEditTemplate(card.designTemplate);
+    setEditEtbPerCoin(card.etbPerCoin);
+    setEditBonusMultiplier(card.bonusMultiplier);
     setEditFrontUrl(card.frontImageUrl);
     setEditBackUrl(card.backImageUrl);
     setEditStatus(card.status);
@@ -183,13 +196,20 @@ function AdminCardsPage() {
   async function onSaveEdit(e: FormEvent): Promise<void> {
     e.preventDefault();
     if (!editingCard || !businessId) return;
+    const rate = editEtbPerCoin.trim();
+    const mult = editBonusMultiplier.trim();
     let updated: PhysicalCard | null = null;
     const ok = await editAction.run(async () => {
+      if (!/^\d+(\.\d{1,2})?$/.test(rate) || Number(rate) <= 0 || !/^\d+(\.\d{1,2})?$/.test(mult) || Number(mult) <= 0) {
+        throw new Error(t('invalidCardRule'));
+      }
       updated = await updateAdminCard(businessId, editingCard.id, {
         designTemplate: editTemplate,
         frontImageUrl: editFrontUrl,
         backImageUrl: editBackUrl,
         status: editStatus,
+        etbPerCoin: rate,
+        bonusMultiplier: mult,
       });
     });
     if (ok && updated) {
@@ -371,6 +391,30 @@ function AdminCardsPage() {
                   </Field>
                 </div>
 
+                {/* Physical Card Prepaid Rule */}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label={t('etbPerCoinLabel')} hint={t('etbPerCoinHint')} htmlFor="card-etb-per-coin">
+                    <Input
+                      id="card-etb-per-coin"
+                      inputMode="decimal"
+                      placeholder="1"
+                      value={etbPerCoin}
+                      onChange={(e) => setEtbPerCoin(e.target.value)}
+                      required
+                    />
+                  </Field>
+                  <Field label={t('bonusMultiplierLabel')} hint={t('bonusMultiplierHint')} htmlFor="card-multiplier">
+                    <Input
+                      id="card-multiplier"
+                      inputMode="decimal"
+                      placeholder="1"
+                      value={bonusMultiplier}
+                      onChange={(e) => setBonusMultiplier(e.target.value)}
+                      required
+                    />
+                  </Field>
+                </div>
+
                 {/* Front & Back custom design uploads */}
                 <div className="grid gap-3 sm:grid-cols-2">
                   <DesignUploadBox
@@ -399,7 +443,7 @@ function AdminCardsPage() {
                   </p>
                   <Button
                     type="submit"
-                    disabled={generateAction.busy || uploadingSide !== null || !businessId || !coinRule}
+                    disabled={generateAction.busy || uploadingSide !== null || !businessId}
                   >
                     {generateAction.busy ? <Spinner /> : null}
                     {t('generateButton')}
@@ -490,6 +534,9 @@ function AdminCardsPage() {
                           : t('unassigned')}
                       </span>
                     </div>
+                    <div className="px-1 text-[11px] font-medium text-brand/80">
+                      {t('cardRuleSummary', { etb: card.etbPerCoin, multiplier: card.bonusMultiplier })}
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <Button size="sm" variant="secondary" onClick={() => openEdit(card)}>
                         {t('editOne')}
@@ -534,6 +581,27 @@ function AdminCardsPage() {
                 <option value="obsidian-gold">{t('designs.obsidian-gold')}</option>
               </Select>
             </Field>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label={t('etbPerCoinLabel')} htmlFor="edit-etb-per-coin">
+                <Input
+                  id="edit-etb-per-coin"
+                  inputMode="decimal"
+                  value={editEtbPerCoin}
+                  onChange={(e) => setEditEtbPerCoin(e.target.value)}
+                  required
+                />
+              </Field>
+              <Field label={t('bonusMultiplierLabel')} htmlFor="edit-multiplier">
+                <Input
+                  id="edit-multiplier"
+                  inputMode="decimal"
+                  value={editBonusMultiplier}
+                  onChange={(e) => setEditBonusMultiplier(e.target.value)}
+                  required
+                />
+              </Field>
+            </div>
 
             <Field label={tCommon('status')} htmlFor="edit-status">
               <Select

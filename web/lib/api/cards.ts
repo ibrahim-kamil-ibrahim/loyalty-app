@@ -12,6 +12,8 @@ export type PhysicalCard = {
   designTemplate: CardDesignTemplate;
   frontImageUrl: string | null;
   backImageUrl: string | null;
+  etbPerCoin: string;
+  bonusMultiplier: string;
   status: PhysicalCardStatus;
   customerId: string | null;
   customerName: string | null;
@@ -58,6 +60,8 @@ export function generateAdminCards(
     designTemplate: CardDesignTemplate;
     frontImageUrl?: string | null;
     backImageUrl?: string | null;
+    etbPerCoin?: string;
+    bonusMultiplier?: string;
   },
 ): Promise<PhysicalCard[]> {
   return apiJson<PhysicalCard[]>(`/admin/businesses/${businessId}/cards/generate`, {
@@ -67,6 +71,8 @@ export function generateAdminCards(
       designTemplate: input.designTemplate,
       ...(input.frontImageUrl ? { frontImageUrl: input.frontImageUrl } : {}),
       ...(input.backImageUrl ? { backImageUrl: input.backImageUrl } : {}),
+      ...(input.etbPerCoin ? { etbPerCoin: input.etbPerCoin } : {}),
+      ...(input.bonusMultiplier ? { bonusMultiplier: input.bonusMultiplier } : {}),
     }),
   });
 }
@@ -96,6 +102,8 @@ export function updateAdminCard(
     frontImageUrl?: string | null;
     backImageUrl?: string | null;
     status?: PhysicalCardStatus;
+    etbPerCoin?: string;
+    bonusMultiplier?: string;
   },
 ): Promise<PhysicalCard> {
   return apiJson<PhysicalCard>(`/admin/businesses/${businessId}/cards/${cardId}`, {

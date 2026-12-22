@@ -54,7 +54,8 @@ class _AppLockHostState extends ConsumerState<AppLockHost>
 
     return Stack(
       children: [
-        if (widget.child != null) widget.child!,
+        if (widget.child != null)
+          Positioned.fill(child: widget.child!),
         if (showLock) const Positioned.fill(child: _AppLockOverlay()),
       ],
     );

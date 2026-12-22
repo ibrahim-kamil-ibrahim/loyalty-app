@@ -4,6 +4,7 @@ import { apiError } from '../common/api-error.js';
 import type { AuthUser } from '../common/auth.types.js';
 import { allocateCustomerCode } from '../common/customer-code.js';
 import { decodeCursor, encodeCursor, pageSize, type Page } from '../common/pagination.js';
+import { frequencyConditions } from './customer-frequency.js';
 import { maskPhone, normalizeEthiopianPhone } from '../common/phone.js';
 import { Role } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -270,6 +271,13 @@ export class CustomersService {
     if (query.language) customerWhere.language = query.language;
     if (query.smsOptOut === 'ENABLED') customerWhere.smsOptOut = false;
     if (query.smsOptOut === 'OPTED_OUT') customerWhere.smsOptOut = true;
+    if (query.frequency) {
+      const existing = Array.isArray(customerWhere.AND) ? customerWhere.AND : [];
+      customerWhere.AND = [
+        ...existing,
+        ...frequencyConditions(businessId, query.frequency),
+      ];
+    }
 
     const orderBy =
       sort === 'oldest'

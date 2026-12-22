@@ -25,6 +25,12 @@ export const CUSTOMER_SORT_OPTIONS = [
 ] as const;
 export type CustomerSortOption = (typeof CUSTOMER_SORT_OPTIONS)[number];
 
+/** Visit frequency, derived from EARN transactions for the business:
+ * WEEKLY = ≥1 EARN in the last 7 days, MONTHLY = ≥1 in the last 30 days but
+ * none in the last 7, INACTIVE = none in the last 30 days. */
+export const CUSTOMER_FREQUENCY_OPTIONS = ['WEEKLY', 'MONTHLY', 'INACTIVE'] as const;
+export type CustomerFrequencyOption = (typeof CUSTOMER_FREQUENCY_OPTIONS)[number];
+
 /** GET /businesses/:businessId/customers */
 export class CustomerQuery extends PaginationQuery {
   @ApiPropertyOptional({ description: 'Matches phone, Customer ID, name, or email.' })
@@ -32,6 +38,11 @@ export class CustomerQuery extends PaginationQuery {
   @IsString()
   @MaxLength(60)
   search?: string;
+
+  @ApiPropertyOptional({ enum: CUSTOMER_FREQUENCY_OPTIONS })
+  @IsOptional()
+  @IsIn(CUSTOMER_FREQUENCY_OPTIONS)
+  frequency?: CustomerFrequencyOption;
 
   @ApiPropertyOptional({ enum: ['ACTIVE', 'LOCKED'] })
   @IsOptional()

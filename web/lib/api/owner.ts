@@ -80,6 +80,8 @@ export type CustomerSortOption =
   | 'lowest_balance'
   | 'name_asc';
 
+export type CustomerFrequencyOption = 'WEEKLY' | 'MONTHLY' | 'INACTIVE';
+
 export type CustomerListFilters = {
   search?: string;
   status?: 'ACTIVE' | 'LOCKED';
@@ -91,6 +93,7 @@ export type CustomerListFilters = {
   from?: string;
   to?: string;
   sort?: CustomerSortOption;
+  frequency?: CustomerFrequencyOption;
   cursor?: string;
   limit?: number;
 };

@@ -9,6 +9,7 @@ import {
   listBusinessCustomers,
   listBusinessTransactions,
   setCustomerSmsOptOut,
+  type CustomerFrequencyOption,
   type CustomerSortOption,
   type CustomerWallet,
 } from '@/lib/api/owner';
@@ -45,6 +46,7 @@ function CustomersPage() {
   const [claimedFilter, setClaimedFilter] = useState<'' | 'CLAIMED' | 'UNCLAIMED'>('');
   const [languageFilter, setLanguageFilter] = useState<'' | 'EN' | 'OM' | 'AM'>('');
   const [smsFilter, setSmsFilter] = useState<'' | 'ENABLED' | 'OPTED_OUT'>('');
+  const [frequencyFilter, setFrequencyFilter] = useState<'' | CustomerFrequencyOption>('');
   const [minBalanceDraft, setMinBalanceDraft] = useState('');
   const [maxBalanceDraft, setMaxBalanceDraft] = useState('');
   const [minBalance, setMinBalance] = useState<number | undefined>(undefined);
@@ -66,6 +68,7 @@ function CustomersPage() {
     maxBalance ?? '',
     fromDate,
     toDate,
+    frequencyFilter,
     sort,
   ].join('|');
 
@@ -77,6 +80,7 @@ function CustomersPage() {
         claimed: claimedFilter || undefined,
         language: languageFilter || undefined,
         smsOptOut: smsFilter || undefined,
+        frequency: frequencyFilter || undefined,
         minBalance,
         maxBalance,
         from: fromDate || undefined,
@@ -93,34 +97,22 @@ function CustomersPage() {
   const [reason, setReason] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [addPhone, setAddPhone] = useState('');
-  const [addFullName, setAddFullName] = useState('');
-  const [addInitialCoins, setAddInitialCoins] = useState('0');
-  const [addLanguage, setAddLanguage] = useState<'EN' | 'OM' | 'AM'>('EN');
   const [toast, setToast] = useState<string | null>(null);
   const action = useAction();
   const addAction = useAction();
 
   async function onAddCustomer(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    const coins = addInitialCoins.trim() === '' ? 0 : Math.floor(Number(addInitialCoins));
     let created: CustomerWallet | null = null;
     const ok = await addAction.run(async () => {
-      if (!Number.isFinite(coins) || coins < 0) {
-        throw new Error(t('addCoinsInvalid'));
-      }
       created = await addBusinessCustomer(businessId, {
         phone: addPhone.trim(),
-        fullName: addFullName.trim() || undefined,
-        initialCoins: coins,
-        language: addLanguage,
       });
     });
     if (ok && created) {
       const added: CustomerWallet = created;
       setAddOpen(false);
       setAddPhone('');
-      setAddFullName('');
-      setAddInitialCoins('0');
       setToast(
         t('addSuccessToast', {
           code: added.customerCode ?? '',
@@ -255,6 +247,7 @@ function CustomersPage() {
     setClaimedFilter('');
     setLanguageFilter('');
     setSmsFilter('');
+    setFrequencyFilter('');
     setMinBalanceDraft('');
     setMaxBalanceDraft('');
     setMinBalance(undefined);
@@ -274,6 +267,7 @@ function CustomersPage() {
     maxBalance !== undefined ? 'max' : '',
     fromDate,
     toDate,
+    frequencyFilter ? frequencyFilter : '',
     sort !== 'newest' ? sort : '',
   ].filter(Boolean).length;
 
@@ -463,7 +457,7 @@ function CustomersPage() {
           ) : null}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <Field label={tCommon('search')} htmlFor="filter-search">
             <Input
               id="filter-search"
@@ -519,6 +513,21 @@ function CustomersPage() {
               <option value="">{tCommon('all')}</option>
               <option value="ENABLED">{t('smsEnabled')}</option>
               <option value="OPTED_OUT">{t('smsOptedOut')}</option>
+            </Select>
+          </Field>
+
+          <Field label={t('filterFrequency')} htmlFor="filter-frequency">
+            <Select
+              id="filter-frequency"
+              value={frequencyFilter}
+              onChange={(e) =>
+                setFrequencyFilter(e.target.value as '' | 'WEEKLY' | 'MONTHLY' | 'INACTIVE')
+              }
+            >
+              <option value="">{tCommon('all')}</option>
+              <option value="WEEKLY">{t('frequencyWeekly')}</option>
+              <option value="MONTHLY">{t('frequencyMonthly')}</option>
+              <option value="INACTIVE">{t('frequencyInactive')}</option>
             </Select>
           </Field>
 
@@ -725,38 +734,6 @@ function CustomersPage() {
               onChange={(e) => setAddPhone(e.target.value)}
               required
             />
-          </Field>
-
-          <Field label={t('addFullNameLabel')} htmlFor="add-cust-name">
-            <Input
-              id="add-cust-name"
-              placeholder={t('addFullNamePlaceholder')}
-              value={addFullName}
-              onChange={(e) => setAddFullName(e.target.value)}
-            />
-          </Field>
-
-          <Field label={t('addInitialCoinsLabel')} hint={t('addInitialCoinsHint')} htmlFor="add-cust-coins">
-            <Input
-              id="add-cust-coins"
-              type="number"
-              min={0}
-              max={100000}
-              value={addInitialCoins}
-              onChange={(e) => setAddInitialCoins(e.target.value)}
-            />
-          </Field>
-
-          <Field label={t('language')} htmlFor="add-cust-lang">
-            <Select
-              id="add-cust-lang"
-              value={addLanguage}
-              onChange={(e) => setAddLanguage(e.target.value as 'EN' | 'OM' | 'AM')}
-            >
-              <option value="EN">{languageLabel('EN')}</option>
-              <option value="OM">{languageLabel('OM')}</option>
-              <option value="AM">{languageLabel('AM')}</option>
-            </Select>
           </Field>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -20,6 +20,8 @@ const otpVerify = vi.fn();
 const issueTokens = vi.fn();
 const hashToken = vi.fn();
 const auditRecord = vi.fn();
+const coinWalletFindMany = vi.fn();
+const notificationCreate = vi.fn();
 
 const service = new AuthService(
   {
@@ -34,6 +36,8 @@ const service = new AuthService(
       findUnique: refreshTokenFindUnique,
       update: refreshTokenUpdate,
     },
+    coinWallet: { findMany: coinWalletFindMany },
+    notification: { create: notificationCreate },
   } as unknown as PrismaService,
   { request: otpRequest, verify: otpVerify } as unknown as OtpService,
   { issueTokens, hashToken } as unknown as TokenService,
@@ -84,9 +88,12 @@ beforeEach(() => {
     issueTokens,
     hashToken,
     auditRecord,
+    coinWalletFindMany,
+    notificationCreate,
   ]) {
     mock.mockReset();
   }
+  coinWalletFindMany.mockResolvedValue([]);
   issueTokens.mockResolvedValue(pair);
 });
 

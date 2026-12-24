@@ -7,7 +7,8 @@
     "label": "Afaan",
     "en": "English",
     "am": "አማርኛ",
-    "om": "Afaan Oromoo"
+    "om": "Afaan Oromoo",
+    "so": "Somali"
   },
   "home": {
     "eyebrow": "Waltajjii amanamummaa daldala hedduu kan Itoophiyaa",
@@ -449,7 +450,8 @@
       "AM": "Amaariffa",
       "OM": "Afaan Oromoo",
       "GENERATED": "Uumameera",
-      "DISABLED": "Cufameera"
+      "DISABLED": "Cufameera",
+      "SO": "Somali"
     }
   },
   "owner": {

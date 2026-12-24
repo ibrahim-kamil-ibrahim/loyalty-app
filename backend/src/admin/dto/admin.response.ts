@@ -25,7 +25,7 @@ export class AdminCustomerResponse {
   @ApiPropertyOptional({ nullable: true }) email!: string | null;
   @ApiPropertyOptional({ nullable: true }) fullName!: string | null;
   @ApiProperty({ enum: ['CLIENT', 'STAFF', 'OWNER', 'SUPER_ADMIN'] }) role!: Role;
-  @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
+  @ApiProperty({ enum: ['EN', 'AM', 'OM', 'SO'] }) language!: Language;
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) status!: UserStatus;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ example: 2, description: 'Wallets (businesses joined).' }) wallets!: number;

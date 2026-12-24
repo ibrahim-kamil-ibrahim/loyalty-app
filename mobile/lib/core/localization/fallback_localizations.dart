@@ -11,7 +11,7 @@ class FallbackMaterialLocalizationsDelegate
   const FallbackMaterialLocalizationsDelegate();
 
   @override
-  bool isSupported(Locale locale) => locale.languageCode == 'om';
+  bool isSupported(Locale locale) => locale.languageCode == 'om' || locale.languageCode == 'so';
 
   @override
   Future<MaterialLocalizations> load(Locale locale) =>
@@ -26,7 +26,7 @@ class FallbackWidgetsLocalizationsDelegate
   const FallbackWidgetsLocalizationsDelegate();
 
   @override
-  bool isSupported(Locale locale) => locale.languageCode == 'om';
+  bool isSupported(Locale locale) => locale.languageCode == 'om' || locale.languageCode == 'so';
 
   @override
   Future<WidgetsLocalizations> load(Locale locale) =>
@@ -41,7 +41,7 @@ class FallbackCupertinoLocalizationsDelegate
   const FallbackCupertinoLocalizationsDelegate();
 
   @override
-  bool isSupported(Locale locale) => locale.languageCode == 'om';
+  bool isSupported(Locale locale) => locale.languageCode == 'om' || locale.languageCode == 'so';
 
   @override
   Future<CupertinoLocalizations> load(Locale locale) =>

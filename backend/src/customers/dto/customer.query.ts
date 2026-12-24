@@ -54,9 +54,9 @@ export class CustomerQuery extends PaginationQuery {
   @IsIn(['CLAIMED', 'UNCLAIMED'])
   claimed?: 'CLAIMED' | 'UNCLAIMED';
 
-  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM'] })
+  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM', 'SO'] })
   @IsOptional()
-  @IsIn(['EN', 'AM', 'OM'])
+  @IsIn(['EN', 'AM', 'OM', 'SO'])
   language?: Language;
 
   @ApiPropertyOptional({ enum: ['ENABLED', 'OPTED_OUT'] })
@@ -100,7 +100,7 @@ export class CustomerSummary {
   @ApiPropertyOptional({ nullable: true }) fullName?: string | null;
   @ApiPropertyOptional({ example: '+25191***0011' }) displayName?: string;
   @ApiProperty({ nullable: true }) email!: string | null;
-  @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
+  @ApiProperty({ enum: ['EN', 'AM', 'OM', 'SO'] }) language!: Language;
   @ApiPropertyOptional() claimed?: boolean;
   @ApiPropertyOptional() smsOptOut?: boolean;
 }
@@ -170,9 +170,9 @@ export class AddCustomerInput {
   @Max(100000)
   initialCoins?: number;
 
-  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM'], default: 'EN' })
+  @ApiPropertyOptional({ enum: ['EN', 'AM', 'OM', 'SO'], default: 'EN' })
   @IsOptional()
-  @IsIn(['EN', 'AM', 'OM'])
+  @IsIn(['EN', 'AM', 'OM', 'SO'])
   language?: Language;
 }
 

@@ -44,7 +44,7 @@ export type StaffMember = {
     id: string;
     phone: string;
     email: string | null;
-    language: 'EN' | 'AM' | 'OM';
+    language: 'EN' | 'AM' | 'OM' | 'SO';
     status: 'ACTIVE' | 'SUSPENDED';
   };
 };
@@ -63,7 +63,7 @@ export type CustomerWallet = {
     fullName: string | null;
     displayName: string;
     email: string | null;
-    language: 'EN' | 'AM' | 'OM';
+    language: 'EN' | 'AM' | 'OM' | 'SO';
     claimed: boolean;
     smsOptOut: boolean;
   };
@@ -86,7 +86,7 @@ export type CustomerListFilters = {
   search?: string;
   status?: 'ACTIVE' | 'LOCKED';
   claimed?: 'CLAIMED' | 'UNCLAIMED';
-  language?: 'EN' | 'AM' | 'OM';
+  language?: 'EN' | 'AM' | 'OM' | 'SO';
   smsOptOut?: 'ENABLED' | 'OPTED_OUT';
   minBalance?: number;
   maxBalance?: number;
@@ -110,7 +110,7 @@ export type CustomerAnalytics = {
   avgBalance: number;
   newLast7Days: number;
   newLast30Days: number;
-  languages: { EN: number; OM: number; AM: number };
+  languages: { EN: number; OM: number; AM: number; SO: number };
   topCustomers: Array<{
     id: string;
     displayName: string;
@@ -437,7 +437,7 @@ export async function addBusinessCustomer(
     phone: string;
     fullName?: string;
     initialCoins?: number;
-    language?: 'EN' | 'AM' | 'OM';
+    language?: 'EN' | 'AM' | 'OM' | 'SO';
   },
 ): Promise<CustomerWallet> {
   return withReauth(async () => {

@@ -11,7 +11,7 @@
 export type Page<T> = { data: T[]; nextCursor: string | null };
 
 export type Role = 'CLIENT' | 'STAFF' | 'OWNER' | 'SUPER_ADMIN';
-export type Language = 'EN' | 'AM' | 'OM';
+export type Language = 'EN' | 'AM' | 'OM' | 'SO';
 
 export type Business = {
   id: string;

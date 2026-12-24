@@ -25,7 +25,7 @@ export class UserResponse implements UserProfile {
   @ApiPropertyOptional({ nullable: true }) avatarUrl!: string | null;
   @ApiProperty({ enum: ['CLIENT', 'STAFF', 'OWNER', 'SUPER_ADMIN'] }) role!: Role;
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) status!: UserStatus;
-  @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
+  @ApiProperty({ enum: ['EN', 'AM', 'OM', 'SO'] }) language!: Language;
   @ApiProperty() createdAt!: string;
 }
 

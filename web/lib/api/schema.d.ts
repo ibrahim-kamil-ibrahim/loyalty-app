@@ -968,7 +968,7 @@ export interface components {
              * @description Defaults to EN.
              * @enum {string}
              */
-            language?: "EN" | "AM" | "OM";
+            language?: "EN" | "AM" | "OM" | "SO";
             /** @example client@example.com */
             email?: string;
             /**
@@ -989,7 +989,7 @@ export interface components {
             /** @enum {string} */
             status: "ACTIVE" | "SUSPENDED";
             /** @enum {string} */
-            language: "EN" | "AM" | "OM";
+            language: "EN" | "AM" | "OM" | "SO";
             createdAt: string;
         };
         RequestOtpInput: {
@@ -1051,7 +1051,7 @@ export interface components {
             /** @enum {string} */
             status: "ACTIVE" | "SUSPENDED";
             /** @enum {string} */
-            language: "EN" | "AM" | "OM";
+            language: "EN" | "AM" | "OM" | "SO";
             createdAt: string;
             /** @description Businesses owned by this user. */
             ownedBusinesses: components["schemas"]["OwnedBusinessRef"][];
@@ -1246,7 +1246,6 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
-            joinBonusCoins: number;
             active: boolean;
             createdAt: string;
         };
@@ -1291,7 +1290,6 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
-            joinBonusCoins?: number;
             /** @default true */
             active: boolean;
         };
@@ -1322,7 +1320,6 @@ export interface components {
              * @example 1000
              */
             redeemActivationCoins?: number | null;
-            joinBonusCoins?: number;
             active?: boolean;
         };
         CreateServiceInput: {
@@ -1426,14 +1423,14 @@ export interface components {
              * @default EN
              * @enum {string}
              */
-            language: "EN" | "AM" | "OM";
+            language: "EN" | "AM" | "OM" | "SO";
         };
         StaffUserSummary: {
             id: string;
             phone: string;
             email: Record<string, never> | null;
             /** @enum {string} */
-            language: "EN" | "AM" | "OM";
+            language: "EN" | "AM" | "OM" | "SO";
             /** @enum {string} */
             status: "ACTIVE" | "SUSPENDED";
         };
@@ -1711,7 +1708,7 @@ export interface components {
             /** @enum {string} */
             status: "ACTIVE" | "SUSPENDED";
             /** @enum {string} */
-            language: "EN" | "AM" | "OM";
+            language: "EN" | "AM" | "OM" | "SO";
             createdAt: string;
             /**
              * @description Only present when the password was generated; it is never stored in plain text.
@@ -1794,7 +1791,7 @@ export interface components {
         };
         UpdateProfileInput: {
             /** @enum {string} */
-            language?: "EN" | "AM" | "OM";
+            language?: "EN" | "AM" | "OM" | "SO";
             /** @example client@example.com */
             email?: string;
         };

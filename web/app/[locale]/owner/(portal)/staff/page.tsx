@@ -24,7 +24,7 @@ import { Toast } from '@/components/admin/toast';
 import { Button, Field, Input, Select } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
 
-const LANGUAGES = ['EN', 'AM', 'OM'] as const;
+const LANGUAGES = ['EN', 'AM', 'OM', 'SO'] as const;
 
 type CreatedStaff = Awaited<ReturnType<typeof createStaff>>;
 type ResetStaff = Awaited<ReturnType<typeof resetStaffPassword>>;

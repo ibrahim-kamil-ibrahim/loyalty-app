@@ -373,6 +373,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       (code: 'en', label: 'English'),
       (code: 'am', label: 'አማርኛ'),
       (code: 'om', label: 'Afaan Oromoo'),
+      (code: 'so', label: 'Soomaali'),
     ];
 
     final fullName = user?.fullName?.trim();

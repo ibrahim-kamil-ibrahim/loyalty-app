@@ -23,6 +23,7 @@ class _LanguageScreenState extends ConsumerState<LanguageScreen> {
     (locale: Locale('en'), native: 'English', latin: 'English'),
     (locale: Locale('am'), native: 'አማርኛ', latin: 'Amharic'),
     (locale: Locale('om'), native: 'Afaan Oromoo', latin: 'Oromo'),
+    (locale: Locale('so'), native: 'Soomaali', latin: 'Somali'),
   ];
 
   Future<void> _continue() async {

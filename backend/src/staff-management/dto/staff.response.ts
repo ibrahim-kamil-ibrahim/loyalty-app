@@ -5,7 +5,7 @@ export class StaffUserSummary {
   @ApiProperty() id!: string;
   @ApiProperty() phone!: string;
   @ApiProperty({ nullable: true }) email!: string | null;
-  @ApiProperty({ enum: ['EN', 'AM', 'OM'] }) language!: Language;
+  @ApiProperty({ enum: ['EN', 'AM', 'OM', 'SO'] }) language!: Language;
   @ApiProperty({ enum: ['ACTIVE', 'SUSPENDED'] }) status!: UserStatus;
 }
 

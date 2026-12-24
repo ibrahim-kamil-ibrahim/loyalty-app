@@ -7,7 +7,8 @@
     "label": "Language",
     "en": "English",
     "am": "አማርኛ",
-    "om": "Afaan Oromoo"
+    "om": "Afaan Oromoo",
+    "so": "Somali"
   },
   "home": {
     "eyebrow": "Multi-business loyalty for Ethiopia",
@@ -449,7 +450,8 @@
       "AM": "Amharic",
       "OM": "Afaan Oromoo",
       "GENERATED": "Generated",
-      "DISABLED": "Disabled"
+      "DISABLED": "Disabled",
+      "SO": "Somali"
     }
   },
   "owner": {

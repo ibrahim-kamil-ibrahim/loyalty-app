@@ -35,7 +35,7 @@ type StaffRow = {
     id: string;
     phone: string;
     email: string | null;
-    language: 'EN' | 'AM' | 'OM';
+    language: 'EN' | 'AM' | 'OM' | 'SO';
     status: 'ACTIVE' | 'SUSPENDED';
   };
 };

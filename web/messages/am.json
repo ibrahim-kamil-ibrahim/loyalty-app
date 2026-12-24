@@ -7,7 +7,8 @@
     "label": "ቋንቋ",
     "en": "English",
     "am": "አማርኛ",
-    "om": "Afaan Oromoo"
+    "om": "Afaan Oromoo",
+    "so": "Somali"
   },
   "home": {
     "eyebrow": "ለኢትዮጵያ ባለብዙ ንግድ ታማኝነት መድረክ",
@@ -449,7 +450,8 @@
       "AM": "አማርኛ",
       "OM": "ኦሮሚፋ",
       "GENERATED": "ተፈጥሯል",
-      "DISABLED": "ታግዷል"
+      "DISABLED": "ታግዷል",
+      "SO": "Somali"
     }
   },
   "owner": {

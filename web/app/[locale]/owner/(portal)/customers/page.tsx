@@ -44,7 +44,7 @@ function CustomersPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | 'ACTIVE' | 'LOCKED'>('');
   const [claimedFilter, setClaimedFilter] = useState<'' | 'CLAIMED' | 'UNCLAIMED'>('');
-  const [languageFilter, setLanguageFilter] = useState<'' | 'EN' | 'OM' | 'AM'>('');
+  const [languageFilter, setLanguageFilter] = useState<'' | 'EN' | 'OM' | 'AM' | 'SO'>('');
   const [smsFilter, setSmsFilter] = useState<'' | 'ENABLED' | 'OPTED_OUT'>('');
   const [frequencyFilter, setFrequencyFilter] = useState<'' | CustomerFrequencyOption>('');
   const [minBalanceDraft, setMinBalanceDraft] = useState('');
@@ -366,7 +366,7 @@ function CustomersPage() {
                 </span>
               </div>
               <div className="flex flex-col gap-2.5">
-                {(['EN', 'OM', 'AM'] as const).map((lang) => {
+                {(['EN', 'OM', 'AM', 'SO'] as const).map((lang) => {
                   const count = stats.languages[lang] ?? 0;
                   const pct =
                     stats.totalCustomers > 0
@@ -495,12 +495,13 @@ function CustomersPage() {
             <Select
               id="filter-lang"
               value={languageFilter}
-              onChange={(e) => setLanguageFilter(e.target.value as '' | 'EN' | 'OM' | 'AM')}
+              onChange={(e) => setLanguageFilter(e.target.value as '' | 'EN' | 'OM' | 'AM' | 'SO')}
             >
               <option value="">{tCommon('all')}</option>
               <option value="EN">{languageLabel('EN')}</option>
               <option value="OM">{languageLabel('OM')}</option>
               <option value="AM">{languageLabel('AM')}</option>
+              <option value="SO">{languageLabel('SO')}</option>
             </Select>
           </Field>
 

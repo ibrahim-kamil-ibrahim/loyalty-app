@@ -1,4 +1,4 @@
-# Loyalty Coin Platform
+# WAFA Platform
 
 Multi-business loyalty system for Ethiopia. Each business issues its own coins
 (e.g. **History Coins**); customers collect coins at a business and redeem them

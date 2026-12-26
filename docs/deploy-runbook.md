@@ -1,4 +1,4 @@
-# Loyalty Coin Platform — VPS Deployment Runbook
+# WAFA Platform — VPS Deployment Runbook
 
 > [!IMPORTANT]
 > **Before running this runbook:**

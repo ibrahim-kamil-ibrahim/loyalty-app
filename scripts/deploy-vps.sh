@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Loyalty Coin Platform — VPS deploy helper.
+# WAFA Platform — VPS deploy helper.
 # Defaults to DRY-RUN (prints commands without executing).
 # Pass --execute to run commands on the VPS.
 # Never prints .env.prod secrets or touches other VPS sites.

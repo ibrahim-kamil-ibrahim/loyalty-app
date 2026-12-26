@@ -1,4 +1,4 @@
-// Loyalty Coin Platform — full data model.
+// WAFA Platform — full data model.
 //
 // INVARIANTS (do not break these):
 //   * Coins are business-specific: every coin row carries a business_id, they

@@ -1,4 +1,4 @@
-# CLAUDE.md — Loyalty Coin Platform
+# CLAUDE.md — WAFA Platform
 
 This file is the working agreement for anyone (human or AI) changing this repo.
 Read it before writing code. If a change would violate a rule here, stop and ask.

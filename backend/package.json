@@ -1,7 +1,7 @@
 {
   "name": "@loyalty/backend",
   "version": "0.1.0",
-  "description": "Loyalty Coin Platform REST API (NestJS + Prisma + PostgreSQL)",
+  "description": "WAFA Platform REST API (NestJS + Prisma + PostgreSQL)",
   "private": true,
   "license": "UNLICENSED",
   "type": "module",

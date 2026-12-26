@@ -1,4 +1,4 @@
-# Mobile — Loyalty Coin Platform (Flutter)
+# Mobile — WAFA Platform (Flutter)
 
 One Flutter app for both **client** and **staff** modes. The role in the auth
 token decides which shell and which screens are visible; staff never get

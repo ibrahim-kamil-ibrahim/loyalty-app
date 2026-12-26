@@ -1,4 +1,4 @@
-# Web — Loyalty Coin Platform (owner & super admin console)
+# Web — WAFA Platform (owner & super admin console)
 
 Next.js 16 (App Router) + React 19 + Tailwind CSS 4 + next-intl.
 

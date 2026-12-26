@@ -100,7 +100,7 @@ export default function OwnerLoginPage() {
             </div>
             <div className="flex items-center gap-2 text-xs text-white/50">
               <span className="size-1.5 rounded-full bg-accent" />
-              Loyalty Coin Platform · Addis Ababa
+              WAFA Platform · Addis Ababa
             </div>
           </section>
 

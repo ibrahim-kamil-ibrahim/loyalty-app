@@ -1,4 +1,4 @@
-// Dev seed for the Loyalty Coin Platform.
+// Dev seed for the WAFA Platform.
 //
 //   npm run db:seed          (from backend/)
 //   npm run prisma:seed      (from repo root)

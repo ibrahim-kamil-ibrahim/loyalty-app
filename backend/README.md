@@ -1,4 +1,4 @@
-# Backend — Loyalty Coin Platform API
+# Backend — WAFA Platform API
 
 NestJS 12 + Prisma 7 + PostgreSQL. See the repo root [README](../README.md) for
 setup and [CLAUDE.md](../CLAUDE.md) for rules (ledger, tenancy, redemption).

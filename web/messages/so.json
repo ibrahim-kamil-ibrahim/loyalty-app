@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Loyalty Coin — Multi-business loyalty for Ethiopia",
+    "title": "WAFA Coin — Multi-business loyalty for Ethiopia",
     "description": "Collect coins at the businesses you love and redeem them for that business's services. Coins are business-specific, never cash."
   },
   "language": {
@@ -30,13 +30,13 @@
         "body": "English, አማርኛ, and Afaan Oromoo across web and mobile."
       }
     },
-    "footer": "Loyalty Coin Platform · Addis Ababa, Ethiopia"
+    "footer": "WAFA Platform · Addis Ababa, Ethiopia"
   },
   "admin": {
     "nav": {
-      "brand": "Loyalty Admin",
+      "brand": "WAFA Admin",
       "portal": "Super Admin",
-      "footer": "Loyalty Coin Platform · Addis Ababa",
+      "footer": "WAFA Platform · Addis Ababa",
       "dashboard": "Dashboard",
       "businesses": "Businesses",
       "customers": "Customers",
@@ -303,7 +303,7 @@
       "email": "Email",
       "phone": "Phone",
       "userId": "User ID",
-      "developer": "Loyalty Coin Platform · Super Admin portal"
+      "developer": "WAFA Platform · Super Admin portal"
     },
     "owners": {
       "title": "Owners",
@@ -334,7 +334,7 @@
       "passwordHint": "Passwords are stored hashed and cannot be shown. Use Reset password to issue a new one."
     },
     "cards": {
-      "title": "Physical Loyalty Cards",
+      "title": "Physical WAFA Cards",
       "subtitle": "Select a business and coin rule, design cards, generate batches, and print one by one.",
       "loadError": "Could not load businesses or cards.",
       "stepBusinessRule": "1. Business & Coin Rule",
@@ -456,9 +456,9 @@
   },
   "owner": {
     "nav": {
-      "brand": "Loyalty Business",
+      "brand": "WAFA Business",
       "portal": "Business Owner",
-      "footer": "Loyalty Coin Platform · Addis Ababa",
+      "footer": "WAFA Platform · Addis Ababa",
       "dashboard": "Dashboard",
       "profile": "Business Profile",
       "coinRules": "Coin Rules",
@@ -830,7 +830,7 @@
       "active": "Active"
     },
     "cards": {
-      "title": "Physical Loyalty Cards",
+      "title": "Physical WAFA Cards",
       "subtitle": "Assign printed cards to customers, load initial coins, and manage card status.",
       "assignTitle": "Assign & Load Physical Card",
       "assignSubtitle": "Enter the printed Card ID, customer details, and purchase amount in ETB.",

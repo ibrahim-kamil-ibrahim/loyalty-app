@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Loyalty Coin — Amanamummaa daldala hedduu Itoophiyaa",
+    "title": "WAFA Coin — Amanamummaa daldala hedduu Itoophiyaa",
     "description": "Daldala jaallattan keessatti kooinii walitti qabaa, tajaajila daldala sanaatiif fayyadamaa. Kooiniin daldala tokkoon tokkoon isaaf adda ta'a; maallaqa miti."
   },
   "language": {
@@ -34,9 +34,9 @@
   },
   "admin": {
     "nav": {
-      "brand": "Bulchiinsa Loyaaltii",
+      "brand": "WAFA Admin",
       "portal": "Super Admin",
-      "footer": "Pilaatfoormii Koo'inii Loyaaltii · Finfinnee",
+      "footer": "WAFA Platform · Finfinnee",
       "dashboard": "Daashboordii",
       "businesses": "Dhaabbilee",
       "customers": "Maamiltoota",
@@ -303,7 +303,7 @@
       "email": "Imeelii",
       "phone": "Bilbila",
       "userId": "Eenyummeessaa fayyadamaa",
-      "developer": "Pilaatfoormii Koo'inii Loyaaltii · Portal Super Admin"
+      "developer": "WAFA Platform · Portal Super Admin"
     },
     "owners": {
       "title": "Abbootii daldalaa",
@@ -334,7 +334,7 @@
       "passwordHint": "Jechoonni darbii haashii ta'aniitii kaa'aman; mul'achuu hin danda'an. Haraa baasuuf Jecha darbii jijjiiri fayyadami."
     },
     "cards": {
-      "title": "Kaardii Amanamummaa Fiizikaalaa",
+      "title": "Kaardii WAFA Fiizikaalaa",
       "subtitle": "Dhaabbataa fi seera koo'inii filadhu, dizaayinii filadhu, kaardii uumiitii tokko tokkoon maxxansi.",
       "loadError": "Dhaabbilee yookaan kaardiiwwan fe'uun hin danda'amne.",
       "stepBusinessRule": "1. Dhaabbataa fi Seera Koo'inii",
@@ -456,9 +456,9 @@
   },
   "owner": {
     "nav": {
-      "brand": "Loyaaltii Daldalaa",
+      "brand": "WAFA Business",
       "portal": "Abbaa Daldalaa",
-      "footer": "Pilaatfoormii Koo'inii Loyaaltii · Finfinnee",
+      "footer": "WAFA Platform · Finfinnee",
       "dashboard": "Daashboordii",
       "profile": "Ibsa Daldalaa",
       "coinRules": "Seera Koo'inii",
@@ -830,7 +830,7 @@
       "active": "Socho'aa"
     },
     "cards": {
-      "title": "Kaardii Amanamummaa Fiizikaalaa",
+      "title": "Kaardii WAFA Fiizikaalaa",
       "subtitle": "Kaardii maxxanfame maamiltootaaf kenni, koo'inii guuti, haala kaardii to'adhu.",
       "assignTitle": "Kaardii Walqabsiisii Koo'inii Guuti",
       "assignSubtitle": "ID kaardii irratti barreeffame, maqaa guutuu, bilbilaa fi qarshii (ETB) galchi.",

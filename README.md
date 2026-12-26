@@ -648,7 +648,7 @@ Operations:
   curl -X POST https://<domain>/api/v1/sms/test \
     -H "Authorization: Bearer <super-admin-access-token>" \
     -H "Content-Type: application/json" \
-    -d '{"phone":"+251911000011","message":"Loyalty SMS test"}'
+    -d '{"phone":"+251911000011","message":"WAFA SMS test"}'
   ```
 
   The response reports `status` (`sent` / `skipped` / `failed`), the number of

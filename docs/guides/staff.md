@@ -4,7 +4,7 @@ Who this is for: front-desk staff who award coins and redeem services.
 
 ## Sign in
 
-1. Open the **Loyalty** app.
+1. Open the **WAFA** app.
 2. Enter your phone number (the one your owner registered for you), for example
    `+251911000003`, and your password.
 3. Tap **Sign in**.

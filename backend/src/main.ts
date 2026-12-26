@@ -74,7 +74,7 @@ async function bootstrap(): Promise<void> {
   // must not be exposed in production.
   if (!isProduction) {
     const swaggerConfig = new DocumentBuilder()
-      .setTitle('Loyalty Coin API')
+      .setTitle('WAFA API')
       .setDescription(
         'Multi-business loyalty platform. Coins are business-specific and never convertible to cash.',
       )

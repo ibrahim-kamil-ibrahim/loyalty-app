@@ -12,6 +12,6 @@ server {
 
     location / {
         default_type text/plain;
-        return 200 "Loyalty pilot is being set up. HTTPS comes online in a minute.\n";
+        return 200 "WAFA pilot is being set up. HTTPS comes online in a minute.\n";
     }
 }

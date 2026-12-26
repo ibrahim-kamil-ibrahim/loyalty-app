@@ -32,10 +32,10 @@ export default async function HomePage({ params }: HomePageProps) {
             aria-hidden="true"
             className="grid size-10 place-items-center rounded-full bg-brand text-base font-semibold text-accent ring-1 ring-brand/20 ring-offset-2 ring-offset-background"
           >
-            L
+            W
           </span>
           <span className="text-sm font-semibold tracking-[0.18em] text-brand uppercase">
-            Loyalty Coin
+            WAFA Coin
           </span>
         </div>
         <LocaleSwitcher />

@@ -210,7 +210,7 @@ class _CoinPainter extends CustomPainter {
     // Monogram.
     final painter = TextPainter(
       text: TextSpan(
-        text: 'L',
+        text: 'W',
         style: TextStyle(
           fontSize: r * 0.72,
           fontWeight: FontWeight.w800,

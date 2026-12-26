@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 
-/// Round "L" brand mark used across the onboarding screens, in the emerald
+/// Round "W" brand mark used across the onboarding screens, in the emerald
 /// fintech palette.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 56, this.onDark = false});
@@ -34,7 +34,7 @@ class BrandMark extends StatelessWidget {
         ],
       ),
       child: Text(
-        'L',
+        'W',
         style: TextStyle(
           color: Colors.white,
           fontSize: size * 0.42,

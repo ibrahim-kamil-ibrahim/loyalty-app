@@ -2783,7 +2783,7 @@
     }
   },
   "info": {
-    "title": "Loyalty Coin API",
+    "title": "WAFA API",
     "description": "Multi-business loyalty platform. Coins are business-specific and never convertible to cash.",
     "version": "0.1.0",
     "contact": {}
@@ -2808,7 +2808,7 @@
           },
           "message": {
             "type": "string",
-            "example": "Loyalty SMS test",
+            "example": "WAFA SMS test",
             "maxLength": 600
           }
         },

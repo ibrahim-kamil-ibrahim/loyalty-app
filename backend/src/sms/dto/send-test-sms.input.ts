@@ -8,7 +8,7 @@ export class SendTestSmsInput {
   @Length(9, 25)
   phone!: string;
 
-  @ApiPropertyOptional({ example: 'Loyalty SMS test', maxLength: 600 })
+  @ApiPropertyOptional({ example: 'WAFA SMS test', maxLength: 600 })
   @IsOptional()
   @IsString()
   @MaxLength(600)

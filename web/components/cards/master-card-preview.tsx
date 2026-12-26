@@ -138,7 +138,7 @@ export function MasterCardPreview({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-                  Loyalty Member Card
+                  WAFA Member Card
                 </p>
                 <h3 className="mt-1 line-clamp-1 text-base font-bold tracking-tight text-white">
                   {businessName}
@@ -255,7 +255,7 @@ function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string
     <div class="card" style="${frontBgCss}">
       <div class="top">
         <div>
-          <div class="tag" style="color:${style.accent}">Loyalty Member Card</div>
+          <div class="tag" style="color:${style.accent}">WAFA Member Card</div>
           <div class="biz">${esc(card.businessName)}</div>
         </div>
         ${logoHtml}

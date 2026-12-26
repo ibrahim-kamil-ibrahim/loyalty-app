@@ -923,7 +923,7 @@ export interface components {
         SendTestSmsInput: {
             /** @example +251911000011 */
             phone: string;
-            /** @example Loyalty SMS test */
+            /** @example WAFA SMS test */
             message?: string;
         };
         SmsSendResponse: {

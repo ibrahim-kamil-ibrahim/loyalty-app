@@ -76,7 +76,7 @@ void main() {
     await tester.tap(button);
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome to Loyalty Coin'), findsOneWidget);
+    expect(find.text('Welcome to WAFA Coin'), findsOneWidget);
   });
 
   testWidgets('a saved language and consent go straight to the phone login', (tester) async {
@@ -86,7 +86,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Welcome to Loyalty Coin'), findsOneWidget);
+    expect(find.text('Welcome to WAFA Coin'), findsOneWidget);
     expect(find.text('Choose your language'), findsNothing);
   });
 
@@ -199,7 +199,7 @@ void main() {
 
       expect(api.deletePasswords, ['123456']);
       // Session cleared -> the router returns to sign-in.
-      expect(find.text('Welcome to Loyalty Coin'), findsOneWidget);
+      expect(find.text('Welcome to WAFA Coin'), findsOneWidget);
       expect(find.text('Sign out'), findsNothing);
     });
 

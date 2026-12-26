@@ -63,7 +63,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       >
         <div className="flex items-center gap-3 px-5 py-5">
           <span className="grid size-9 place-items-center rounded-full bg-brand text-sm font-bold text-accent">
-            L
+            W
           </span>
           <div className="leading-tight">
             <p className="text-sm font-semibold text-brand">{t('brand')}</p>

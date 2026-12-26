@@ -445,9 +445,9 @@ export class EarnService {
       where: { id: businessId },
       select: { name: true },
     });
-    const bizName = business?.name ?? 'Loyalty Coin';
+    const bizName = business?.name ?? 'WAFA';
     const message = welcome
-      ? `Welcome to ${bizName}! You earned ${coins} coins. Download the Loyalty Coin app to track & redeem. Terms: https://loyalty.oneco.solutions/legal/terms. Reply/ask support to opt out.`
+      ? `Welcome to ${bizName}! You earned ${coins} coins. Download the WAFA Coin app to track & redeem. Terms: https://loyalty.oneco.solutions/legal/terms. Reply/ask support to opt out.`
       : `${bizName}: +${coins} coins earned. Balance: ${balanceAfter} coins. Ask support to opt out of SMS.`;
     await this.sms.sendSMS(phone, message);
   }

@@ -75,10 +75,10 @@ export default function OwnerLoginPage() {
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-6">
         <Link href="/" className="flex items-center gap-3">
           <span className="grid size-10 place-items-center rounded-full bg-brand text-base font-semibold text-accent">
-            L
+            W
           </span>
           <span className="text-sm font-semibold tracking-[0.18em] text-brand uppercase">
-            Loyalty Business
+            WAFA Business
           </span>
         </Link>
         <LocaleSwitcher />

@@ -24,7 +24,7 @@ export default async function LegalLayout({
       <header className="flex items-center justify-between gap-4 border-b border-brand/10 pb-5">
         <Link href="/" className="flex items-center gap-3">
           <span className="grid size-9 place-items-center rounded-full bg-brand text-sm font-semibold text-accent">
-            L
+            W
           </span>
           <span className="text-sm font-semibold tracking-[0.16em] text-brand uppercase">
             {t('hub')}

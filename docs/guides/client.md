@@ -5,7 +5,7 @@ services.
 
 ## Sign in
 
-1. Open the **Loyalty** app and pick your language (English, አማርኛ, Afaan Oromoo).
+1. Open the **WAFA** app and pick your language (English, አማርኛ, Afaan Oromoo).
 2. Accept the Terms, Privacy Policy and Coin Policy.
 3. Enter your **phone number** and tap **Send verification code**.
 4. Enter the 6-digit SMS code to sign in — new accounts are created and signed

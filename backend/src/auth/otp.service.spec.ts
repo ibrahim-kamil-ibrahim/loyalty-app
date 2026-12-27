@@ -70,7 +70,8 @@ describe('OtpService.request', () => {
     expect(otpCodeCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ phone, purpose: 'LOGIN' }),
     });
-    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Your loyalty verification code is'));
+    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Your OneCo Loyalty verification code is'));
+    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Please use this code to verify.'));
   });
 
   it('stays silent for a suspended account', async () => {

@@ -139,7 +139,7 @@ export class OtpService {
     const body =
       purpose === 'REDEEM'
         ? `Your loyalty redemption code is ${code}. Share it with staff to confirm. Valid for ${minutes} minutes.`
-        : `Your loyalty verification code is ${code}. Valid for ${minutes} minutes.`;
+        : `Your OneCo Loyalty verification code is ${code}. Please use this code to verify. If you did not request this, please ignore this message.`;
 
     await this.sms.send(phone, body);
   }

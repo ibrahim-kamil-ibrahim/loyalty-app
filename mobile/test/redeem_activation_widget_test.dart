@@ -159,6 +159,11 @@ void main() {
 
     expect(find.text('50 / 200 coins to unlock redeeming'), findsOneWidget);
     expect(find.text('Collect 150 more coins to unlock redeeming here.'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Redeem'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     final lockedBtn = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Redeem'));
     expect(lockedBtn.onPressed, isNull);
 
@@ -184,6 +189,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Active'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Redeem'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     final activeBtn = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Redeem'));
     expect(activeBtn.onPressed, isNotNull);
   });

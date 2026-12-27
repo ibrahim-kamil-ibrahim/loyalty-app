@@ -22,6 +22,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { Alert, Button, Field, Input, Select } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
+import { BUSINESS_CATEGORIES, normalizeBusinessCategory } from '@/lib/business/categories';
 
 type ConfirmState = { kind: 'approve' | 'suspend' | 'delete'; business: Business };
 
@@ -167,7 +168,7 @@ function BusinessesPage() {
       name: business.name,
       customerIdPrefix: business.customerIdPrefix ?? '',
       city: business.city ?? '',
-      category: business.category ?? '',
+      category: normalizeBusinessCategory(business.category),
       address: business.address ?? '',
       description: business.description ?? '',
     });
@@ -431,11 +432,20 @@ function BusinessesPage() {
               />
             </Field>
             <Field label={t('category')} htmlFor="editCategory">
-              <Input
+              <Select
                 id="editCategory"
                 value={editForm.category}
                 onChange={(event) => setEditForm({ ...editForm, category: event.target.value })}
-              />
+              >
+                <option value="" disabled>
+                  {t('categoryPlaceholder')}
+                </option>
+                {BUSINESS_CATEGORIES.map((category) => (
+                  <option key={category.key} value={category.key}>
+                    {category.label}
+                  </option>
+                ))}
+              </Select>
             </Field>
           </div>
           <Field label={t('address')} htmlFor="editAddress">
@@ -516,12 +526,20 @@ function BusinessesPage() {
               />
             </Field>
             <Field label={t('category')} htmlFor="category">
-              <Input
+              <Select
                 id="category"
-                placeholder={t('categoryPlaceholder')}
                 value={form.category}
                 onChange={(event) => setForm({ ...form, category: event.target.value })}
-              />
+              >
+                <option value="" disabled>
+                  {t('categoryPlaceholder')}
+                </option>
+                {BUSINESS_CATEGORIES.map((category) => (
+                  <option key={category.key} value={category.key}>
+                    {category.label}
+                  </option>
+                ))}
+              </Select>
             </Field>
           </div>
         </div>

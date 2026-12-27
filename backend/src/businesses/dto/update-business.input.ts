@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUrl, Length, Matches, MaxLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUrl, Length, Matches, MaxLength } from 'class-validator';
+import { BUSINESS_CATEGORIES, normalizeBusinessCategory } from '../../common/categories.js';
 
 /** PATCH /businesses/:businessId — owner edits their own profile. */
 export class UpdateBusinessInput {
@@ -15,10 +16,13 @@ export class UpdateBusinessInput {
   @IsUrl()
   logoUrl?: string;
 
-  @ApiPropertyOptional({ example: 'Hotel' })
+  @ApiPropertyOptional({ enum: BUSINESS_CATEGORIES, example: 'hotel' })
   @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? (normalizeBusinessCategory(value) ?? value.trim()) : value,
+  )
   @IsString()
-  @MaxLength(80)
+  @IsIn(BUSINESS_CATEGORIES)
   category?: string;
 
   @ApiPropertyOptional()

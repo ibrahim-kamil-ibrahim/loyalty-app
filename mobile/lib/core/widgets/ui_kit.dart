@@ -641,6 +641,7 @@ class BusinessCard extends StatelessWidget {
     super.key,
     required this.name,
     required this.metaLabel,
+    this.detailsLabel,
     this.logoUrl,
     this.onTap,
     this.joinedBadge,
@@ -648,6 +649,7 @@ class BusinessCard extends StatelessWidget {
 
   final String name;
   final String metaLabel;
+  final String? detailsLabel;
   final String? logoUrl;
   final VoidCallback? onTap;
   final String? joinedBadge;
@@ -681,6 +683,18 @@ class BusinessCard extends StatelessWidget {
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
                   ),
                 ),
+                if (detailsLabel != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    detailsLabel!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

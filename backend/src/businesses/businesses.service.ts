@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
 import { normalizeBusinessPrefix } from '../common/customer-code.js';
+import { normalizeBusinessCategory } from '../common/categories.js';
 import type { AuthUser } from '../common/auth.types.js';
 import {
   cursorWhere,
@@ -41,9 +42,10 @@ export class BusinessesService {
     input: UpdateBusinessInput,
   ): Promise<BusinessResponse> {
     await this.tenancy.assertBusinessAccess(user, businessId);
+    const data = this.withNormalizedCategory(input);
 
     const business = await this.prisma.business
-      .update({ where: { id: businessId }, data: input })
+      .update({ where: { id: businessId }, data: data })
       .catch(() => null);
     if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
 
@@ -72,7 +74,8 @@ export class BusinessesService {
       );
     }
 
-    const { ownerId, customerIdPrefix, ...profile } = input;
+    const normalized = this.withNormalizedCategory(input);
+    const { ownerId, customerIdPrefix, ...profile } = normalized;
     const business = await this.prisma.business.create({
       data: {
         ...profile,
@@ -107,8 +110,9 @@ export class BusinessesService {
     businessId: string,
     input: UpdateBusinessInput,
   ): Promise<BusinessResponse> {
+    const data = this.withNormalizedCategory(input);
     const business = await this.prisma.business
-      .update({ where: { id: businessId }, data: input })
+      .update({ where: { id: businessId }, data })
       .catch(() => null);
     if (!business) throw apiError(404, 'BUSINESS_NOT_FOUND', 'Business not found.');
 
@@ -181,6 +185,19 @@ export class BusinessesService {
     });
 
     return toPage(rows, limit, toBusinessResponse) as Page<BusinessResponse>;
+  }
+
+  private withNormalizedCategory<T extends { category?: string }>(input: T): T {
+    if (input.category === undefined) return input;
+    const category = normalizeBusinessCategory(input.category);
+    if (!category) {
+      throw apiError(
+        400,
+        'INVALID_CATEGORY',
+        `category must be one of: hotel, restaurant, cafe, shop, other.`,
+      );
+    }
+    return { ...input, category };
   }
 
   private async setStatus(

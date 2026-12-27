@@ -11,8 +11,9 @@ import { StatusBadge } from '@/components/admin/badge';
 import { PageHeader } from '@/components/admin/page-header';
 import { ErrorBlock, LoadingBlock } from '@/components/admin/states';
 import { Toast } from '@/components/admin/toast';
-import { Alert, Button, Field, Input, Spinner, Textarea } from '@/components/admin/ui';
+import { Alert, Button, Field, Input, Select, Spinner, Textarea } from '@/components/admin/ui';
 import { RequireAuth } from '@/components/auth/require-auth';
+import { BUSINESS_CATEGORIES, normalizeBusinessCategory } from '@/lib/business/categories';
 
 export default function Page() {
   return (
@@ -51,7 +52,7 @@ function ProfileForm({ business, onSaved }: { business: Business; onSaved: () =>
 
   const [form, setForm] = useState({
     name: business.name,
-    category: business.category ?? '',
+    category: normalizeBusinessCategory(business.category),
     city: business.city ?? '',
     address: business.address ?? '',
     description: business.description ?? '',
@@ -99,12 +100,21 @@ function ProfileForm({ business, onSaved }: { business: Business; onSaved: () =>
             />
           </Field>
           <Field label={t('category')} htmlFor="category">
-            <Input
+            <Select
               id="category"
               value={form.category}
-              placeholder={t('categoryPlaceholder')}
               onChange={(event) => set('category', event.target.value)}
-            />
+              required
+            >
+              <option value="" disabled>
+                {t('categoryPlaceholder')}
+              </option>
+              {BUSINESS_CATEGORIES.map((category) => (
+                <option key={category.key} value={category.key}>
+                  {category.label}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Field label={t('city')} htmlFor="city">
             <Input

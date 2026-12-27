@@ -12,6 +12,7 @@ import '../../wallet/data/wallet_repository.dart';
 import '../application/discover_controller.dart';
 import '../data/business_repository.dart';
 import '../domain/business.dart';
+import 'business_format.dart';
 
 /// Premium business header, my-coins / join card, and the service catalog.
 ///
@@ -23,7 +24,8 @@ class BusinessDetailScreen extends ConsumerWidget {
   final String businessId;
   final Business? business;
 
-  Business? _resolveBusiness(List<Business>? items) {
+  Business? _resolveBusiness(DiscoverState? state) {
+    final items = state?.items;
     if (items == null) return null;
     for (final item in items) {
       if (item.id == businessId) return item;
@@ -44,6 +46,7 @@ class BusinessDetailScreen extends ConsumerWidget {
     try {
       await ref.read(businessRepositoryProvider).join(businessId);
       ref.invalidate(walletsControllerProvider);
+      ref.invalidate(discoverControllerProvider);
       if (context.mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(l10n.businessJoined)));
@@ -76,7 +79,10 @@ class BusinessDetailScreen extends ConsumerWidget {
 
     final services = ref.watch(businessServicesProvider(businessId));
     final wallet = _resolveWallet(ref.watch(walletsControllerProvider).value?.wallets);
-    final meta = [resolved.category, resolved.city].whereType<String>().join(' · ');
+    final meta = [
+      businessCategoryLabel(l10n, resolved.categorySlug),
+      resolved.city,
+    ].whereType<String>().join(' · ');
 
     return Scaffold(
       body: CustomScrollView(
@@ -90,6 +96,13 @@ class BusinessDetailScreen extends ConsumerWidget {
                   _InfoCard(business: resolved),
                 if (resolved.description != null || resolved.address != null)
                   const SizedBox(height: AppSpace.md),
+                SectionHeader(
+                  title: l10n.businessCoinRuleTitle,
+                  icon: Icons.rule_rounded,
+                ),
+                const SizedBox(height: AppSpace.md),
+                _CoinRuleCard(rule: resolved.coinRule),
+                const SizedBox(height: AppSpace.xl),
                 if (wallet != null)
                   _MyCoinsCard(wallet: wallet)
                 else
@@ -210,6 +223,62 @@ class _InfoCard extends StatelessWidget {
                     business.address!,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CoinRuleCard extends StatelessWidget {
+  const _CoinRuleCard({required this.rule});
+
+  final CoinRule? rule;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final current = rule;
+    if (current == null) {
+      return UiCard(
+        child: Text(
+          l10n.businessNoCoinRule,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+            height: 1.45,
+          ),
+        ),
+      );
+    }
+
+    final lines = coinRuleLines(l10n, current);
+    return UiCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var index = 0; index < lines.length; index++) ...[
+            if (index > 0) const SizedBox(height: AppSpace.sm),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: 17,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  child: Text(
+                    lines[index],
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.78),
+                      height: 1.35,
                     ),
                   ),
                 ),

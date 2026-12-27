@@ -43,6 +43,44 @@ export class ClientServiceResponse {
   @ApiPropertyOptional({ nullable: true }) imageUrl!: string | null;
 }
 
+export class ClientCoinRuleResponse {
+  @ApiProperty({ example: '100', description: 'ETB needed for one coin.' })
+  etbPerCoin!: string;
+  @ApiProperty({ example: '1', description: 'Bonus multiplier applied to earned coins.' })
+  bonusMultiplier!: string;
+  @ApiPropertyOptional({ nullable: true, example: '50' }) minPurchaseEtb!: string | null;
+  @ApiProperty({ example: 0, description: 'Daily coin cap; 0 = no limit.' })
+  dailyLimitPerCustomer!: number;
+  @ApiPropertyOptional({ nullable: true, example: 100 }) maxCoinsPerTransaction!: number | null;
+  @ApiPropertyOptional({ nullable: true, example: 500 }) maxWalletBalance!: number | null;
+  @ApiProperty({ example: 0 }) joinBonusCoins!: number;
+  @ApiPropertyOptional({ nullable: true, example: 20 })
+  redeemActivationCoins!: number | null;
+  @ApiProperty({ example: 0, description: 'Days before coins expire; 0 = never.' })
+  coinExpiryDays!: number;
+}
+
+/** Public discovery projection: never exposes owner identity or internal fields. */
+export class ClientDiscoverBusinessResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiPropertyOptional({ nullable: true }) logoUrl!: string | null;
+  @ApiProperty({ enum: ['hotel', 'restaurant', 'cafe', 'shop', 'other'] })
+  category!: string;
+  @ApiPropertyOptional({ nullable: true }) description!: string | null;
+  @ApiPropertyOptional({ nullable: true }) address!: string | null;
+  @ApiPropertyOptional({ nullable: true }) city!: string | null;
+  @ApiPropertyOptional({ type: ClientCoinRuleResponse, nullable: true })
+  coinRule!: ClientCoinRuleResponse | null;
+  @ApiProperty({ type: [ClientServiceResponse] }) services!: ClientServiceResponse[];
+}
+
+export class ClientCategoryResponse {
+  @ApiProperty({ enum: ['hotel', 'restaurant', 'cafe', 'shop', 'other'] })
+  key!: string;
+  @ApiProperty({ example: 3 }) businessCount!: number;
+}
+
 export class ClientRedemptionResponse {
   @ApiProperty() id!: string;
   @ApiProperty() businessId!: string;

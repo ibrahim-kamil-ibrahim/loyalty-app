@@ -48,6 +48,7 @@ import {
 } from './dto/client.input.js';
 import {
   ClientWalletResponse,
+  ClientCategoryResponse,
   JoinedBusinessResponse,
 } from './dto/client.response.js';
 
@@ -59,9 +60,22 @@ export class ClientAppController {
 
   @Get('businesses')
   @Roles(Role.CLIENT)
-  @ApiOkResponse({ description: 'Cursor-paginated ACTIVE businesses (search/city filters).' })
-  businesses(@Query() query: ClientBusinessQuery) {
-    return this.client.listBusinesses(query);
+  @ApiOkResponse({
+    description:
+      'Cursor-paginated ACTIVE businesses with public fields, coin rules and active services (search/category/joined/affordable filters + sorting).',
+  })
+  businesses(@Req() request: AuthenticatedRequest, @Query() query: ClientBusinessQuery) {
+    return this.client.listBusinesses(requireUser(request), query);
+  }
+
+  @Get('businesses/categories')
+  @Roles(Role.CLIENT)
+  @ApiOkResponse({
+    type: [ClientCategoryResponse],
+    description: 'Canonical business categories with counts among ACTIVE businesses.',
+  })
+  categories() {
+    return this.client.categories();
   }
 
   @Post('businesses/:businessId/join')

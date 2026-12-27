@@ -10,22 +10,46 @@ class BusinessApi {
 
   final Dio _dio;
 
-  Future<BusinessPage> list({String? search, String? cursor, int limit = 20}) async {
+  Future<BusinessPage> list({
+    String? search,
+    String? category,
+    bool? joined,
+    bool? affordable,
+    String? sortBy,
+    String? sortDir,
+    String? cursor,
+    int limit = 20,
+  }) async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/api/v1/client/businesses',
       queryParameters: {
         'limit': limit,
         if (search != null && search.isNotEmpty) 'search': search,
-        'cursor': ?cursor,
+        if (category != null && category.isNotEmpty) 'category': category,
+        'joined': ?joined,
+        'affordable': ?affordable,
+        'sortBy': ?sortBy,
+        'sortDir': ?sortDir,
+        if (cursor != null && cursor.isNotEmpty) 'cursor': cursor,
       },
     );
     final data = response.data!;
     return BusinessPage(
       (data['data'] as List<dynamic>)
           .map((row) => Business.fromJson(row as Map<String, dynamic>))
-          .toList(),
+          .toList(growable: false),
       data['nextCursor'] as String?,
     );
+  }
+
+  Future<List<BusinessCategory>> categories() async {
+    final response = await _dio.get<List<dynamic>>(
+      '/api/v1/client/businesses/categories',
+    );
+    return (response.data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(BusinessCategory.fromJson)
+        .toList(growable: false);
   }
 
   Future<List<Service>> services(String businessId) async {
@@ -49,7 +73,31 @@ class BusinessRepository {
 
   final BusinessApi _api;
 
-  Future<BusinessPage> list({String? search}) => mapDioErrors(() => _api.list(search: search));
+  Future<BusinessPage> list({
+    String? search,
+    String? category,
+    bool? joined,
+    bool? affordable,
+    String? sortBy,
+    String? sortDir,
+    String? cursor,
+    int limit = 20,
+  }) =>
+      mapDioErrors(
+        () => _api.list(
+          search: search,
+          category: category,
+          joined: joined,
+          affordable: affordable,
+          sortBy: sortBy,
+          sortDir: sortDir,
+          cursor: cursor,
+          limit: limit,
+        ),
+      );
+
+  Future<List<BusinessCategory>> categories() =>
+      mapDioErrors(() => _api.categories());
 
   Future<List<Service>> services(String businessId) =>
       mapDioErrors(() => _api.services(businessId));

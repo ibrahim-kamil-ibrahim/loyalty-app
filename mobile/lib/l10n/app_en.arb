@@ -482,5 +482,123 @@
   "appLockPinLabel": "4-digit PIN",
   "appLockConfirmPinLabel": "Confirm PIN",
   "appLockPinInvalid": "Enter a 4-digit PIN.",
-  "appLockPinMismatch": "PINs do not match."
+  "appLockPinMismatch": "PINs do not match.",
+  "discoverFilterSort": "Filter & sort",
+  "discoverClear": "Clear",
+  "discoverClearFilters": "Clear filters",
+  "discoverShowResults": "Show results",
+  "discoverJoinedFilter": "Joined status",
+  "discoverJoinedAny": "All businesses",
+  "discoverJoinedOnly": "Joined",
+  "discoverNotJoinedOnly": "Not joined",
+  "discoverAffordableOnly": "Affordable with my balance",
+  "discoverSortBy": "Sort by",
+  "discoverSortName": "Name",
+  "discoverSortServicePrice": "Service price",
+  "discoverSortEtbPerCoin": "ETB per coin",
+  "discoverSortJoinBonus": "Join bonus",
+  "discoverSortDirection": "Order",
+  "discoverSortLowToHigh": "Low to high",
+  "discoverSortHighToLow": "High to low",
+  "discoverSortAToZ": "A to Z",
+  "discoverSortZToA": "Z to A",
+  "discoverLoadMore": "Load more",
+  "discoverLoadingMore": "Loading more…",
+  "discoverFromCoins": "From {coins} coins",
+  "@discoverFromCoins": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "discoverNoActiveServices": "No active services yet",
+  "discoverCoinRuleShort": "{etb} ETB per coin",
+  "@discoverCoinRuleShort": {
+    "placeholders": {
+      "etb": {
+        "type": "String"
+      }
+    }
+  },
+  "businessCoinRuleTitle": "Coin rules",
+  "businessNoCoinRule": "This business has not published its coin rules yet.",
+  "coinRuleEtbPerCoin": "1 coin for every {etb} ETB spent",
+  "@coinRuleEtbPerCoin": {
+    "placeholders": {
+      "etb": {
+        "type": "String"
+      }
+    }
+  },
+  "coinRuleBonus": "Bonus multiplier: {multiplier}x",
+  "@coinRuleBonus": {
+    "placeholders": {
+      "multiplier": {
+        "type": "String"
+      }
+    }
+  },
+  "coinRuleMinPurchase": "Minimum purchase: {etb} ETB",
+  "@coinRuleMinPurchase": {
+    "placeholders": {
+      "etb": {
+        "type": "String"
+      }
+    }
+  },
+  "coinRuleNoMinPurchase": "No minimum purchase",
+  "coinRuleDailyLimit": "Daily limit: {coins} coins",
+  "@coinRuleDailyLimit": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleNoDailyLimit": "No daily limit",
+  "coinRuleMaxPerTransaction": "Maximum per transaction: {coins} coins",
+  "@coinRuleMaxPerTransaction": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleNoMaxPerTransaction": "No per-transaction limit",
+  "coinRuleMaxWalletBalance": "Maximum wallet balance: {coins} coins",
+  "@coinRuleMaxWalletBalance": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleJoinBonus": "Join bonus: {coins} coins",
+  "@coinRuleJoinBonus": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleNoJoinBonus": "No join bonus",
+  "coinRuleRedeemRequirement": "Redeem unlocks at {coins} coins",
+  "@coinRuleRedeemRequirement": {
+    "placeholders": {
+      "coins": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleNoRedeemRequirement": "No redeem minimum",
+  "coinRuleExpiry": "Coins expire after {days} days",
+  "@coinRuleExpiry": {
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "coinRuleNoExpiry": "Coins never expire"
 }

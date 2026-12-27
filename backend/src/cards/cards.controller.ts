@@ -23,6 +23,7 @@ import { apiError } from '../common/api-error.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
+import { SkipTenant } from '../common/decorators/skip-tenant.decorator.js';
 import { Role } from '../generated/prisma/client.js';
 import { ALLOWED_IMAGE_TYPES, hasImageSignature, MAX_IMAGE_BYTES, UPLOADS_DIR } from '../uploads.js';
 import { CardsService } from './cards.service.js';
@@ -200,6 +201,11 @@ export class CardsController {
 
   @Post('client/transfers')
   @Roles(Role.CLIENT)
+  // The client acts only on their own wallet rows (every query in
+  // transferCoins is scoped by user.sub), so — like join/catalog — this route
+  // skips the global business-ownership check: canAccessBusiness is false for
+  // every CLIENT by design and would reject the route before it runs.
+  @SkipTenant()
   @ApiOkResponse({ type: TransferCoinsResponse })
   transfer(
     @Req() request: AuthenticatedRequest,

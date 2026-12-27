@@ -295,6 +295,54 @@ describe('CardsService', () => {
     expect(sms.sendSMS).toHaveBeenCalled();
   });
 
+  it('transferCoins rejects a recipient credit that would exceed maxWalletBalance', async () => {
+    const tx = {
+      business: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'biz-1', name: 'Cap Hotel', status: 'ACTIVE' }),
+      },
+      coinWallet: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce({ balance: 50, activatedAt: new Date() }) // sender
+          .mockResolvedValueOnce({ customerId: 'client-2', balance: 45 }), // recipient
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+      coinRule: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ redeemActivationCoins: null, maxWalletBalance: 50 }),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'client-2', phone: '+251911223344' }),
+      },
+      transaction: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
+      notification: { create: vi.fn().mockResolvedValue({}) },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    };
+
+    const prisma = {
+      $transaction: vi.fn().mockImplementation(async (fn) => fn(tx)),
+    };
+    const sms = { sendSMS: vi.fn().mockResolvedValue({ status: 'sent', chunks: 1 }) };
+
+    const service = new CardsService(prisma as never, {} as never, {} as never, sms as never);
+
+    // 45 + 10 = 55 > cap 50 -> rejected before any ledger row or notification.
+    await expect(
+      service.transferCoins(clientActor, {
+        businessId: 'biz-1',
+        recipientPhone: '0911223344',
+        coins: 10,
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'TRANSFER_WALLET_FULL' },
+    });
+    expect(tx.transaction.createMany).not.toHaveBeenCalled();
+    expect(sms.sendSMS).not.toHaveBeenCalled();
+  });
+
   it('updateAdminCard updates design images and template', async () => {
     const prisma = {
       physicalCard: {

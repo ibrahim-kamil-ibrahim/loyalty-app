@@ -664,7 +664,7 @@ export class CardsService {
 
       const rule = await tx.coinRule.findUnique({
         where: { businessId: business.id },
-        select: { redeemActivationCoins: true },
+        select: { redeemActivationCoins: true, maxWalletBalance: true },
       });
       if (rule?.redeemActivationCoins != null && senderWallet.activatedAt == null) {
         throw apiError(
@@ -716,8 +716,22 @@ export class CardsService {
       const now = new Date();
       const existingRecipientWallet = await tx.coinWallet.findUnique({
         where: { customerId_businessId: { customerId: recipient.id, businessId: business.id } },
-        select: { customerId: true },
+        select: { customerId: true, balance: true },
       });
+      // A transfer must not be a way around maxWalletBalance: earns cap the
+      // incoming coins, but a transfer's debit and credit must stay equal, so
+      // the whole transfer is rejected instead. The check runs inside the
+      // SERIALIZABLE transaction, so concurrent credits cannot race past it.
+      if (
+        rule?.maxWalletBalance != null &&
+        (existingRecipientWallet?.balance ?? 0) + input.coins > rule.maxWalletBalance
+      ) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'TRANSFER_WALLET_FULL',
+          'This transfer would exceed the wallet balance limit at this business.',
+        );
+      }
       const recipientCode = existingRecipientWallet
         ? undefined
         : await allocateCustomerCode(tx, business.id);

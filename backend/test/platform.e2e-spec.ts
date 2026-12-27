@@ -110,8 +110,10 @@ describeWithDb('platform flows (e2e)', () => {
     });
     serviceId = service.id;
 
+    // Provisioned staff accounts are claimed (OTP login rejects unclaimed
+    // non-CLIENT accounts; nothing in production ever claims staff).
     const staffUser = await prisma.user.create({
-      data: { phone: '+251911000003', role: 'STAFF' },
+      data: { phone: '+251911000003', role: 'STAFF', claimedAt: new Date() },
     });
     await prisma.staff.create({ data: { userId: staffUser.id, businessId } });
 
@@ -171,7 +173,11 @@ describeWithDb('platform flows (e2e)', () => {
     await api().post('/api/v1/auth/otp/request').send({ phone: '+251911000099' }).expect(202);
     const login = await api()
       .post('/api/v1/auth/otp/verify')
-      .send({ phone: '+251911000099', code: sms.lastCode('+251911000099') })
+      .send({
+        phone: '+251911000099',
+        code: sms.lastCode('+251911000099'),
+        acceptedTerms: true, // register left the user unclaimed; OTP login claims it
+      })
       .expect(200);
 
     clientToken = login.body.accessToken;
@@ -465,11 +471,27 @@ describeWithDb('platform flows (e2e)', () => {
       .set(as(adminToken))
       .expect(204);
 
-    // …but one with a ledger must be suspended instead.
+    // …and a business with a ledger is deleted too: the delete cascades over
+    // its transactions and redemptions (d7c17e7 replaced the old
+    // BUSINESS_HAS_HISTORY 409 guard). Use a throwaway business so the shared
+    // fixture keeps the history every later test depends on.
+    const throwaway = await prisma.business.create({
+      data: { ownerId: otherOwnerId, name: 'Ledger Biz', status: 'ACTIVE' },
+    });
+    await prisma.transaction.create({
+      data: {
+        type: 'EARN',
+        customerId: clientUserId,
+        businessId: throwaway.id,
+        coins: 5,
+        referenceId: 'e2e-cascade-delete',
+      },
+    });
     await api()
-      .delete(`/api/v1/admin/businesses/${businessId}`)
+      .delete(`/api/v1/admin/businesses/${throwaway.id}`)
       .set(as(adminToken))
-      .expect(409);
+      .expect(204);
+    expect(await prisma.transaction.count({ where: { businessId: throwaway.id } })).toBe(0);
 
     const customers = await api()
       .get('/api/v1/admin/customers')
@@ -780,7 +802,7 @@ describeWithDb('platform flows (e2e)', () => {
 
   it('redeem activation threshold: lock -> earn -> unlock -> redeem (sticky)', async () => {
     // Register a fresh client so their wallet starts with activatedAt = null.
-    const lockedReg = await api()
+    await api()
       .post('/api/v1/auth/register')
       .send({
         fullName: 'Threshold Client',
@@ -789,7 +811,19 @@ describeWithDb('platform flows (e2e)', () => {
         acceptedTerms: true,
       })
       .expect(201);
-    const lockedToken = lockedReg.body.accessToken as string;
+    // register returns the profile only. Use OTP to get the token: /auth/login
+    // is throttled to 10/min and this suite is already near the budget.
+    await api().post('/api/v1/auth/otp/request').send({ phone: '+251900000088' }).expect(202);
+    const lockedToken = (
+      await api()
+        .post('/api/v1/auth/otp/verify')
+        .send({
+          phone: '+251900000088',
+          code: sms.lastCode('+251900000088'),
+          acceptedTerms: true,
+        })
+        .expect(200)
+    ).body.accessToken as string;
 
     const ruleId = (
       await api()
@@ -873,7 +907,7 @@ describeWithDb('platform flows (e2e)', () => {
       .post('/api/v1/staff/redemptions/confirm')
       .set(as(staffToken))
       .send({ code: req.body.code, idempotencyKey: 'e2e-thresh-confirm-ok' })
-      .expect(201);
+      .expect(200);
 
     // Clear threshold for subsequent tests.
     await api()
@@ -975,7 +1009,7 @@ describeWithDb('platform flows (e2e)', () => {
     expect(earnRes.body.coins).toBe(30);
 
     // Customer later installs the app, requests OTP, and claims their account (no name required).
-    await api().post('/api/v1/auth/otp/request').send({ phone: unclaimedPhone }).expect(200);
+    await api().post('/api/v1/auth/otp/request').send({ phone: unclaimedPhone }).expect(202);
     const code = sms.lastCode(unclaimedPhone);
 
     const claimRes = await api()

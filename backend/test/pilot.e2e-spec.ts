@@ -70,7 +70,11 @@ describeWithDb('pilot: History Hotel end-to-end', () => {
     const owner = await prisma.user.create({
       data: { phone: '+251900000002', email: 'pilot-owner@e2e.et', passwordHash, role: 'OWNER' },
     });
-    const staff = await prisma.user.create({ data: { phone: '+251900000003', role: 'STAFF' } });
+    // Provisioned staff accounts are claimed (OTP login rejects unclaimed
+    // non-CLIENT accounts; nothing in production ever claims staff).
+    const staff = await prisma.user.create({
+      data: { phone: '+251900000003', role: 'STAFF', claimedAt: new Date() },
+    });
     const client = await prisma.user.create({ data: { phone: '+251900000011', role: 'CLIENT' } });
     clientId = client.id;
 
@@ -141,7 +145,11 @@ describeWithDb('pilot: History Hotel end-to-end', () => {
     clientToken = (
       await api()
         .post('/api/v1/auth/otp/verify')
-        .send({ phone: '+251900000011', code: sms.lastCode('+251900000011') })
+        .send({
+          phone: '+251900000011',
+          code: sms.lastCode('+251900000011'),
+          acceptedTerms: true, // unclaimed CLIENT: OTP login claims the account
+        })
         .expect(200)
     ).body.accessToken;
     clientId = (

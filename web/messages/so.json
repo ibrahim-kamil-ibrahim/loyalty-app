@@ -186,7 +186,8 @@
       "suspended": "Customer suspended.",
       "activated": "Customer reactivated.",
       "deleteBlockedTitle": "Cannot delete this customer",
-      "deleteBlockedBody": "{name} has coin history, so the ledger keeps their account. You can suspend them instead: they will be signed out and cannot sign in until reactivated."
+      "deleteBlockedBody": "{name} has coin history, so the ledger keeps their account. You can suspend them instead: they will be signed out and cannot sign in until reactivated.",
+      "otpSignIn": "Macaamiilta app-ka wuxuu ku galaa lambarka telefoonka iyo lambar SMS — furaha lama baahnayo."
     },
     "subscriptions": {
       "title": "Subscriptions",
@@ -452,7 +453,8 @@
       "GENERATED": "Generated",
       "DISABLED": "Disabled",
       "SO": "Somali"
-    }
+    },
+    "optional": "Ikhtiyaari"
   },
   "owner": {
     "nav": {

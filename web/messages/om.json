@@ -186,7 +186,8 @@
       "suspended": "Maamilli dhaabame.",
       "activated": "Maamilli deebi'ee kakaasame.",
       "deleteBlockedTitle": "Maamila kana haquu hin danda'u",
-      "deleteBlockedBody": "{name} seenaa koo'inii qabu, kanaaf galmeen herrega isaanii tursa. Bakka isaa dhaabuu dandeessa: ni ba'u; hanga deebi'anii kakaasamutti seenuu hin danda'an."
+      "deleteBlockedBody": "{name} seenaa koo'inii qabu, kanaaf galmeen herrega isaanii tursa. Bakka isaa dhaabuu dandeessa: ni ba'u; hanga deebi'anii kakaasamutti seenuu hin danda'an.",
+      "otpSignIn": "Maamilkoonni lakkoofsa bilbilaatiin fi kaaboo SMS-iin app'ichii seena — paaswordii hin qabnu."
     },
     "subscriptions": {
       "title": "Miseensummaa",
@@ -452,7 +453,8 @@
       "GENERATED": "Uumameera",
       "DISABLED": "Cufameera",
       "SO": "Somali"
-    }
+    },
+    "optional": "Filannoo"
   },
   "owner": {
     "nav": {

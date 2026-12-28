@@ -16,6 +16,11 @@ import { normalizeEthiopianPhone } from '../../common/phone.js';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import { Role } from '../../generated/prisma/client.js';
 
+/** Blank form fields ("", null, undefined) mean "not provided" for optional inputs. */
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
 /** POST /admin/owners */
 export class RegisterOwnerInput {
   @ApiProperty({ example: 'Ibrahim Kamil', maxLength: 120 })
@@ -45,6 +50,37 @@ export class RegisterOwnerInput {
   @MinLength(6)
   @MaxLength(128)
   password?: string;
+}
+
+/**
+ * POST /admin/customers — a customer can be registered with the phone number
+ * alone; full name and email are optional (the owner "add customer" flow is
+ * phone-only too). Empty strings are treated as "not provided" so web forms
+ * can post their fields unconditionally.
+ *
+ * Customers have **no password**: they sign in on mobile with phone + OTP, so
+ * no password is generated and none can be supplied here.
+ */
+export class RegisterCustomerInput {
+  @ApiPropertyOptional({ example: 'Ibrahim Kamil', maxLength: 120 })
+  @Transform(({ value }) => (isBlank(value) ? undefined : String(value).trim()))
+  @IsOptional()
+  @IsString()
+  @Length(2, 120)
+  fullName?: string;
+
+  @ApiProperty({ example: '+251911000002', description: 'E.164 Ethiopian number.' })
+  @Transform(({ value }) => normalizeEthiopianPhone(value))
+  @Matches(/^\+251[1-9]\d{8}$/, {
+    message: 'phone must be an Ethiopian number, e.g. +251911123456 or 0911123456',
+  })
+  phone!: string;
+
+  @ApiPropertyOptional({ example: 'client@example.et' })
+  @Transform(({ value }) => (isBlank(value) ? undefined : String(value).trim()))
+  @IsOptional()
+  @IsEmail()
+  email?: string;
 }
 
 /** PATCH /admin/owners/:ownerId */

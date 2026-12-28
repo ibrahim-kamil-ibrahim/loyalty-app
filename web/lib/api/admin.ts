@@ -95,11 +95,11 @@ export function resetOwnerPassword(ownerId: string): Promise<{ temporaryPassword
   );
 }
 
+/** Registers a customer with the phone number alone; customers have no password. */
 export function registerCustomer(input: {
-  fullName: string;
   phone: string;
-  email: string;
-  password?: string;
+  fullName?: string;
+  email?: string;
 }): Promise<OwnerCreated> {
   return withReauth(async () =>
     unwrap<OwnerCreated>(await backend.POST('/api/v1/admin/customers', { body: input })),

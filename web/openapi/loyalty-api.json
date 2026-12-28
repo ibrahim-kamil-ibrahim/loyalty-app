@@ -2161,14 +2161,14 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RegisterOwnerInput"
+                "$ref": "#/components/schemas/RegisterCustomerInput"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "Client account created; the generated password is returned once.",
+            "description": "Client account created with no password (phone + OTP sign-in); full name and email are optional.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4654,6 +4654,28 @@
           "coins",
           "redemptions",
           "fraudFlags"
+        ]
+      },
+      "RegisterCustomerInput": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "example": "Ibrahim Kamil",
+            "maxLength": 120
+          },
+          "phone": {
+            "type": "string",
+            "example": "+251911000002",
+            "description": "E.164 Ethiopian number."
+          },
+          "email": {
+            "type": "string",
+            "example": "client@example.et"
+          }
+        },
+        "required": [
+          "phone"
         ]
       },
       "RegisterOwnerInput": {

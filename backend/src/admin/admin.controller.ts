@@ -22,6 +22,7 @@ import {
   AdminCustomerQuery,
   AuditLogQuery,
   BroadcastNotificationInput,
+  RegisterCustomerInput,
   RegisterOwnerInput,
   UpdateOwnerInput,
 } from './dto/admin.input.js';
@@ -115,11 +116,12 @@ export class AdminController {
   @HttpCode(HttpStatus.CREATED)
   @ApiCreatedResponse({
     type: OwnerCreatedResponse,
-    description: 'Client account created; the generated password is returned once.',
+    description:
+      'Client account created with no password (phone + OTP sign-in); full name and email are optional.',
   })
   registerCustomer(
     @Req() request: AuthenticatedRequest,
-    @Body() input: RegisterOwnerInput,
+    @Body() input: RegisterCustomerInput,
   ): Promise<OwnerCreatedResponse> {
     return this.admin.registerCustomer(requireUser(request), input);
   }

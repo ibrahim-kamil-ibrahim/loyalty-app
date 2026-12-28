@@ -667,12 +667,21 @@ describeWithDb('platform flows (e2e)', () => {
       .send({ fullName: 'Managed Client', phone: '+251900000076', email: 'managed-client@e2e.et' })
       .expect(201);
     expect(created.body.role).toBe('CLIENT');
-    expect(created.body.temporaryPassword).toMatch(/^[\w-]{12}$/);
+    // Customers are OTP-only: no password is generated or returned.
+    expect(created.body.temporaryPassword).toBeUndefined();
 
-    // The generated password signs in by phone.
+    // The customer signs in with a phone + OTP code, never a password.
+    await api()
+      .post('/api/v1/auth/otp/request')
+      .send({ phone: '+251900000076' })
+      .expect(202);
     const session = await api()
-      .post('/api/v1/auth/login')
-      .send({ phone: '+251900000076', password: created.body.temporaryPassword })
+      .post('/api/v1/auth/otp/verify')
+      .send({
+        phone: '+251900000076',
+        code: sms.lastCode('+251900000076'),
+        acceptedTerms: true,
+      })
       .expect(200);
 
     const updated = await api()

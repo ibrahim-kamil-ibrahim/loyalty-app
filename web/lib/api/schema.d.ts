@@ -1677,6 +1677,22 @@ export interface components {
              */
             fraudFlags: Record<string, never>;
         };
+        RegisterCustomerInput: {
+            /**
+             * @description Optional; blank values are treated as not provided.
+             * @example Ibrahim Kamil
+             */
+            fullName?: string;
+            /**
+             * @description E.164 Ethiopian number.
+             * @example +251911000002
+             */
+            phone: string;
+            /**
+             * @example client@example.et
+             */
+            email?: string;
+        };
         RegisterOwnerInput: {
             /** @example Ibrahim Kamil */
             fullName: string;
@@ -3119,11 +3135,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RegisterOwnerInput"];
+                "application/json": components["schemas"]["RegisterCustomerInput"];
             };
         };
         responses: {
-            /** @description Client account created; the generated password is returned once. */
+            /** @description Client account created with no password (phone + OTP sign-in); full name and email are optional. */
             201: {
                 headers: {
                     [name: string]: unknown;

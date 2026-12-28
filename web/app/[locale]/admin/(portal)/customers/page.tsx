@@ -6,7 +6,6 @@ import {
   deleteCustomer,
   listCustomers,
   registerCustomer,
-  resetCustomerPassword,
   updateCustomer,
   type OwnerCreated,
 } from '@/lib/api/admin';
@@ -45,11 +44,8 @@ function CustomersPage() {
   const [selected, setSelected] = useState<AdminCustomer | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [form, setForm] = useState({ fullName: '', phone: '', email: '' });
-  const [generated, setGenerated] = useState<{ phone: string; password: string } | null>(null);
-  const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState<AdminCustomer | null>(null);
-  const [editForm, setEditForm] = useState({ fullName: '', phone: '', email: '', password: '' });
-  const [resetting, setResetting] = useState<AdminCustomer | null>(null);
+  const [editForm, setEditForm] = useState({ fullName: '', phone: '', email: '' });
   const [statusChanging, setStatusChanging] = useState<AdminCustomer | null>(null);
   const [deleting, setDeleting] = useState<AdminCustomer | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,14 +65,8 @@ function CustomersPage() {
       fullName: customer.fullName ?? '',
       phone: customer.phone,
       email: customer.email ?? '',
-      password: '',
     });
     setEditing(customer);
-  }
-
-  function openReset(customer: AdminCustomer): void {
-    action.reset();
-    setResetting(customer);
   }
 
   function openDelete(customer: AdminCustomer): void {
@@ -104,19 +94,20 @@ function CustomersPage() {
   }
 
   async function runRegister(): Promise<void> {
+    // Only the phone number is required; blank name/email are omitted so the
+    // backend stores NULL instead of an empty string. Customers have no
+    // password — they sign in with phone + OTP.
+    const payload = {
+      phone: form.phone.trim(),
+      ...(form.fullName.trim() ? { fullName: form.fullName.trim() } : {}),
+      ...(form.email.trim() ? { email: form.email.trim() } : {}),
+    };
     let created: OwnerCreated | null = null;
     const ok = await action.run(async () => {
-      created = await registerCustomer(form);
+      created = await registerCustomer(payload);
     });
     if (!ok || !created) return;
 
-    const customer: OwnerCreated = created;
-    setGenerated(
-      customer.temporaryPassword
-        ? { phone: customer.phone, password: customer.temporaryPassword }
-        : null,
-    );
-    setCopied(false);
     setNotice(t('registered'));
     setRegisterOpen(false);
     setForm({ fullName: '', phone: '', email: '' });
@@ -130,7 +121,6 @@ function CustomersPage() {
         fullName: editForm.fullName || undefined,
         phone: editForm.phone || undefined,
         email: editForm.email || undefined,
-        password: editForm.password || undefined,
       });
     });
     if (!ok) return;
@@ -139,21 +129,6 @@ function CustomersPage() {
     setEditing(null);
     setSelected(null);
     paged.reload();
-  }
-
-  async function runReset(): Promise<void> {
-    if (!resetting) return;
-    let temporaryPassword: string | null = null;
-    const ok = await action.run(async () => {
-      const result = await resetCustomerPassword(resetting!.id);
-      temporaryPassword = result.temporaryPassword;
-    });
-    if (!ok || !temporaryPassword) return;
-
-    setGenerated({ phone: resetting.phone, password: temporaryPassword });
-    setCopied(false);
-    setNotice(null);
-    setResetting(null);
   }
 
   async function runDelete(): Promise<void> {
@@ -175,12 +150,6 @@ function CustomersPage() {
     const customer = deleting;
     setDeleting(null);
     openStatus(customer);
-  }
-
-  async function copyPassword(): Promise<void> {
-    if (!generated) return;
-    await navigator.clipboard.writeText(generated.password);
-    setCopied(true);
   }
 
   const columns: Column<AdminCustomer>[] = [
@@ -239,9 +208,6 @@ function CustomersPage() {
           <Button size="sm" variant="secondary" onClick={() => openStatus(customer)}>
             {customer.status === 'ACTIVE' ? t('suspend') : t('activate')}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => openReset(customer)}>
-            {t('reset')}
-          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -268,20 +234,6 @@ function CustomersPage() {
         subtitle={t('subtitle')}
         actions={<Button onClick={openRegister}>{t('register')}</Button>}
       />
-
-      {generated ? (
-        <Alert tone="success" className="mb-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span>{t('generatedFor', { phone: generated.phone })}</span>
-            <code className="rounded bg-black/5 px-2 py-0.5 font-mono text-xs">
-              {generated.password}
-            </code>
-            <Button size="sm" variant="secondary" onClick={() => void copyPassword()}>
-              {copied ? tCommon('copied') : tCommon('copy')}
-            </Button>
-          </div>
-        </Alert>
-      ) : null}
 
       {notice ? (
         <Alert tone="success" className="mb-4">
@@ -335,9 +287,6 @@ function CustomersPage() {
               <Button variant="secondary" onClick={() => openStatus(selected)}>
                 {selected.status === 'ACTIVE' ? t('suspend') : t('activate')}
               </Button>
-              <Button variant="secondary" onClick={() => openReset(selected)}>
-                {t('reset')}
-              </Button>
               <Button
                 variant="ghost"
                 className="text-red-600 hover:bg-red-50 hover:text-red-700"
@@ -378,22 +327,23 @@ function CustomersPage() {
         onConfirm={() => void runRegister()}
       >
         <div className="flex flex-col gap-3">
-          <Field label={t('fullName')} htmlFor="customerFullName">
+          <Field label={tCommon('phone')} htmlFor="customerPhone">
+            <Input
+              id="customerPhone"
+              required
+              placeholder="+251 911 000 011"
+              value={form.phone}
+              onChange={(event) => setForm({ ...form, phone: event.target.value })}
+            />
+          </Field>
+          <Field label={t('fullName')} htmlFor="customerFullName" hint={tCommon('optional')}>
             <Input
               id="customerFullName"
               value={form.fullName}
               onChange={(event) => setForm({ ...form, fullName: event.target.value })}
             />
           </Field>
-          <Field label={tCommon('phone')} htmlFor="customerPhone">
-            <Input
-              id="customerPhone"
-              placeholder="+251 911 000 011"
-              value={form.phone}
-              onChange={(event) => setForm({ ...form, phone: event.target.value })}
-            />
-          </Field>
-          <Field label={tCommon('email')} htmlFor="customerEmail">
+          <Field label={tCommon('email')} htmlFor="customerEmail" hint={tCommon('optional')}>
             <Input
               id="customerEmail"
               type="email"
@@ -402,7 +352,7 @@ function CustomersPage() {
               onChange={(event) => setForm({ ...form, email: event.target.value })}
             />
           </Field>
-          <p className="text-xs text-foreground/50">{t('passwordAuto')}</p>
+          <p className="text-xs text-foreground/50">{t('otpSignIn')}</p>
         </div>
       </ConfirmDialog>
 
@@ -439,32 +389,8 @@ function CustomersPage() {
               onChange={(event) => setEditForm({ ...editForm, email: event.target.value })}
             />
           </Field>
-          <Field label={t('editPassword')} htmlFor="editCustomerPassword">
-            <Input
-              id="editCustomerPassword"
-              type="text"
-              value={editForm.password}
-              onChange={(event) => setEditForm({ ...editForm, password: event.target.value })}
-            />
-          </Field>
         </div>
       </ConfirmDialog>
-
-      <ConfirmDialog
-        open={resetting !== null}
-        title={t('resetTitle')}
-        description={
-          resetting
-            ? t('resetBody', { name: resetting.fullName ?? resetting.phone })
-            : undefined
-        }
-        confirmLabel={t('reset')}
-        tone="danger"
-        busy={action.busy}
-        error={action.error}
-        onCancel={() => setResetting(null)}
-        onConfirm={() => void runReset()}
-      />
 
       <ConfirmDialog
         open={statusChanging !== null}

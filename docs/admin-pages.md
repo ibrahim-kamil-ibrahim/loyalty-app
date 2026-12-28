@@ -39,10 +39,9 @@ render only for authenticated Super Admins.
 4. **Customers** — `/en/admin/customers`
    Table of client accounts (phone, email, language, businesses joined,
    total coins, joined) with search by phone/email. Actions:
-   - **Register** — full name, phone, optional email; a password is
-     generated automatically and shown once.
-   - **Edit** — name, email, language, optional new password.
-   - **Reset password** — new temporary password (shown once).
+   - **Register** — phone (required), optional full name and email; customers
+     have no password and sign in on mobile with phone + OTP.
+   - **Edit** — name, phone, email.
    - **Suspend / Activate** — suspend blocks sign-in; the ledger is kept.
    - **Delete** — blocked if the customer has ledger history.
 

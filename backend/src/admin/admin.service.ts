@@ -18,6 +18,7 @@ import type {
   AdminCustomerQuery,
   AuditLogQuery,
   BroadcastNotificationInput,
+  RegisterCustomerInput,
   RegisterOwnerInput,
   UpdateOwnerInput,
 } from './dto/admin.input.js';
@@ -164,24 +165,33 @@ export class AdminService {
   /**
    * Creates a managed account (OWNER or CLIENT).
    *
-   * When the admin does not supply a password one is generated and returned
-   * **once** so it can be handed over; only its hash is stored. The admin can
-   * set a new password later with the update method or the reset endpoint.
+   * Owners sign in to the web portal with a password: when the admin does not
+   * supply one it is generated and returned **once** so it can be handed over;
+   * only its hash is stored, and the admin can set a new password later with
+   * the update method or the reset endpoint.
+   *
+   * Customers have **no password** — they sign in on mobile with phone + OTP —
+   * so `passwordHash` stays null and no temporary password is returned.
    */
   registerOwner(admin: AuthUser, input: RegisterOwnerInput): Promise<OwnerCreatedResponse> {
     return this.registerManagedUser(admin, 'OWNER', input);
   }
 
-  registerCustomer(admin: AuthUser, input: RegisterOwnerInput): Promise<OwnerCreatedResponse> {
+  registerCustomer(
+    admin: AuthUser,
+    input: RegisterCustomerInput,
+  ): Promise<OwnerCreatedResponse> {
     return this.registerManagedUser(admin, 'CLIENT', input);
   }
 
   private async registerManagedUser(
     admin: AuthUser,
     role: 'OWNER' | 'CLIENT',
-    input: RegisterOwnerInput,
+    input: RegisterOwnerInput | RegisterCustomerInput,
   ): Promise<OwnerCreatedResponse> {
-    const generated = input.password ? null : randomBytes(9).toString('base64url');
+    const supplied = role === 'OWNER' ? (input as RegisterOwnerInput).password : undefined;
+    const generated = role === 'OWNER' && !supplied ? randomBytes(9).toString('base64url') : null;
+    const passwordHash = supplied ? await hash(supplied) : generated ? await hash(generated) : null;
 
     try {
       const user = await this.prisma.user.create({
@@ -191,7 +201,7 @@ export class AdminService {
           fullName: input.fullName,
           role,
           status: 'ACTIVE',
-          passwordHash: await hash(input.password ?? generated!),
+          passwordHash,
         },
       });
 

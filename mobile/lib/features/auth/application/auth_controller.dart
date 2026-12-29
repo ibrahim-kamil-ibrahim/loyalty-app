@@ -6,6 +6,7 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/network/auth_events.dart';
 import '../../../core/session/session_manager.dart';
 import '../../../core/storage/prefs.dart';
+import '../../../core/utils/phone.dart';
 import '../../push/push_service.dart';
 import '../data/auth_api.dart';
 import '../data/auth_repository.dart';
@@ -96,12 +97,24 @@ class AuthController extends AsyncNotifier<AppUser?> {
     return user;
   }
 
-  Future<AppUser> loginWithEmail(String email, String password) async {
+  Future<AppUser> loginWithEmail(String email, String password) =>
+      loginOwner(identifier: email, password: password);
+
+  /// Owner sign-in with either email or Ethiopian phone + password.
+  ///
+  /// `/auth/login` accepts both identifiers; the owner entry screen lets the
+  /// owner type either one. Only OWNER accounts are accepted here.
+  Future<AppUser> loginOwner({
+    required String identifier,
+    required String password,
+  }) async {
     state = const AsyncLoading();
     try {
-      final session = await ref
-          .read(authRepositoryProvider)
-          .loginWithEmail(email, password);
+      final repo = ref.read(authRepositoryProvider);
+      final trimmed = identifier.trim();
+      final session = trimmed.contains('@')
+          ? await repo.loginWithEmail(trimmed, password)
+          : await repo.login(normalizePhone(trimmed), password);
       if (session.user.role != UserRole.owner) {
         await ref.read(sessionManagerProvider).clear();
         throw ApiException(
@@ -117,19 +130,17 @@ class AuthController extends AsyncNotifier<AppUser?> {
       // only GET /me includes the businesses bound to this owner.
       var user = session.user;
       try {
-        user = await ref.read(authRepositoryProvider).me();
+        user = await repo.me();
       } on ApiException catch (error) {
         if (!error.isNetworkError) rethrow;
       }
       state = AsyncData(user);
       unawaited(PushService.register(ref));
       return user;
-    } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
-      // Restore the signed-out state so the router stays on the owner login.
-      if (error is ApiException && error.code == 'OWNER_ONLY') {
-        state = const AsyncData(null);
-      }
+    } catch (error) {
+      // Restore the signed-out state so the router stays on the owner login
+      // and the form can display the error.
+      state = const AsyncData(null);
       rethrow;
     }
   }

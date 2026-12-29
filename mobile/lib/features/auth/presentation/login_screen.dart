@@ -536,6 +536,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  key: const Key('owner-login-link'),
+                  onPressed: _busy ? null : () => context.go('/owner/login'),
+                  icon: const Icon(Icons.storefront_outlined, size: 18),
+                  label: Text(l10n.ownerLoginTitle),
+                ),
+                const SizedBox(height: 4),
                 Center(
                   child: TextButton(
                     onPressed: _busy
@@ -551,13 +558,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     child: Text(
                       _usePassword ? l10n.loginUseOtp : l10n.loginUsePassword,
                     ),
-                  ),
-                ),
-                Center(
-                  child: TextButton.icon(
-                    onPressed: _busy ? null : () => context.go('/owner/login'),
-                    icon: const Icon(Icons.storefront_outlined, size: 18),
-                    label: Text(l10n.ownerLoginTitle),
                   ),
                 ),
               ],

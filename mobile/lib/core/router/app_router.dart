@@ -78,7 +78,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       final user = auth.value;
       final location = state.matchedLocation;
 
-      if (auth.isLoading) return location == '/splash' ? null : '/splash';
+      // Only the initial restore owns the splash screen. Sign-in requests are
+      // submitted from the login screens and must keep those screens mounted
+      // so validation/API errors stay visible on the form.
+      if (auth.isLoading) {
+        if (location == '/splash' ||
+            location == '/login' ||
+            location == '/owner/login') {
+          return null;
+        }
+        return '/splash';
+      }
 
       if (locale == null) return location == '/language' ? null : '/language';
 

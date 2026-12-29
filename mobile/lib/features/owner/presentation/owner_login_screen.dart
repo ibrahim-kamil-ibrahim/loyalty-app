@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/utils/phone.dart';
 import '../../../core/widgets/brand.dart';
 import '../../../core/widgets/premium_auth.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -10,7 +11,7 @@ import '../../auth/application/auth_controller.dart';
 import 'widgets/owner_widgets.dart';
 
 /// Business owner sign-in using the existing `/auth/login` endpoint with email
-/// + password. Only OWNER accounts are accepted by the owner router.
+/// or phone + password. Only OWNER accounts are accepted by the owner router.
 class OwnerLoginScreen extends ConsumerStatefulWidget {
   const OwnerLoginScreen({super.key});
 
@@ -19,7 +20,7 @@ class OwnerLoginScreen extends ConsumerStatefulWidget {
 }
 
 class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
-  final _email = TextEditingController();
+  final _identifier = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
   bool _busy = false;
@@ -27,15 +28,21 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
 
   @override
   void dispose() {
-    _email.dispose();
+    _identifier.dispose();
     _password.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     final l10n = AppLocalizations.of(context);
-    final email = _email.text.trim();
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+    final identifier = _identifier.text.trim();
+    final isEmail = identifier.contains('@');
+    if (isEmail) {
+      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(identifier)) {
+        setState(() => _error = l10n.ownerEmailInvalid);
+        return;
+      }
+    } else if (!ethiopianPhonePattern.hasMatch(normalizePhone(identifier))) {
       setState(() => _error = l10n.ownerEmailInvalid);
       return;
     }
@@ -50,7 +57,7 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
     try {
       final user = await ref
           .read(authControllerProvider.notifier)
-          .loginWithEmail(email, _password.text);
+          .loginOwner(identifier: identifier, password: _password.text);
       if (mounted && user.role.name != 'owner') {
         setState(() => _error = l10n.loginInvalid);
       }
@@ -101,7 +108,7 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
                     children: [
                       TextField(
                         key: const Key('owner-email-field'),
-                        controller: _email,
+                        controller: _identifier,
                         enabled: !_busy,
                         keyboardType: TextInputType.emailAddress,
                         autocorrect: false,
@@ -110,7 +117,7 @@ class _OwnerLoginScreenState extends ConsumerState<OwnerLoginScreen> {
                         decoration: InputDecoration(
                           labelText: l10n.ownerEmailLabel,
                           hintText: l10n.ownerEmailHint,
-                          prefixIcon: const Icon(Icons.mail_outline_rounded),
+                          prefixIcon: const Icon(Icons.person_outline_rounded),
                         ),
                       ),
                       const SizedBox(height: 14),

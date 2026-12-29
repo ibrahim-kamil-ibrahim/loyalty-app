@@ -82,11 +82,14 @@ void main() {
     expect(find.text('Welcome to WAFA Coin'), findsOneWidget);
     await tester.tap(find.text('Owner sign in'));
     await tester.pumpAndSettle();
-    expect(find.text('Use your WAFA owner email and password.'), findsOneWidget);
+    expect(
+      find.text('Use your WAFA owner email or phone number and password.'),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('owner-email-field')), findsOneWidget);
   });
 
-  testWidgets('owner sign-in validates email before calling the API', (tester) async {
+  testWidgets('owner sign-in validates identifier before calling the API', (tester) async {
     await pumpOwnerApp(tester, signedIn: false);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Owner sign in'));
@@ -94,7 +97,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('owner-email-field')), 'not-an-email');
     await tester.tap(find.byKey(const Key('owner-sign-in-button')));
     await tester.pump();
-    expect(find.text('Enter a valid email address.'), findsOneWidget);
+    expect(find.text('Enter a valid email or Ethiopian phone number.'), findsOneWidget);
   });
 
   testWidgets('signed-in owner is routed to the owner shell, not client/staff', (tester) async {

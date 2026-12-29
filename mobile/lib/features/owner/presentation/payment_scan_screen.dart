@@ -19,10 +19,12 @@ import '../../staff/application/staff_controllers.dart';
 import '../../staff/data/staff_repository.dart';
 import '../application/owner_business_controller.dart';
 import '../application/owner_payment_controller.dart';
+import '../application/scan_prefill_controller.dart';
 import '../data/owner_api.dart';
 import '../domain/owner_models.dart';
 import '../domain/payment_models.dart';
 import '../domain/payment_scan.dart';
+import '../domain/payment_shared_input.dart';
 import 'payment_scan_labels.dart';
 import 'widgets/owner_widgets.dart';
 
@@ -54,7 +56,9 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   TextRecognizer? _recognizer;
   String _providerId = 'telebirr';
   String _captureType = 'MANUAL';
-  DateTime _transactionAt = DateTime.now().toUtc();
+  DateTime? _transactionAt;
+  String? _inputSource;
+  bool _prefilledFromShared = false;
 
   String? _customerId;
   String? _customerLabel;
@@ -73,7 +77,40 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadRecent());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadRecent();
+      _consumePendingRequest();
+    });
+  }
+
+  void _consumePendingRequest() {
+    if (!mounted) return;
+    final request = ref.read(pendingScanRequestProvider.notifier).take();
+    if (request != null) _applyPendingRequest(request);
+  }
+
+  Future<void> _applyPendingRequest(PendingScanRequest request) async {
+    if (!mounted) {
+      if (request.imagePath != null) {
+        try {
+          final file = File(request.imagePath!);
+          if (file.existsSync()) file.deleteSync();
+        } catch (_) {}
+      }
+      return;
+    }
+    if (request.kind == 'image') {
+      final path = request.imagePath;
+      if (path == null || path.isEmpty) {
+        ownerSnack(context, AppLocalizations.of(context).shareImageInvalid, error: true);
+        return;
+      }
+      await _runOcrFile(path, inputSource: request.source.isNotEmpty ? request.source : 'SHARE');
+      return;
+    }
+    if (request.kind == 'text') {
+      _applySharedText(request.text ?? '', source: request.source.isNotEmpty ? request.source : 'SHARE');
+    }
   }
 
   @override
@@ -199,7 +236,6 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
 
   Future<void> _runOcr(ImageSource source) async {
     final l10n = AppLocalizations.of(context);
-    String? path;
     try {
       final picked = await _imagePicker.pickImage(
         source: source,
@@ -207,43 +243,55 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
         imageQuality: 85,
       );
       if (picked == null) return;
-      path = picked.path;
+      await _runOcrFile(picked.path, inputSource: null);
+    } catch (_) {
+      if (mounted) ownerSnack(context, l10n.scanOcrFailed, error: true);
+    }
+  }
+
+  Future<void> _runOcrFile(String path, {String? inputSource}) async {
+    final l10n = AppLocalizations.of(context);
+    try {
       final recognizer = _recognizer ??= TextRecognizer(
         script: TextRecognitionScript.latin,
       );
       final recognized = await recognizer.processImage(InputImage.fromFilePath(path));
       if (!mounted) return;
       final draft = PaymentReceiptOcrParser.parse(recognized.text);
-      _applyOcrDraft(draft);
+      _applyOcrDraft(draft, inputSource: inputSource);
       ownerSnack(context, l10n.scanOcrSuccess);
     } catch (_) {
       if (mounted) ownerSnack(context, l10n.scanOcrFailed, error: true);
     } finally {
       // The receipt image is processed on-device only and never uploaded.
-      if (path != null) {
-        try {
-          final file = File(path);
-          if (await file.exists()) await file.delete();
-        } catch (_) {
-          // Best-effort cleanup of the temporary picker file.
-        }
+      try {
+        final file = File(path);
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {
+        // Best-effort cleanup of the temporary image file.
       }
     }
   }
 
-  void _applyOcrDraft(ReceiptOcrDraft draft) {
+  void _applyOcrDraft(ReceiptOcrDraft draft, {String? inputSource}) {
     final registry = ref.read(paymentProviderRegistryProvider);
     setState(() {
       _captureType = 'OCR';
+      _inputSource = inputSource;
+      _prefilledFromShared = inputSource != null;
       _formError = null;
       _refCtrl.text = draft.transactionRef ?? '';
       _amountCtrl.text = draft.amountEtb ?? '';
       _payerNameCtrl.text = draft.payerName ?? '';
       _payerPhoneCtrl.text = draft.payerPhone ?? '';
       _payerAccountCtrl.text = draft.payerAccountMasked ?? '';
+      // Receiver fields come only from content actually found in the image;
+      // never from the business's configured receiving accounts.
       _receiverNameCtrl.text = draft.receiverName ?? '';
       _receiverAccountCtrl.text = draft.receiverAccountMasked ?? '';
-      _transactionAt = draft.transactionAt?.toUtc() ?? DateTime.now().toUtc();
+      // Change A: never default to "now"; missing date stays empty for the
+      // backend bad-date owner-review rule.
+      _transactionAt = draft.transactionAt?.toUtc();
       if (draft.providerId != null && registry.parserById(draft.providerId!) != null) {
         _providerId = draft.providerId!;
       }
@@ -252,7 +300,8 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
 
   Future<void> _pickDateTime() async {
     const addisOffset = Duration(hours: 3);
-    final addis = _transactionAt.toUtc().add(addisOffset);
+    final selected = _transactionAt ?? DateTime.now().toUtc();
+    final addis = selected.toUtc().add(addisOffset);
     final nowAddis = DateTime.now().toUtc().add(addisOffset);
     final date = await showDatePicker(
       context: context,
@@ -274,6 +323,152 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       time.minute,
     );
     setState(() => _transactionAt = pickedAddis.subtract(addisOffset));
+  }
+
+  Future<void> _pasteSms() async {
+    final l10n = AppLocalizations.of(context);
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      ownerSnack(context, l10n.sharePasteEmpty, error: true);
+      return;
+    }
+    if (text.length > maxSharedPaymentTextLength) {
+      ownerSnack(context, l10n.shareTextTooLong, error: true);
+      return;
+    }
+    _applySharedText(text, source: 'PASTE');
+  }
+
+  void _applySharedText(String rawText, {required String source}) {
+    final l10n = AppLocalizations.of(context);
+    if (rawText.length > maxSharedPaymentTextLength) {
+      ownerSnack(context, l10n.shareTextTooLong, error: true);
+      return;
+    }
+    final registry = ref.read(paymentProviderRegistryProvider);
+    final result = SharedTextPaymentParser.parse(rawText, registry);
+    switch (result.status) {
+      case SharedTextParseStatus.parsed:
+        final prefill = result.prefill!;
+        _resetForm();
+        setState(() {
+          _prefillFromParsed(prefill, source);
+        });
+        ownerSnack(context, l10n.scanPrefillReviewHint);
+        return;
+      case SharedTextParseStatus.outgoingPayerMessage:
+        _showSharedResultDialog(
+          title: l10n.shareBlockedTitle,
+          message: l10n.shareParserOutgoingPayer,
+        );
+        return;
+      case SharedTextParseStatus.blocked:
+        _showSharedResultDialog(
+          title: l10n.shareBlockedTitle,
+          message: _sharedBlockedText(l10n, result.reason),
+        );
+        return;
+      case SharedTextParseStatus.unrecognized:
+        _showUnrecognizedDialog(l10n, result.reason, source);
+        return;
+    }
+  }
+
+  void _prefillFromParsed(SharedPaymentPrefill prefill, String source) {
+    final registry = ref.read(paymentProviderRegistryProvider);
+    _captureType = 'MANUAL';
+    _inputSource = source;
+    _prefilledFromShared = true;
+    _formError = null;
+    _transactionAt = prefill.transactionAt?.toUtc();
+    _refCtrl.text = prefill.transactionRef ?? '';
+    _amountCtrl.text = prefill.amountEtb ?? '';
+    _payerNameCtrl.text = prefill.payerName ?? '';
+    _payerPhoneCtrl.text = prefill.payerPhone ?? '';
+    _payerAccountCtrl.text = prefill.payerAccountMasked ?? '';
+    // Do not prefill receiver name/account from business configuration; only
+    // content fields actually found by the parser are used.
+    _receiverNameCtrl.text = '';
+    _receiverAccountCtrl.text = '';
+    if (registry.parserById(prefill.providerId) != null) {
+      _providerId = prefill.providerId;
+    }
+  }
+
+  String _sharedBlockedText(AppLocalizations l10n, String? reason) => switch (reason) {
+        'PAYMENT_FAILED' => l10n.shareParserPaymentFailed,
+        'PAYMENT_REVERSED' => l10n.shareParserPaymentReversed,
+        'NOT_A_PAYMENT' => l10n.shareParserNotPayment,
+        'PROVIDER_DISABLED' => l10n.shareParserProviderDisabled,
+        _ => l10n.shareParserBlockedGeneric,
+      };
+
+  String _sharedUnrecognizedReason(AppLocalizations l10n, String? reason) =>
+      switch (reason) {
+        'UNKNOWN_PROVIDER' || 'UNKNOWN_SENDER' => l10n.shareReasonUnknownProvider,
+        'AMBIGUOUS_PROVIDER' => l10n.shareReasonAmbiguousProvider,
+        'NO_AMOUNT' => l10n.shareReasonNoAmount,
+        'NO_CREDIT_INDICATOR' => l10n.shareReasonNotCredit,
+        'EMPTY_MESSAGE' => l10n.shareReasonEmpty,
+        _ => l10n.shareParserUnrecognized,
+      };
+
+  Future<void> _showSharedResultDialog({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.commonClose),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showUnrecognizedDialog(
+    AppLocalizations l10n,
+    String? reason,
+    String source,
+  ) async {
+    if (!mounted) return;
+    final manual = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.shareParserUnrecognized),
+        content: Text(_sharedUnrecognizedReason(l10n, reason)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.commonCancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.shareParserManualEntry),
+          ),
+        ],
+      ),
+    );
+    if (manual != true || !mounted) return;
+    _resetForm();
+    setState(() {
+      _captureType = 'MANUAL';
+      _inputSource = source;
+      _prefilledFromShared = true;
+      _transactionAt = null;
+    });
   }
 
   Future<OwnerCustomer?> _pickOwnerCustomer(String businessId) async {
@@ -390,6 +585,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       providerId: _providerId,
       amountEtb: amount,
       transactionAt: _transactionAt,
+      inputSource: _inputSource,
       idempotencyKey: idempotencyKey,
       transactionRef: reference,
       payerName: clean(_payerNameCtrl),
@@ -576,7 +772,9 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _result = null;
       _formError = null;
       _captureType = 'MANUAL';
-      _transactionAt = DateTime.now().toUtc();
+      _transactionAt = null;
+      _inputSource = null;
+      _prefilledFromShared = false;
       _customerId = null;
       _customerLabel = null;
       _idempotencyKey = null;
@@ -675,12 +873,21 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<PendingScanRequest?>(pendingScanRequestProvider, (_, next) {
+      if (next != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _consumePendingRequest());
+      }
+    });
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final ownerBusinessId = ref.watch(activeOwnerBusinessIdProvider);
+    final ownerBusiness = ref.watch(activeOwnerBusinessProvider);
+    final ownerBusinessId = ownerBusiness?.id;
     final shift = ref.watch(staffShiftControllerProvider);
     final businessId =
         widget.isOwner ? ownerBusinessId : shift.value?.business.id;
+    final businessName = widget.isOwner
+        ? ownerBusiness?.name
+        : shift.value?.business.name;
     final online = widget.isOwner
         ? (ref.watch(ownerOnlineProvider).value ?? true)
         : (ref.watch(onlineProvider).value ?? true);
@@ -744,6 +951,57 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                     ),
                     const SizedBox(height: 12),
                   ],
+                  if (businessName != null) ...[
+                    OwnerCard(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.storefront_outlined, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${l10n.scanBusinessLabel}: $businessName',
+                              style: theme.textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (_prefilledFromShared) ...[
+                    OwnerCard(
+                      color: AppPalette.warning.withValues(alpha: 0.08),
+                      borderColor: AppPalette.warning.withValues(alpha: 0.35),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.info_outline_rounded,
+                              color: AppPalette.warning, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.scanSharedSourceBanner,
+                                  style: theme.textTheme.bodySmall
+                                      ?.copyWith(fontWeight: FontWeight.w800),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  l10n.shareUntrustedBanner,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Text(
                     l10n.scanPaymentSubtitle,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -773,6 +1031,12 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: _submitting ? null : _pasteSms,
+                          icon: const Icon(Icons.sms_outlined, size: 18),
+                          label: Text(l10n.pasteSmsButton),
                         ),
                         const SizedBox(height: 8),
                         OutlinedButton.icon(
@@ -837,7 +1101,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                             TextButton.icon(
                               onPressed: _submitting ? null : _pickDateTime,
                               icon: const Icon(Icons.schedule_rounded, size: 18),
-                              label: Text(OwnerFormat.dateTime(_transactionAt)),
+                              label: Text(
+                                _transactionAt == null
+                                    ? l10n.scanTimeNotSet
+                                    : OwnerFormat.dateTime(_transactionAt),
+                              ),
                             ),
                           ],
                         ),

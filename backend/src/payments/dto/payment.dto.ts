@@ -215,6 +215,15 @@ export class ScanPaymentInput {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
   customerCode?: string;
 
+  @ApiPropertyOptional({
+    enum: ['SHARE', 'PASTE'],
+    description:
+      'Optional client input channel for scan-form submissions. Content remains untrusted SCAN/MANUAL input; no SMS match is implied.',
+  })
+  @IsOptional()
+  @IsIn(['SHARE', 'PASTE'])
+  inputSource?: 'SHARE' | 'PASTE';
+
   @ApiProperty({ example: 'scan-9f1c2f7e-8b3a-4d1e-9c55' })
   @IsString()
   @MinLength(8)

@@ -375,8 +375,8 @@ class PaymentScanRequest {
     required this.captureType,
     required this.providerId,
     required this.amountEtb,
-    required this.transactionAt,
     required this.idempotencyKey,
+    this.transactionAt,
     this.transactionRef,
     this.payerName,
     this.payerPhone,
@@ -386,6 +386,7 @@ class PaymentScanRequest {
     this.customerId,
     this.customerPhone,
     this.customerCode,
+    this.inputSource,
   });
 
   /// QR | OCR | MANUAL
@@ -393,7 +394,10 @@ class PaymentScanRequest {
   final String providerId;
   final String? transactionRef;
   final String amountEtb;
-  final DateTime transactionAt;
+
+  /// Missing/null means the user left the scan transaction time empty; the
+  /// backend applies the bad-date owner-review rule.
+  final DateTime? transactionAt;
   final String? payerName;
   final String? payerPhone;
   final String? payerAccountMasked;
@@ -402,13 +406,19 @@ class PaymentScanRequest {
   final String? customerId;
   final String? customerPhone;
   final String? customerCode;
+
+  /// Optional SHARE | PASTE channel label for scan-form submissions.
+  final String? inputSource;
   final String idempotencyKey;
 
   Map<String, dynamic> toJson() => {
         'captureType': captureType,
         'providerId': providerId,
         'amountEtb': amountEtb,
-        'transactionAt': transactionAt.toUtc().toIso8601String(),
+        if (transactionAt != null)
+          'transactionAt': transactionAt!.toUtc().toIso8601String(),
+        if (inputSource != null && inputSource!.isNotEmpty)
+          'inputSource': inputSource,
         'idempotencyKey': idempotencyKey,
         if (transactionRef != null && transactionRef!.trim().isNotEmpty)
           'transactionRef': transactionRef!.trim(),

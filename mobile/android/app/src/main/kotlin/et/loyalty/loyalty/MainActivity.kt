@@ -8,14 +8,178 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
     private var pendingSmsPermissionResult: MethodChannel.Result? = null
+    private var shareChannel: MethodChannel? = null
+    private var pendingShare: MutableMap<String, Any?>? = null
+    private var shareListenerReady = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pruneShareCache()
+        // Only extract a share from the launching intent once; restored
+        // activity state or a recents relaunch must not replay it.
+        handleShareIntent(intent, savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent, null)
+    }
+
+    private fun handleShareIntent(intent: Intent?, savedInstanceState: Bundle?) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_SEND) return
+        val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState != null || fromHistory) {
+            sanitizeShareIntent(intent)
+            return
+        }
+        val payload = buildSharePayload(intent)
+        sanitizeShareIntent(intent)
+        if (payload != null) deliverShare(payload)
+    }
+
+    private fun sanitizeShareIntent(intent: Intent) {
+        intent.action = Intent.ACTION_MAIN
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.removeExtra(Intent.EXTRA_STREAM)
+        intent.removeExtra(Intent.EXTRA_TITLE)
+        intent.clipData = null
+        setIntent(intent)
+    }
+
+    private fun shareError(code: String): MutableMap<String, Any?> =
+        mutableMapOf(
+            "shareId" to UUID.randomUUID().toString(),
+            "kind" to "error",
+            "errorCode" to code,
+        )
+
+    private fun buildSharePayload(intent: Intent): MutableMap<String, Any?>? {
+        val shareId = UUID.randomUUID().toString()
+        val type = (intent.type ?: intent.clipData?.description?.getMimeType(0) ?: "*/*").lowercase()
+
+        if (intent.clipData != null && intent.clipData!!.itemCount > 1) {
+            return shareError("MULTI_ITEM_NOT_SUPPORTED")
+        }
+        val streamRaw = intent.extras?.get(Intent.EXTRA_STREAM)
+        val uri: Uri? = when (streamRaw) {
+            is Uri -> streamRaw
+            is Array<*> -> {
+                if (streamRaw.size > 1) return shareError("MULTI_ITEM_NOT_SUPPORTED")
+                streamRaw.firstOrNull() as? Uri
+            }
+            is ArrayList<*> -> {
+                if (streamRaw.size > 1) return shareError("MULTI_ITEM_NOT_SUPPORTED")
+                streamRaw.firstOrNull() as? Uri
+            }
+            else -> intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+        }
+
+        if (type.startsWith("text/")) {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: ""
+            if (text.isBlank()) return shareError("UNSUPPORTED_CONTENT")
+            if (text.length > MAX_SHARE_TEXT_CHARS) return shareError("TEXT_TOO_LONG")
+            return mutableMapOf(
+                "shareId" to shareId,
+                "kind" to "text",
+                "text" to text,
+            )
+        }
+
+        if (type.startsWith("image/")) {
+            if (uri == null) return shareError("INVALID_IMAGE")
+            val resolver = contentResolver
+            val mime = (resolver.getType(uri) ?: type).lowercase()
+            if (!mime.startsWith("image/")) return shareError("INVALID_MIME")
+            val sizeHint = try {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            } catch (_: Exception) {
+                -1L
+            }
+            if (sizeHint > MAX_SHARE_IMAGE_BYTES) return shareError("IMAGE_TOO_LARGE")
+            val dir = File(cacheDir, SHARE_CACHE_DIR).apply { mkdirs() }
+            val ext = when (mime) {
+                "image/jpeg", "image/jpg" -> ".jpg"
+                "image/png" -> ".png"
+                "image/webp" -> ".webp"
+                "image/gif" -> ".gif"
+                else -> ".img"
+            }
+            val outFile = File(dir, shareId + ext)
+            var copied = 0L
+            try {
+                val input = resolver.openInputStream(uri) ?: run {
+                    outFile.delete()
+                    return shareError("INVALID_IMAGE")
+                }
+                input.use { inputStream ->
+                    FileOutputStream(outFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = inputStream.read(buffer)
+                            if (read < 0) break
+                            copied += read
+                            if (copied > MAX_SHARE_IMAGE_BYTES) {
+                                throw IllegalStateException("too_large")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                outFile.delete()
+                return shareError(
+                    if (e.message == "too_large") "IMAGE_TOO_LARGE" else "INVALID_IMAGE"
+                )
+            }
+            if (copied <= 0L) {
+                outFile.delete()
+                return shareError("INVALID_IMAGE")
+            }
+            return mutableMapOf(
+                "shareId" to shareId,
+                "kind" to "image",
+                "path" to outFile.absolutePath,
+                "mime" to mime,
+                "byteSize" to copied,
+            )
+        }
+        return shareError("UNSUPPORTED_CONTENT")
+    }
+
+    private fun deliverShare(payload: MutableMap<String, Any?>) {
+        pendingShare = payload
+        if (shareListenerReady) {
+            try {
+                shareChannel?.invokeMethod("onShare", payload)
+            } catch (_: Exception) {
+                // Dart can still pull the pending share.
+            }
+        }
+    }
+
+    private fun pruneShareCache() {
+        try {
+            val dir = File(cacheDir, SHARE_CACHE_DIR)
+            if (!dir.exists()) return
+            dir.listFiles()?.forEach { it.delete() }
+        } catch (_: Exception) {
+            // Best-effort temp cleanup.
+        }
+    }
 
     /**
      * Creates the Android notification channel that background FCM messages
@@ -45,6 +209,25 @@ class MainActivity : FlutterFragmentActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SHARE_CHANNEL)
+        shareChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setListenerReady" -> {
+                    shareListenerReady = true
+                    result.success(null)
+                }
+                "getPendingShare" -> result.success(pendingShare)
+                "consumeShare" -> {
+                    val shareId = call.argument<String>("shareId")
+                    if (shareId != null && pendingShare?.get("shareId") == shareId) {
+                        pendingShare = null
+                    }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SMS_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -196,6 +379,10 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val CHANNEL_NAMESPACE = "loyalty/push"
         private const val SMS_CHANNEL = "wafa/sms"
+        private const val SHARE_CHANNEL = "wafa/share"
+        private const val SHARE_CACHE_DIR = "wafa_share_cache"
+        private const val MAX_SHARE_TEXT_CHARS = 4000
+        private const val MAX_SHARE_IMAGE_BYTES = 10L * 1024L * 1024L
         private const val SMS_PERMISSION_REQUEST = 4501
     }
 }

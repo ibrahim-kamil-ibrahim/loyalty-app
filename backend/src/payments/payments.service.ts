@@ -133,6 +133,7 @@ type ScanContext = {
   receiverAccountMasked: string | null;
   receiverMatchStatus: 'MATCHED_HINT' | 'MISMATCH' | 'MISSING_ACCOUNT' | 'NOT_CONFIGURED';
   scanDateIssue: 'MISSING' | 'FUTURE' | 'TOO_OLD' | null;
+  inputSource: 'SHARE' | 'PASTE' | null;
   selectedCustomerId: string | null;
   conflicts: string[];
   idempotencyKey: string;
@@ -587,6 +588,7 @@ export class PaymentsService {
               receiverAccountMasked,
               receiverMatchStatus,
               scanDateIssue,
+              inputSource: input.inputSource ?? null,
               selectedCustomerId,
               conflicts,
               idempotencyKey,
@@ -3495,6 +3497,7 @@ export class PaymentsService {
         captureType: ctx.captureType,
         receiverMatchStatus: ctx.receiverMatchStatus,
         dateIssue: ctx.scanDateIssue,
+        ...(ctx.inputSource ? { inputSource: ctx.inputSource } : {}),
         conflicts: ctx.conflicts,
         scannedAmountEtb: ctx.amountEtb,
         referenceProvided: Boolean(ctx.ref),

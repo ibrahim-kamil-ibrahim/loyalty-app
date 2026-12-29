@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/app_messenger.dart';
 import 'core/localization/fallback_localizations.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_design.dart';
 import 'core/theme/theme_mode_controller.dart';
 import 'features/auth/application/locale_controller.dart';
+import 'features/owner/presentation/share_intake_host.dart';
 import 'features/push/push_host.dart';
 import 'features/security/app_lock_host.dart';
 import 'l10n/generated/app_localizations.dart';
@@ -39,7 +41,8 @@ class LoyaltyApp extends ConsumerWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
       routerConfig: router,
-      // Wraps the whole app: app lock overlay + foreground banner, tap routing
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
+      // Wraps the whole app: shared-intake gate + app lock overlay + foreground banner, tap routing
       // and token refresh for push notifications. The AnnotatedRegion here
       // reads the resolved brightness so system-bar icons follow light/dark
       // and live system-theme changes.
@@ -59,7 +62,9 @@ class LoyaltyApp extends ConsumerWidget {
                 ? Brightness.light
                 : Brightness.dark,
           ),
-          child: AppLockHost(child: PushHost(child: child ?? const SizedBox.shrink())),
+          child: ShareIntakeHost(
+            child: AppLockHost(child: PushHost(child: child ?? const SizedBox.shrink())),
+          ),
         );
       },
     );

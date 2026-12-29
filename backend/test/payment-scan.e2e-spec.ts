@@ -2221,4 +2221,56 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       await prisma.paymentTransaction.count({ where: { businessId } }),
     ).toBe(rowCountBefore);
   });
+
+  it('records SHARE/PASTE inputSource on /payments/scan without creating an SMS match', async () => {
+    const base = new Date();
+    const customer = await makeClient('SharePasteSource');
+    const paste = await scan(staffToken, {
+      captureType: 'MANUAL',
+      inputSource: 'PASTE',
+      transactionRef: 'PASTESRC001',
+      amountEtb: '811.00',
+      transactionAt: base.toISOString(),
+      customerId: customer.id,
+      receiverAccount: '1*******6789',
+    });
+    expect(accept(paste.status, [200, 201])).toBe(true);
+    expect(paste.body.payment.source).toBe('MANUAL');
+    expect(paste.body.payment.smsMatched).toBe(false);
+    expect(paste.body.payment.status).toBe('PENDING');
+    expect(paste.body.scanStatus).toBe('WAITING_FOR_SMS');
+    expect(paste.body.rewardCoins).toBeUndefined();
+    const pasteRow = await prisma.paymentTransaction.findUnique({
+      where: { id: paste.body.payment.id as string },
+    });
+    expect(pasteRow?.smsMatchedAt).toBeNull();
+    expect(pasteRow?.rewardStatus).toBe('NOT_AWARDED');
+    const pasteMeta = pasteRow?.metadata as Record<string, unknown> | null;
+    const pasteScan = (pasteMeta?.['scan'] ?? {}) as Record<string, unknown>;
+    expect(pasteScan['inputSource']).toBe('PASTE');
+
+    const share = await scan(staffToken, {
+      captureType: 'OCR',
+      inputSource: 'SHARE',
+      transactionRef: 'SHARESRC001',
+      amountEtb: '812.00',
+      transactionAt: base.toISOString(),
+      customerId: customer.id,
+      receiverAccount: '1*******6789',
+    });
+    expect(accept(share.status, [200, 201])).toBe(true);
+    expect(share.body.payment.source).toBe('SCAN');
+    expect(share.body.payment.smsMatched).toBe(false);
+    expect(share.body.payment.status).toBe('PENDING');
+    expect(share.body.scanStatus).toBe('WAITING_FOR_SMS');
+    const shareRow = await prisma.paymentTransaction.findUnique({
+      where: { id: share.body.payment.id as string },
+    });
+    expect(shareRow?.smsMatchedAt).toBeNull();
+    expect(shareRow?.status).toBe('PENDING');
+    expect(shareRow?.rewardStatus).toBe('NOT_AWARDED');
+    const shareMeta = shareRow?.metadata as Record<string, unknown> | null;
+    const shareScan = (shareMeta?.['scan'] ?? {}) as Record<string, unknown>;
+    expect(shareScan['inputSource']).toBe('SHARE');
+  });
 });

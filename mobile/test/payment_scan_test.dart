@@ -1,6 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:loyalty/features/owner/data/owner_api.dart';
 import 'package:loyalty/features/owner/domain/payment_models.dart';
+import 'package:loyalty/features/owner/domain/payment_providers.dart';
 import 'package:loyalty/features/owner/domain/payment_scan.dart';
+import 'package:loyalty/features/owner/domain/payment_shared_input.dart';
 
 void main() {
   group('PaymentQrParser (extract reference only)', () {
@@ -109,6 +113,160 @@ Ref No: AW123456
       expect(draft.providerId, isNull);
       expect(draft.amountEtb, isNull);
       expect(draft.transactionRef, isNull);
+    });
+
+    test('does not invent receiver fields when content has none', () {
+      final draft = PaymentReceiptOcrParser.parse('''
+Telebirr
+Transaction ID: TB12345678
+Amount: ETB 100.00
+From: Abebe Kebede
+''');
+      expect(draft.receiverName, isNull);
+      expect(draft.receiverAccountMasked, isNull);
+    });
+  });
+
+  group('Shared/pasted SMS text (untrusted scan prefill)', () {
+    final registry = PaymentProviderRegistry();
+
+    test('parses credit fields but leaves transactionAt null when text has no date', () {
+      final result = SharedTextPaymentParser.parse(
+        'Telebirr: You have received ETB 500.00 from Abebe Kebede. Transaction ID: TB12345678.',
+        registry,
+      );
+      expect(result.status, SharedTextParseStatus.parsed);
+      final prefill = result.prefill!;
+      expect(prefill.providerId, 'telebirr');
+      expect(prefill.transactionRef, 'TB12345678');
+      expect(prefill.amountEtb, '500.00');
+      expect(prefill.payerName, 'Abebe Kebede');
+      // Change A: never default to "now".
+      expect(prefill.transactionAt, isNull);
+    });
+
+    test('uses the date found in the message when present', () {
+      final result = SharedTextPaymentParser.parse(
+        'Telebirr: You have received ETB 500.00 from Abebe Kebede on 2026-12-29 13:45. Transaction ID: TB12345678.',
+        registry,
+      );
+      expect(result.status, SharedTextParseStatus.parsed);
+      expect(result.prefill!.transactionAt, DateTime.utc(2026, 12, 29, 10, 45));
+    });
+
+    test('blocks an outgoing payer message with payer-message classification', () {
+      final result = SharedTextPaymentParser.parse(
+        'Telebirr: You have paid ETB 100.00 to Abebe Kebede. Transaction ID: TB87654321.',
+        registry,
+      );
+      expect(result.status, SharedTextParseStatus.outgoingPayerMessage);
+      expect(result.reason, 'OUTGOING_PAYMENT');
+    });
+
+    test('blocks failed and reversed messages without manual-entry classification', () {
+      final result = SharedTextPaymentParser.parse(
+        'Telebirr: Payment failed. Amount: ETB 100.00. Reference: TB22222222',
+        registry,
+      );
+      expect(result.status, SharedTextParseStatus.blocked);
+      expect(result.prefill, isNull);
+    });
+
+    test('marks unknown provider and missing amount as unrecognized', () {
+      final unknown = SharedTextPaymentParser.parse(
+        'UnknownWallet: You have received ETB 100.00 from Abebe',
+        registry,
+      );
+      expect(unknown.status, SharedTextParseStatus.unrecognized);
+      expect(unknown.reason, 'UNKNOWN_PROVIDER');
+
+      final noAmount = SharedTextPaymentParser.parse(
+        'Telebirr: Payment notification without an amount. Transaction ID: TB12345678.',
+        registry,
+      );
+      expect(noAmount.status, SharedTextParseStatus.unrecognized);
+      expect(noAmount.reason, 'NO_AMOUNT');
+    });
+
+    test('rejects text longer than the limit', () {
+      final result = SharedTextPaymentParser.parse(
+        'Telebirr ${'A' * maxSharedPaymentTextLength}',
+        registry,
+      );
+      expect(result.status, SharedTextParseStatus.blocked);
+      expect(result.reason, 'TEXT_TOO_LONG');
+    });
+  });
+
+  group('Scan trust boundary', () {
+    test('shared/pasted scan request never contains SMS-only fields', () async {
+      final request = PaymentScanRequest(
+        captureType: 'MANUAL',
+        providerId: 'telebirr',
+        amountEtb: '500.00',
+        inputSource: 'PASTE',
+        idempotencyKey: 'scan-share-test',
+        transactionRef: 'TB12345678',
+      );
+      final json = request.toJson();
+      expect(json['inputSource'], 'PASTE');
+      expect(json.containsKey('transactionAt'), isFalse);
+      expect(json.containsKey('smsFingerprint'), isFalse);
+      expect(json.containsKey('smsDistinctive'), isFalse);
+      expect(json.containsKey('clientKey'), isFalse);
+
+      RequestOptions? captured;
+      final dio = Dio(
+        BaseOptions(
+          baseUrl: 'https://example.test',
+          validateStatus: (_) => true,
+        ),
+      );
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            captured = options;
+            handler.resolve(
+              Response<Map<String, dynamic>>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'payment': {
+                    'id': 'p1',
+                    'businessId': 'b1',
+                    'providerId': 'telebirr',
+                    'providerName': 'Telebirr',
+                    'senderId': 'MANUAL',
+                    'amountEtb': '500.00',
+                    'transactionAt': '2026-12-29T10:00:00.000Z',
+                    'receivedAt': '2026-12-29T10:00:00.000Z',
+                    'status': 'PENDING',
+                    'verificationStatus': 'UNVERIFIED',
+                    'matchStatus': 'UNMATCHED',
+                    'rewardStatus': 'NOT_AWARDED',
+                    'source': 'MANUAL',
+                    'smsMatched': false,
+                    'coinsAwarded': 0,
+                    'createdAt': '2026-12-29T10:00:00.000Z',
+                    'updatedAt': '2026-12-29T10:00:00.000Z',
+                  },
+                  'scanStatus': 'NEEDS_OWNER_REVIEW',
+                  'duplicate': false,
+                  'conflicts': ['SCAN_DATE_MISSING'],
+                  'candidates': [],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      await OwnerApi(dio).scanPayment('b1', request);
+      expect(captured?.path, '/api/v1/businesses/b1/payments/scan');
+      expect(captured?.path.contains('/sms/ingest'), isFalse);
+      expect(
+        (captured?.data as Map<String, dynamic>).containsKey('smsFingerprint'),
+        isFalse,
+      );
     });
   });
 

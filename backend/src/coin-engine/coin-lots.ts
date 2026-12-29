@@ -43,6 +43,24 @@ export function expiredRemaining(entries: LedgerEntry[], cutoff: Date): number {
 }
 
 /**
+ * Unspent lots that are not expired yet but will expire within `warnDays`.
+ * A lot expires at `lot.at + expiryDays`.
+ */
+export function expiringLotsWithin(
+  entries: LedgerEntry[],
+  now: Date,
+  expiryDays: number,
+  warnDays: number,
+): CoinLot[] {
+  const cutoff = new Date(now.getTime() - expiryDays * DAY_MS);
+  const soon = new Date(cutoff.getTime() + warnDays * DAY_MS);
+
+  return replayLots(entries).filter(
+    (lot) => lot.at.getTime() >= cutoff.getTime() && lot.at.getTime() < soon.getTime(),
+  );
+}
+
+/**
  * Coins in lots that are not expired yet but will expire within `warnDays`
  * (used for the "your coins expire soon" notification).
  */
@@ -52,10 +70,25 @@ export function expiringWithin(
   expiryDays: number,
   warnDays: number,
 ): number {
-  const cutoff = new Date(now.getTime() - expiryDays * DAY_MS);
-  const soon = new Date(cutoff.getTime() + warnDays * DAY_MS);
+  return expiringLotsWithin(entries, now, expiryDays, warnDays).reduce(
+    (sum, lot) => sum + lot.remaining,
+    0,
+  );
+}
 
-  return replayLots(entries)
-    .filter((lot) => lot.at.getTime() >= cutoff.getTime() && lot.at.getTime() < soon.getTime())
-    .reduce((sum, lot) => sum + lot.remaining, 0);
+/** Earliest expiry instant among the lots expiring within `warnDays`. */
+export function nextExpiryDate(
+  entries: LedgerEntry[],
+  now: Date,
+  expiryDays: number,
+  warnDays: number,
+): Date | null {
+  const lots = expiringLotsWithin(entries, now, expiryDays, warnDays);
+  if (lots.length === 0) return null;
+  let earliest = Infinity;
+  for (const lot of lots) {
+    const expiresAt = lot.at.getTime() + expiryDays * DAY_MS;
+    if (expiresAt < earliest) earliest = expiresAt;
+  }
+  return new Date(earliest);
 }

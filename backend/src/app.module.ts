@@ -11,6 +11,7 @@ import { CardsModule } from './cards/cards.module.js';
 import { ClientModule } from './client/client.module.js';
 import { CoinEngineModule } from './coin-engine/coin-engine.module.js';
 import { CoinRulesModule } from './coin-rules/coin-rules.module.js';
+import { TranslationsModule } from './translations/translations.module.js';
 import { ThrottlerExceptionFilter } from './common/filters/throttler-exception.filter.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
@@ -19,6 +20,7 @@ import { CustomersModule } from './customers/customers.module.js';
 import { FraudFlagsModule } from './fraud-flags/fraud-flags.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
 import { PrivacyModule } from './privacy/privacy.module.js';
 import { PushModule } from './push/push.module.js';
 import { ReportsModule } from './reports/reports.module.js';
@@ -37,8 +39,6 @@ import { TransactionsModule } from './transactions/transactions.module.js';
       cache: true,
       envFilePath: ['.env'],
     }),
-    // Order matters: rate-limit first, then authenticate, then authorize by
-    // role, then check the business in the request belongs to the caller.
     ThrottlerModule.forRoot({ throttlers: [{ name: 'default', limit: 100, ttl: 60_000 }] }),
     PrismaModule,
     AuditModule,
@@ -62,7 +62,9 @@ import { TransactionsModule } from './transactions/transactions.module.js';
     AdminModule,
     ClientModule,
     PrivacyModule,
+    PaymentsModule,
     HealthModule,
+    TranslationsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: ThrottlerExceptionFilter },

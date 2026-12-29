@@ -7,6 +7,10 @@ import type { AuthUser } from '../common/auth.types.js';
 import { maskPhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
+import {
+  formatExistingCustomerSms,
+  formatNewUnclaimedCustomerSms,
+} from '../sms/sms-templates.js';
 import { startOfDayAddis } from './addis-time.js';
 import { evaluateEarn, type EarnRejectionCode } from './coin-math.js';
 import { ClientQrService, EARN_QR_GRACE_SECONDS } from './client-qr.service.js';
@@ -64,7 +68,6 @@ export class EarnService {
 
     let clientId: string;
     let clientPhone: string;
-    let clientClaimedAt: Date | null;
     let clientSmsOptOut: boolean;
     let newlyCreatedUnclaimed = false;
     const method: 'qr' | 'phone' | 'customer_id' = input.clientToken
@@ -106,7 +109,6 @@ export class EarnService {
         throw apiError(403, 'ACCOUNT_SUSPENDED', 'Client account is suspended.');
       }
       clientPhone = client.phone;
-      clientClaimedAt = client.claimedAt;
       clientSmsOptOut = client.smsOptOut;
     } else if (input.customerCode) {
       const wallet = await this.prisma.coinWallet.findUnique({
@@ -130,7 +132,6 @@ export class EarnService {
       }
       clientId = wallet.customer.id;
       clientPhone = wallet.customer.phone;
-      clientClaimedAt = wallet.customer.claimedAt;
       clientSmsOptOut = wallet.customer.smsOptOut;
     } else {
       const phone = input.phone!;
@@ -196,7 +197,6 @@ export class EarnService {
 
       clientId = client.id;
       clientPhone = client.phone;
-      clientClaimedAt = client.claimedAt;
       clientSmsOptOut = client.smsOptOut;
     }
 
@@ -414,14 +414,17 @@ export class EarnService {
       // A fraud-check outage must never fail an earning (CLAUDE.md: flag, don't block).
     }
 
-    // Fire-and-forget: never blocks or fails the earn.
+    // Fire-and-forget: never blocks or fails the earn. The SMS mirror is
+    // suppressed here because this event sends its own direct SMS below, so
+    // each user gets at most one SMS (none if they opted out).
     void this.push.notifyUser(clientId, {
       title: 'Coins earned',
       body: `+${outcome.coins} coins`,
       data: { type: 'coins_earned', businessId: binding.businessId },
+      sms: false,
     });
 
-    if (!clientSmsOptOut && (newlyCreatedUnclaimed || clientClaimedAt == null)) {
+    if (!clientSmsOptOut) {
       void this.sendEarnSms(
         clientPhone,
         binding.businessId,
@@ -445,10 +448,13 @@ export class EarnService {
       where: { id: businessId },
       select: { name: true },
     });
-    const bizName = business?.name ?? 'WAFA';
     const message = welcome
-      ? `Welcome to ${bizName}! You earned ${coins} coins. Download the WAFA Coin app to track & redeem. Terms: https://loyalty.oneco.solutions/legal/terms. Reply/ask support to opt out.`
-      : `${bizName}: +${coins} coins earned. Balance: ${balanceAfter} coins. Ask support to opt out of SMS.`;
+      ? formatNewUnclaimedCustomerSms({ businessName: business?.name, coins })
+      : formatExistingCustomerSms({
+          businessName: business?.name,
+          coins,
+          balanceAfter,
+        });
     await this.sms.sendSMS(phone, message);
   }
 

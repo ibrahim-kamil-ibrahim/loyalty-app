@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { PaymentsModule } from '../payments/payments.module.js';
 import { SmsController } from './sms.controller.js';
 import { SmsIngestController } from './sms.ingest.controller.js';
 import { SmsService } from './sms.service.js';
@@ -11,11 +12,12 @@ import { SmsService } from './sms.service.js';
  * SMS_ENABLED, SMS_PROVIDER, GEEZSMS_TOKEN, GEEZSMS_SENDER,
  * GEEZSMS_SHORTCODE_ID.
  *
- * Ingest endpoint for owner payment SMS auto-award is also part of this module
- * so the SmsService (and its Prisma tenant) is available for coin awards.
+ * The legacy SMS ingest endpoint routes through PaymentsService so no SMS can
+ * write ledger rows directly.
  */
 @Global()
 @Module({
+  imports: [PaymentsModule],
   controllers: [SmsController, SmsIngestController],
   providers: [SmsService],
   exports: [SmsService],

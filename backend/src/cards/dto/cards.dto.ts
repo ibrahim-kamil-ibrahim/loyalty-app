@@ -270,6 +270,12 @@ export class TransferCoinsResponse {
   @ApiProperty()
   coins!: number;
 
+  @ApiProperty({ description: '10% transfer fee charged to the sender.' })
+  fee!: number;
+
+  @ApiProperty({ description: 'Total coins debited from the sender (coins + fee).' })
+  totalDebited!: number;
+
   @ApiProperty()
   senderBalance!: number;
 }

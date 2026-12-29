@@ -3,7 +3,9 @@ import { Cron } from '@nestjs/schedule';
 import { auditData } from '../audit/audit.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PushService } from '../push/push.service.js';
-import { expiringWithin, expiredRemaining } from './coin-lots.js';
+import { formatCoinsExpiringSms } from '../sms/sms-templates.js';
+import { formatAddisDate } from './addis-time.js';
+import { expiringWithin, expiredRemaining, nextExpiryDate } from './coin-lots.js';
 
 export type ExpirySummary = { expiredCoins: number; walletsTouched: number };
 
@@ -42,7 +44,11 @@ export class ExpiryService {
   async expireAll(now: Date): Promise<ExpirySummary> {
     const rules = await this.prisma.coinRule.findMany({
       where: { active: true, coinExpiryDays: { gt: 0 } },
-      select: { businessId: true, coinExpiryDays: true },
+      select: {
+        businessId: true,
+        coinExpiryDays: true,
+        business: { select: { name: true } },
+      },
     });
 
     let expiredCoins = 0;
@@ -63,7 +69,15 @@ export class ExpiryService {
           select: { coins: true, createdAt: true },
         });
 
-        await this.warnIfExpiringSoon(wallet.customerId, rule.businessId, rule.coinExpiryDays, entries, wallet.balance, now);
+        await this.warnIfExpiringSoon(
+          wallet.customerId,
+          rule.businessId,
+          rule.business?.name,
+          rule.coinExpiryDays,
+          entries,
+          wallet.balance,
+          now,
+        );
 
         const amount = Math.min(expiredRemaining(entries, cutoff), wallet.balance);
         if (amount <= 0) continue;
@@ -123,6 +137,7 @@ export class ExpiryService {
   private async warnIfExpiringSoon(
     customerId: string,
     businessId: string,
+    businessName: string | undefined,
     expiryDays: number,
     entries: { coins: number; createdAt: Date }[],
     balance: number,
@@ -143,6 +158,7 @@ export class ExpiryService {
     });
     if (recent > 0) return;
 
+    const expiryDate = nextExpiryDate(entries, now, expiryDays, EXPIRY_WARNING_DAYS) ?? now;
     await this.prisma.notification.create({
       data: {
         userId: customerId,
@@ -154,6 +170,11 @@ export class ExpiryService {
       title: EXPIRY_WARNING_TITLE,
       body: `${expiringSoon} coins expire soon`,
       data: { type: 'coins_expiring', businessId },
+      sms: formatCoinsExpiringSms({
+        businessName,
+        expiringSoon,
+        expiryDate: formatAddisDate(expiryDate),
+      }),
     });
   }
 }

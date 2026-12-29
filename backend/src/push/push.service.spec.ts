@@ -67,6 +67,33 @@ describe('PushService', () => {
     expect(smsNotify).toHaveBeenCalledTimes(1);
   });
 
+  it('suppresses the SMS mirror when sms is false but still sends push', async () => {
+    const { service, smsNotify, send } = makeService({ devices: [{ token: 'tok-1' }] });
+
+    await service.notifyUsers(['customer-1'], {
+      title: 'Coins earned',
+      body: '+30 coins',
+      sms: false,
+    });
+
+    expect(smsNotify).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a custom SMS template verbatim when sms is a string', async () => {
+    const { service, smsNotify } = makeService({ devices: [] });
+
+    await service.notifyUsers(['customer-1'], {
+      title: 'Payment reward received',
+      body: '+30 coins from Telebirr.',
+      sms: 'WAFA: +30 coins from Telebirr. Balance: 50.',
+    });
+
+    expect(smsNotify).toHaveBeenCalledWith(['customer-1'], {
+      text: 'WAFA: +30 coins from Telebirr. Balance: 50.',
+    });
+  });
+
   it('does not throw when push delivery fails', async () => {
     const { service, send, smsNotify } = makeService({ devices: [{ token: 'tok-1' }] });
     send.mockRejectedValue(new Error('FCM down'));

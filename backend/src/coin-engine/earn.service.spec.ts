@@ -624,6 +624,34 @@ describe('EarnService', () => {
     expect(userCreate).not.toHaveBeenCalled();
   });
 
+  it('sends exactly one SMS for coins earned (direct SMS; mirror suppressed)', async () => {
+    userFindUnique.mockResolvedValue({
+      id: 'client-unclaimed-3',
+      role: 'CLIENT',
+      status: 'ACTIVE',
+      phone: '+251911223344',
+      claimedAt: null,
+      smsOptOut: false,
+    });
+
+    await service.earn(staff, {
+      phone: '+251911223344',
+      amountEtb: '2000.00',
+      idempotencyKey: 'earn-phone-once',
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(smsSend).toHaveBeenCalledTimes(1);
+    expect(smsSend).toHaveBeenCalledWith(
+      '+251911223344',
+      'History Hotel: +20 coins. Balance: 20.',
+    );
+    expect(pushNotify).toHaveBeenCalledWith(
+      'client-unclaimed-3',
+      expect.objectContaining({ title: 'Coins earned', sms: false }),
+    );
+  });
+
   it('does not send SMS when an unclaimed customer has smsOptOut enabled', async () => {
     userFindUnique.mockResolvedValue({
       id: 'client-unclaimed-2',
@@ -641,5 +669,9 @@ describe('EarnService', () => {
     });
 
     expect(smsSend).not.toHaveBeenCalled();
+    expect(pushNotify).toHaveBeenCalledWith(
+      'client-unclaimed-2',
+      expect.objectContaining({ title: 'Coins earned', sms: false }),
+    );
   });
 });

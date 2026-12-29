@@ -70,8 +70,12 @@ describe('OtpService.request', () => {
     expect(otpCodeCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ phone, purpose: 'LOGIN' }),
     });
-    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Your OneCo Loyalty verification code is'));
-    expect(smsSend).toHaveBeenCalledWith(phone, expect.stringContaining('Please use this code to verify.'));
+    expect(smsSend).toHaveBeenCalledWith(
+      phone,
+      expect.stringMatching(
+        /^WAFA: Your verification code is \d{6}\. Valid for 5 minutes\. Do not share it\.$/,
+      ),
+    );
   });
 
   it('stays silent for a suspended account', async () => {
@@ -197,12 +201,18 @@ describe('OtpService.verify', () => {
 });
 
 describe('OtpService.requestRedeemOtp', () => {
+  const redeemContext = {
+    businessName: 'History Hotel',
+    priceCoins: 25,
+    serviceName: 'Standard Room Night',
+  };
+
   it('enforces cooldown between redeem OTP requests', async () => {
     otpCodeFindFirst.mockResolvedValue({
       createdAt: new Date(Date.now() - (REDEEM_OTP_COOLDOWN_MS - 10_000)),
     });
 
-    await expectApiError(() => service.requestRedeemOtp(phone), 429, 'OTP_COOLDOWN');
+    await expectApiError(() => service.requestRedeemOtp(phone, redeemContext), 429, 'OTP_COOLDOWN');
     expect(otpCodeCreate).not.toHaveBeenCalled();
   });
 
@@ -210,22 +220,37 @@ describe('OtpService.requestRedeemOtp', () => {
     otpCodeFindFirst.mockResolvedValue(null);
     otpCodeCount.mockResolvedValueOnce(REDEEM_OTP_HOURLY_CAP);
 
-    await expectApiError(() => service.requestRedeemOtp(phone), 429, 'OTP_RATE_LIMITED');
+    await expectApiError(() => service.requestRedeemOtp(phone, redeemContext), 429, 'OTP_RATE_LIMITED');
   });
 
-  it('stores REDEEM purpose code and sends redeem confirmation SMS', async () => {
+  it('stores REDEEM purpose code and sends the WAFA redeem SMS', async () => {
     otpCodeFindFirst.mockResolvedValue(null);
     otpCodeCount.mockResolvedValue(0);
     otpCodeCreate.mockResolvedValue({});
 
-    await service.requestRedeemOtp(phone);
+    await service.requestRedeemOtp(phone, redeemContext);
 
     expect(otpCodeCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ phone, purpose: 'REDEEM' }),
     });
     expect(smsSend).toHaveBeenCalledWith(
       phone,
-      expect.stringContaining('Your loyalty redemption code is'),
+      expect.stringMatching(
+        /^History Hotel: Code \d{6} redeems 25 coins for Standard Room Night\. Give it to staff only if you agree\. Valid 5 min\.$/,
+      ),
+    );
+  });
+
+  it('uses singular "1 coin" in the redeem SMS', async () => {
+    otpCodeFindFirst.mockResolvedValue(null);
+    otpCodeCount.mockResolvedValue(0);
+    otpCodeCreate.mockResolvedValue({});
+
+    await service.requestRedeemOtp(phone, { ...redeemContext, priceCoins: 1 });
+
+    expect(smsSend).toHaveBeenCalledWith(
+      phone,
+      expect.stringContaining('redeems 1 coin for Standard Room Night'),
     );
   });
 });

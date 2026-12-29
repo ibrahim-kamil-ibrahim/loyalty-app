@@ -80,17 +80,6 @@ enum CampaignType {
   BONUS_COINS
 }
 
-enum FraudFlagType {
-  EARN_VELOCITY
-  HIGH_EARN_AMOUNT
-}
-
-enum CampaignStatus {
-  DRAFT
-  ACTIVE
-  ENDED
-}
-
 enum Plan {
   FREE
   STANDARD
@@ -107,6 +96,45 @@ enum PhysicalCardStatus {
   GENERATED
   ACTIVE
   DISABLED
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  ENDED
+}
+
+enum FraudFlagType {
+  EARN_VELOCITY
+  HIGH_EARN_AMOUNT
+}
+
+enum PaymentStatus {
+  PENDING
+  PENDING_CUSTOMER_MATCH
+  VERIFIED
+  REWARDED
+  FAILED
+  DUPLICATE
+  IGNORED
+}
+
+enum PaymentVerificationStatus {
+  UNVERIFIED
+  VERIFIED
+  REJECTED
+}
+
+enum PaymentMatchStatus {
+  UNMATCHED
+  MATCHED
+  MANUAL
+}
+
+enum PaymentRewardStatus {
+  NOT_AWARDED
+  AWARDED
+  FAILED
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +178,8 @@ model User {
   fraudFlagsAsCustomer FraudFlag[] @relation("FraudCustomer")
   fraudFlagsAsStaff    FraudFlag[] @relation("FraudStaff")
   physicalCards        PhysicalCard[]
+  paymentCustomer      PaymentTransaction[] @relation("PaymentCustomer")
+  paymentCreator       PaymentTransaction[] @relation("PaymentCreator")
 
   @@index([status, role])
   @@index([claimedAt, createdAt])
@@ -196,6 +226,7 @@ model Business {
   subscriptions Subscription[]
   fraudFlags    FraudFlag[]
   physicalCards PhysicalCard[]
+  payments      PaymentTransaction[]
 
   @@index([ownerId])
   @@index([status])
@@ -260,8 +291,9 @@ model CoinWallet {
 
   @@id([customerId, businessId])
   @@unique([businessId, customerCode])
-  @@index([businessId])
-  @@index([customerCode])
+  @@index([businessId], map: "coin_wallets_business_id_idx")
+  @@index([customerCode], map: "coin_wallets_customer_code_idx")
+  @@index([businessId], map: "coin_wallets_business_id_idx2")
   @@map("coin_wallets")
 }
 
@@ -489,4 +521,70 @@ model PhysicalCard {
   @@index([businessId, status, createdAt])
   @@index([customerId])
   @@map("physical_cards")
+}
+
+// Translation catalog: every user-facing string (web + mobile + backend
+// message templates) imported from the bundled locale files, editable by
+// Super Admin via the /admin/translations page. Rows are inserted by the
+// import only if missing (re-running never overwrites admin edits).
+model Translation {
+  key   String  @id
+  en    String
+  am    String?
+  om    String?
+  so    String?
+  source String?
+
+  @@map("translations")
+}
+
+// ---------------------------------------------------------------------------
+// WAFA Smart Payment Rewards
+// ---------------------------------------------------------------------------
+
+// One incoming payment notification detected by the owner's Android app and
+// registered with the backend. The backend is the source of truth for payment
+// processing, customer matching, coin calculation and reward idempotency.
+// Raw SMS text is optional and must be purged per retention policy; it is
+// never returned to clients other than the owning business.
+model PaymentTransaction {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  businessId         String                    @map("business_id") @db.Uuid
+  business           Business                  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  providerId         String                    @map("provider_id") @db.VarChar(40)
+  providerName       String                    @map("provider_name") @db.VarChar(80)
+  senderId           String                    @map("sender_id") @db.VarChar(80)
+  transactionRef     String?                   @map("transaction_ref") @db.VarChar(60)
+  amountEtb          Decimal                   @map("amount_etb") @db.Decimal(12, 2)
+  transactionAt      DateTime                  @map("transaction_at")
+  receivedAt         DateTime                  @default(now()) @map("received_at")
+  customerPhone      String?                   @map("customer_phone") @db.VarChar(32)
+  customerName       String?                   @map("customer_name") @db.VarChar(160)
+  merchantInfo       String?                   @map("merchant_info") @db.VarChar(200)
+  rawSms             String?                   @map("raw_sms") @db.Text
+  status             PaymentStatus             @default(PENDING)
+  verificationStatus PaymentVerificationStatus @default(UNVERIFIED) @map("verification_status")
+  matchStatus        PaymentMatchStatus        @default(UNMATCHED) @map("match_status")
+  rewardStatus       PaymentRewardStatus       @default(NOT_AWARDED) @map("reward_status")
+  customerId         String?                   @map("customer_id") @db.Uuid
+  customer           User?                     @relation("PaymentCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  createdById        String?                   @map("created_by_id") @db.Uuid
+  createdBy          User?                     @relation("PaymentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  transactionId      String?                   @map("transaction_id") @db.Uuid
+  coinsAwarded       Int                       @default(0) @map("coins_awarded")
+  duplicateOfId      String?                   @map("duplicate_of_id") @db.Uuid
+  failureReason      String?                   @map("failure_reason") @db.VarChar(300)
+  resolutionNote     String?                   @map("resolution_note") @db.VarChar(300)
+  idempotencyKey     String                    @map("idempotency_key") @db.VarChar(140)
+  metadata           Json                      @default("{}")
+  processedAt        DateTime?                 @map("processed_at")
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, status, createdAt])
+  @@index([businessId, providerId, transactionRef])
+  @@index([businessId, customerId])
+  @@index([businessId, receivedAt])
+  @@map("payment_transactions")
 }

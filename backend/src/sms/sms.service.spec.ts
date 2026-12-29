@@ -95,6 +95,17 @@ describe('splitMessage', () => {
     expect(chunks[0]).toHaveLength(153);
     expect(chunks[1]).toHaveLength(8);
   });
+
+  it('counts Unicode (Amharic) by 70 chars / 67 per part', () => {
+    const amharic70 = 'አ'.repeat(70);
+    expect(splitMessage(amharic70)).toEqual([amharic70]);
+
+    const amharic71 = 'አ'.repeat(71);
+    const chunks = splitMessage(amharic71);
+    expect(chunks).toHaveLength(2);
+    expect(Array.from(chunks[0])).toHaveLength(67);
+    expect(Array.from(chunks[1])).toHaveLength(4);
+  });
 });
 
 describe('isGeezSuccess', () => {
@@ -293,6 +304,28 @@ describe('SmsService.notifyUsers', () => {
       return new URL(url as string).searchParams.get('msg');
     });
     expect(messages).toEqual(['Coins earned: +30 coins', 'Coins earned: +30 coins']);
+  });
+
+  it('sends a custom text payload verbatim when provided', async () => {
+    const findMany = vi.fn().mockResolvedValue([{ phone: '+251911000011' }]);
+    const env = {
+      SMS_ENABLED: 'true',
+      GEEZSMS_TOKEN: TOKEN,
+      GEEZSMS_SENDER: 'WAFA',
+    };
+    const service = new SmsService(
+      { user: { findMany } } as unknown as PrismaService,
+      { get: (key: string) => env[key as keyof typeof env] } as unknown as ConfigService,
+      { allowInTests: true },
+    );
+
+    await service.notifyUsers(['a'], {
+      text: 'History Hotel: A new bonus campaign is live.',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const message = new URL(fetchMock.mock.calls[0][0] as string).searchParams.get('msg');
+    expect(message).toBe('History Hotel: A new bonus campaign is live.');
   });
 
   it('does nothing when the gateway is disabled', async () => {

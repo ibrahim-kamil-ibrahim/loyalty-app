@@ -1,5 +1,5 @@
 {
-  "name": "@loyalty/backend",
+  "name": "WAFA",
   "version": "0.1.0",
   "description": "WAFA Platform REST API (NestJS + Prisma + PostgreSQL)",
   "private": true,

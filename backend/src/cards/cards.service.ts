@@ -9,6 +9,12 @@ import { normalizeEthiopianPhone } from '../common/phone.js';
 import { Prisma, Role, TransactionType } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
+import {
+  coinLabel,
+  formatCardAssignedSms,
+  formatTransferSenderName,
+  formatTransferReceivedSms,
+} from '../sms/sms-templates.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import type {
   AssignCardInput,
@@ -25,6 +31,12 @@ import type {
 } from './dto/cards.dto.js';
 
 const SERIALIZABLE = { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } as const;
+/** Client-to-client coin transfer fee, charged on top of the sent amount. */
+const TRANSFER_FEE_PERCENT = 10;
+
+// Re-exported for existing imports/tests; defined in sms-templates.ts.
+export { formatTransferSenderName };
+export const transferCoinLabel = coinLabel;
 
 @Injectable()
 export class CardsService {
@@ -409,10 +421,12 @@ export class CardsService {
       };
     }, SERIALIZABLE);
 
-    const smsBody =
-      result.coinsLoaded > 0
-        ? `${result.businessName}: Your card (${result.card.cardCode}) is active with +${result.coinsLoaded} coins. Balance: ${result.walletBalance} coins.`
-        : `${result.businessName}: Your loyalty card (${result.card.cardCode}) is now active.`;
+    const smsBody = formatCardAssignedSms({
+      businessName: result.businessName,
+      cardCode: result.card.cardCode,
+      coinsLoaded: result.coinsLoaded,
+      walletBalance: result.walletBalance,
+    });
 
     const smsResult = await this.sms.sendSMS(result.customerPhone, smsBody);
 
@@ -640,6 +654,8 @@ export class CardsService {
     }
 
     const transferId = `xfer-${randomUUID()}`;
+    const fee = Math.ceil((input.coins * TRANSFER_FEE_PERCENT) / 100);
+    const totalDebited = input.coins + fee;
 
     const outcome = await this.prisma.$transaction(async (tx) => {
       const business = await tx.business.findUnique({
@@ -662,6 +678,11 @@ export class CardsService {
         );
       }
 
+      const sender = await tx.user.findUnique({
+        where: { id: actor.sub },
+        select: { fullName: true, phone: true },
+      });
+
       const rule = await tx.coinRule.findUnique({
         where: { businessId: business.id },
         select: { redeemActivationCoins: true, maxWalletBalance: true },
@@ -678,9 +699,9 @@ export class CardsService {
         where: {
           customerId: actor.sub,
           businessId: business.id,
-          balance: { gte: input.coins },
+          balance: { gte: totalDebited },
         },
-        data: { balance: { decrement: input.coins } },
+        data: { balance: { decrement: totalDebited } },
       });
       if (debited.count === 0) {
         throw apiError(
@@ -746,6 +767,9 @@ export class CardsService {
         },
         update: { balance: { increment: input.coins } },
       });
+      const recipientBalanceAfter = (existingRecipientWallet?.balance ?? 0) + input.coins;
+      const senderDisplayName = formatTransferSenderName(sender?.fullName, sender?.phone ?? actor.phone);
+      const coinsLabel = transferCoinLabel(input.coins);
 
       await tx.transaction.createMany({
         data: [
@@ -755,6 +779,13 @@ export class CardsService {
             businessId: business.id,
             coins: -input.coins,
             referenceId: transferId,
+          },
+          {
+            type: TransactionType.ADJUST,
+            customerId: actor.sub,
+            businessId: business.id,
+            coins: -fee,
+            referenceId: `${transferId}-fee`,
           },
           {
             type: TransactionType.ADJUST,
@@ -775,7 +806,7 @@ export class CardsService {
         data: {
           userId: recipient.id,
           title: `${business.name}: Coins Received`,
-          body: `You received ${input.coins} coins at ${business.name}.`,
+          body: `${senderDisplayName} sent you ${coinsLabel} at ${business.name}. Balance: ${recipientBalanceAfter}.`,
         },
       });
 
@@ -789,6 +820,9 @@ export class CardsService {
             transferId,
             recipientId: recipient.id,
             coins: input.coins,
+            fee,
+            feePercent: TRANSFER_FEE_PERCENT,
+            totalDebited,
           },
         },
       });
@@ -799,20 +833,37 @@ export class CardsService {
         businessName: business.name,
         recipientPhone: recipient.phone,
         coins: input.coins,
+        fee,
+        totalDebited,
         senderBalance: updatedSender?.balance ?? 0,
+        recipientBalanceAfter,
+        senderDisplayName,
       };
     }, SERIALIZABLE);
 
-    void this.sms.sendSMS(
-      outcome.recipientPhone,
-      `${outcome.businessName}: You received ${outcome.coins} coins!`,
-    );
+    // SMS is sent once, after commit. A gateway failure never rolls back or
+    // fails the already-committed transfer.
+    const smsBody = formatTransferReceivedSms({
+      businessName: outcome.businessName,
+      senderDisplayName: outcome.senderDisplayName,
+      coins: outcome.coins,
+      balanceAfter: outcome.recipientBalanceAfter,
+    });
+    try {
+      void Promise.resolve(this.sms.sendSMS(outcome.recipientPhone, smsBody)).catch(
+        () => undefined,
+      );
+    } catch {
+      // Ignore synchronous provider errors too.
+    }
 
     return {
       transferId: outcome.transferId,
       businessId: outcome.businessId,
       recipientPhone: outcome.recipientPhone,
       coins: outcome.coins,
+      fee: outcome.fee,
+      totalDebited: outcome.totalDebited,
       senderBalance: outcome.senderBalance,
     };
   }

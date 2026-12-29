@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../common/auth.types.js';
 import { Role } from '../generated/prisma/client.js';
-import { CardsService } from './cards.service.js';
+import {
+  CardsService,
+  formatTransferSenderName,
+  transferCoinLabel,
+} from './cards.service.js';
 
 const adminActor: AuthUser = { sub: 'admin-1', role: Role.SUPER_ADMIN };
 const ownerActor: AuthUser = { sub: 'owner-1', role: Role.OWNER };
@@ -266,7 +270,7 @@ describe('CardsService', () => {
         findUnique: vi.fn().mockResolvedValue({ id: 'client-2', phone: '+251911223344' }),
       },
       transaction: {
-        createMany: vi.fn().mockResolvedValue({ count: 2 }),
+        createMany: vi.fn().mockResolvedValue({ count: 3 }),
       },
       notification: { create: vi.fn().mockResolvedValue({}) },
       auditLog: { create: vi.fn().mockResolvedValue({}) },
@@ -285,10 +289,18 @@ describe('CardsService', () => {
     });
 
     expect(res.coins).toBe(10);
+    expect(res.fee).toBe(1);
+    expect(res.totalDebited).toBe(11);
     expect(res.senderBalance).toBe(40);
+    expect(tx.coinWallet.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { balance: { decrement: 11 } },
+      }),
+    );
     expect(tx.transaction.createMany).toHaveBeenCalledWith({
       data: expect.arrayContaining([
         expect.objectContaining({ customerId: 'client-1', coins: -10 }),
+        expect.objectContaining({ customerId: 'client-1', coins: -1 }),
         expect.objectContaining({ customerId: 'client-2', coins: 10 }),
       ]),
     });
@@ -341,6 +353,197 @@ describe('CardsService', () => {
     });
     expect(tx.transaction.createMany).not.toHaveBeenCalled();
     expect(sms.sendSMS).not.toHaveBeenCalled();
+  });
+
+  function transferFixture(options: {
+    senderFullName?: string | null;
+    senderPhone?: string;
+    recipientBalance?: number | null;
+    senderBalance?: number;
+    updateManyCount?: number;
+    smsError?: Error;
+  } = {}) {
+    const senderBalance = options.senderBalance ?? 50;
+    const recipientBalance = options.recipientBalance === undefined ? 5 : options.recipientBalance;
+    const tx = {
+      business: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'biz-1', name: 'History Hotel', status: 'ACTIVE' }),
+        update: vi.fn().mockResolvedValue({
+          name: 'History Hotel',
+          customerIdPrefix: 'HH',
+          nextCustomerSeq: 1,
+        }),
+      },
+      coinWallet: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce({ balance: senderBalance, activatedAt: new Date() })
+          .mockResolvedValueOnce(
+            recipientBalance === null
+              ? null
+              : { customerId: 'client-2', balance: recipientBalance },
+          )
+          .mockResolvedValueOnce({ balance: senderBalance }),
+        updateMany: vi.fn().mockResolvedValue({ count: options.updateManyCount ?? 1 }),
+        upsert: vi.fn().mockResolvedValue({}),
+      },
+      coinRule: {
+        findUnique: vi.fn().mockResolvedValue({ redeemActivationCoins: null }),
+      },
+      user: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id?: string; phone?: string } }) => {
+          if (where.id) {
+            return {
+              fullName: options.senderFullName === undefined ? 'Selam Tesfaye' : options.senderFullName,
+              phone: options.senderPhone ?? '+251911000001',
+            };
+          }
+          return { id: 'client-2', phone: '+251911223344' };
+        }),
+      },
+      transaction: {
+        createMany: vi.fn().mockResolvedValue({ count: 3 }),
+      },
+      notification: { create: vi.fn().mockResolvedValue({}) },
+      auditLog: { create: vi.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: vi.fn().mockImplementation(async (fn) => fn(tx)),
+    };
+    const sms = {
+      sendSMS: options.smsError
+        ? vi.fn().mockRejectedValue(options.smsError)
+        : vi.fn().mockResolvedValue({ status: 'sent', chunks: 1 }),
+    };
+    const service = new CardsService(prisma as never, {} as never, {} as never, sms as never);
+    return { service, tx, sms };
+  }
+
+  it('transferCoins SMS and notification identify the sender by name', async () => {
+    const { service, tx, sms } = transferFixture({
+      senderFullName: 'Selam Tesfaye',
+      recipientBalance: 5,
+    });
+
+    await service.transferCoins(clientActor, {
+      businessId: 'biz-1',
+      recipientPhone: '0911223344',
+      coins: 10,
+    });
+
+    expect(sms.sendSMS).toHaveBeenCalledTimes(1);
+    expect(sms.sendSMS).toHaveBeenCalledWith(
+      '+251911223344',
+      'History Hotel: Selam Tesfaye sent you 10 coins. Balance: 15.',
+    );
+    expect(tx.notification.create).toHaveBeenCalledWith({
+      data: {
+        userId: 'client-2',
+        title: 'History Hotel: Coins Received',
+        body: 'Selam Tesfaye sent you 10 coins at History Hotel. Balance: 15.',
+      },
+    });
+  });
+
+  it('transferCoins falls back to the sender phone when the name is missing or blank', async () => {
+    for (const name of [null, '', '   \n\t  ']) {
+      const { service, sms } = transferFixture({
+        senderFullName: name,
+        senderPhone: '+251911000009',
+        recipientBalance: 5,
+      });
+
+      await service.transferCoins(clientActor, {
+        businessId: 'biz-1',
+        recipientPhone: '0911223344',
+        coins: 5,
+      });
+
+      expect(sms.sendSMS).toHaveBeenCalledWith(
+        '+251911223344',
+        'History Hotel: +251911000009 sent you 5 coins. Balance: 10.',
+      );
+    }
+  });
+
+  it('transferCoins strips links/line breaks and limits sender name to 20 characters', async () => {
+    const { service, sms } = transferFixture({
+      senderFullName: '\nhttps://spam.example/x Abebe\nKebede-With-A-Very-Long-Name',
+      recipientBalance: 0,
+    });
+
+    await service.transferCoins(clientActor, {
+      businessId: 'biz-1',
+      recipientPhone: '0911223344',
+      coins: 2,
+    });
+
+    const smsBody = sms.sendSMS.mock.calls[0][1] as string;
+    expect(smsBody).toContain('History Hotel: Abebe Kebede-With-A- sent you 2 coins. Balance: 2.');
+    expect(smsBody).not.toContain('http');
+    expect(smsBody).not.toContain('\n');
+    expect(formatTransferSenderName('Abebe\nKebede', '+251911000001')).toBe('Abebe Kebede');
+    expect(formatTransferSenderName('https://x.test/name', '+251911000001')).toBe('+251911000001');
+    expect(formatTransferSenderName('12345678901234567890EXTRA', '+251911000001')).toBe(
+      '12345678901234567890',
+    );
+    expect(transferCoinLabel(1)).toBe('1 coin');
+    expect(transferCoinLabel(2)).toBe('2 coins');
+  });
+
+  it('transferCoins uses "1 coin" for a single coin', async () => {
+    const { service, tx, sms } = transferFixture({
+      senderFullName: 'Selam',
+      recipientBalance: 0,
+      senderBalance: 10,
+    });
+
+    await service.transferCoins(clientActor, {
+      businessId: 'biz-1',
+      recipientPhone: '0911223344',
+      coins: 1,
+    });
+
+    expect(sms.sendSMS).toHaveBeenCalledWith(
+      '+251911223344',
+      'History Hotel: Selam sent you 1 coin. Balance: 1.',
+    );
+    expect(tx.notification.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        body: 'Selam sent you 1 coin at History Hotel. Balance: 1.',
+      }),
+    });
+  });
+
+  it('transferCoins sends no SMS when the transfer fails', async () => {
+    const { service, tx, sms } = transferFixture({ updateManyCount: 0 });
+
+    await expect(
+      service.transferCoins(clientActor, {
+        businessId: 'biz-1',
+        recipientPhone: '0911223344',
+        coins: 10,
+      }),
+    ).rejects.toMatchObject({ status: 422, response: { code: 'INSUFFICIENT_BALANCE' } });
+
+    expect(tx.transaction.createMany).not.toHaveBeenCalled();
+    expect(tx.notification.create).not.toHaveBeenCalled();
+    expect(sms.sendSMS).not.toHaveBeenCalled();
+  });
+
+  it('transferCoins succeeds even when the SMS gateway fails', async () => {
+    const { service, tx, sms } = transferFixture({ smsError: new Error('gateway down') });
+
+    const res = await service.transferCoins(clientActor, {
+      businessId: 'biz-1',
+      recipientPhone: '0911223344',
+      coins: 10,
+    });
+
+    expect(res.coins).toBe(10);
+    expect(sms.sendSMS).toHaveBeenCalledTimes(1);
+    expect(tx.notification.create).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
   });
 
   it('updateAdminCard updates design images and template', async () => {

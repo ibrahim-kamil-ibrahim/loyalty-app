@@ -555,10 +555,40 @@ describe('RedemptionService — redeem activation threshold', () => {
         balanceAfter: 75,
       });
       await new Promise((r) => setTimeout(r, 0));
+      expect(smsSend).toHaveBeenCalledTimes(1);
       expect(smsSend).toHaveBeenCalledWith(
         '+251911000011',
-        expect.stringContaining('Redeemed Standard Room Night (-25 coins)'),
+        'History Hotel: Standard Room Night redeemed for 25 coins. Balance: 75 coins.',
       );
+      // Mirror suppressed so phone-OTP redemption never sends two SMS.
+      expect(pushNotify).toHaveBeenCalledWith(
+        'client-1',
+        expect.objectContaining({ title: 'Service redeemed', sms: false }),
+      );
+    });
+
+    it('requestPhoneRedemption passes business/service context to the redeem OTP SMS', async () => {
+      serviceFindFirst.mockResolvedValue(serviceRow);
+      userFindUnique.mockResolvedValue({
+        id: 'client-1',
+        role: 'CLIENT',
+        status: 'ACTIVE',
+      });
+      walletFindUnique.mockResolvedValue({ balance: 100, activatedAt: new Date() });
+      coinRuleFindUnique.mockResolvedValue({ redeemActivationCoins: null });
+      businessFindUnique.mockResolvedValue({ name: 'History Hotel' });
+      requestRedeemOtp.mockResolvedValue(undefined);
+
+      await service.requestPhoneRedemption(staff, {
+        phone: '+251911000011',
+        serviceId: 'service-1',
+      });
+
+      expect(requestRedeemOtp).toHaveBeenCalledWith('+251911000011', {
+        businessName: 'History Hotel',
+        priceCoins: 25,
+        serviceName: 'Standard Room Night',
+      });
     });
 
     it('confirmPhoneRedemption skips SMS when customer has smsOptOut = true', async () => {
@@ -589,6 +619,10 @@ describe('RedemptionService — redeem activation threshold', () => {
 
       await new Promise((r) => setTimeout(r, 0));
       expect(smsSend).not.toHaveBeenCalled();
+      expect(pushNotify).toHaveBeenCalledWith(
+        'client-1',
+        expect.objectContaining({ title: 'Service redeemed', sms: false }),
+      );
     });
   });
 });

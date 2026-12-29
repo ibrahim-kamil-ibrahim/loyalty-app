@@ -9,6 +9,7 @@ import { maskPhone, normalizeEthiopianPhone } from '../common/phone.js';
 import { Role } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
+import { formatOwnerAddedCustomerSms } from '../sms/sms-templates.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import type {
   ActivateWalletInput,
@@ -74,6 +75,14 @@ export class CustomersService {
           role: true,
         },
       });
+
+      if (customer && customer.role !== Role.CLIENT) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'INVALID_CUSTOMER_PHONE',
+          'Cannot award coins to this phone number.',
+        );
+      }
 
       if (!customer) {
         customer = await tx.user.create({
@@ -155,7 +164,7 @@ export class CustomersService {
             staffId: user.sub,
             coins: bonus,
             referenceId: 'join-bonus',
-            idempotencyKey: `join-bonus:${customer.id}`,
+            idempotencyKey: `join-bonus:${businessId}:${customer.id}`,
           },
         });
       }
@@ -169,7 +178,7 @@ export class CustomersService {
             staffId: user.sub,
             coins: initialCoins,
             referenceId: 'owner-add-customer',
-            idempotencyKey: `owner-add:${customer.id}`,
+            idempotencyKey: `owner-add:${businessId}:${customer.id}`,
           },
         });
       }
@@ -225,12 +234,11 @@ export class CustomersService {
     });
 
     if (!result.smsOptOut) {
-      const code = result.response.customerCode ?? '';
-      const coins = result.response.balance;
-      const msg =
-        coins > 0
-          ? `${result.businessName}: Welcome! Your Customer ID is ${code} with ${coins} coins waiting. Sign up on the app with this phone number to view your coins.`
-          : `${result.businessName}: Welcome! Your Customer ID is ${code}. Sign up on the app with this phone number anytime.`;
+      const msg = formatOwnerAddedCustomerSms({
+        businessName: result.businessName,
+        customerCode: result.response.customerCode ?? '',
+        coins: result.response.balance,
+      });
       await this.sms.sendSMS(phone, msg).catch(() => {});
     }
 

@@ -10,3 +10,12 @@ export function startOfDayAddis(now: Date): Date {
   const dayStart = Math.floor(shifted / 86_400_000) * 86_400_000;
   return new Date(dayStart - ADDIS_OFFSET_MS);
 }
+
+/** Formats an instant as the Addis-Ababa calendar date `YYYY-MM-DD`. */
+export function formatAddisDate(date: Date): string {
+  const d = new Date(date.getTime() + ADDIS_OFFSET_MS);
+  const year = d.getUTCFullYear().toString().padStart(4, '0');
+  const month = (d.getUTCMonth() + 1).toString().padStart(2, '0');
+  const day = d.getUTCDate().toString().padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}

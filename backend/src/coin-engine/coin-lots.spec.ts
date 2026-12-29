@@ -1,4 +1,9 @@
-import { expiredRemaining, expiringWithin, type LedgerEntry } from './coin-lots.js';
+import {
+  expiredRemaining,
+  expiringWithin,
+  nextExpiryDate,
+  type LedgerEntry,
+} from './coin-lots.js';
 
 const at = (iso: string): Date => new Date(iso);
 const cutoff = at('2026-12-01T00:00:00.000Z');
@@ -84,5 +89,14 @@ describe('expiringWithin (warning window)', () => {
       entry(-40, '2026-11-20T00:00:00.000Z'), // spent
     ];
     expect(expiringWithin(entries, now, 30, 7)).toBe(0);
+  });
+
+  it('returns the earliest expiry date among expiring lots', () => {
+    const entries = [
+      entry(40, '2026-11-10T00:00:00.000Z'), // expires 2026-12-10
+      entry(20, '2026-11-12T00:00:00.000Z'), // expires 2026-12-12
+    ];
+    expect(nextExpiryDate(entries, now, 30, 7)?.toISOString()).toBe('2026-12-10T00:00:00.000Z');
+    expect(nextExpiryDate([entry(10, '2026-12-01T00:00:00.000Z')], now, 30, 7)).toBeNull();
   });
 });

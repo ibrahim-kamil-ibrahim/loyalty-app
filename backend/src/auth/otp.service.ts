@@ -5,9 +5,16 @@ import { apiError } from '../common/api-error.js';
 import { durationToSeconds } from '../common/duration.js';
 import { startOfDayAddis } from '../coin-engine/addis-time.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { formatLoginOtpSms, formatRedeemOtpSms } from '../sms/sms-templates.js';
 import { SMS_PROVIDER, type SmsProvider } from './sms/sms.provider.js';
 
 export type OtpPurpose = 'LOGIN' | 'REDEEM';
+
+export type RedeemOtpContext = {
+  businessName?: string | null;
+  priceCoins: number;
+  serviceName: string;
+};
 
 /** Wrong guesses a code survives before it is burned. */
 export const MAX_OTP_ATTEMPTS = 5;
@@ -79,7 +86,7 @@ export class OtpService {
    * Issues and sends a transactional REDEEM OTP for an app-less/unclaimed
    * customer. Enforces 60s cooldown, 5/hour per phone, and global daily cap.
    */
-  async requestRedeemOtp(phone: string): Promise<void> {
+  async requestRedeemOtp(phone: string, context: RedeemOtpContext): Promise<void> {
     const now = Date.now();
     const latest = await this.prisma.otpCode.findFirst({
       where: { phone, purpose: 'REDEEM' },
@@ -120,10 +127,14 @@ export class OtpService {
       );
     }
 
-    await this.issueAndSend(phone, 'REDEEM');
+    await this.issueAndSend(phone, 'REDEEM', context);
   }
 
-  private async issueAndSend(phone: string, purpose: OtpPurpose): Promise<void> {
+  private async issueAndSend(
+    phone: string,
+    purpose: OtpPurpose,
+    context?: RedeemOtpContext,
+  ): Promise<void> {
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
 
     await this.prisma.otpCode.create({
@@ -136,10 +147,21 @@ export class OtpService {
     });
 
     const minutes = Math.round(this.ttlSeconds / 60);
-    const body =
-      purpose === 'REDEEM'
-        ? `Your loyalty redemption code is ${code}. Share it with staff to confirm. Valid for ${minutes} minutes.`
-        : `Your OneCo Loyalty verification code is ${code}. Please use this code to verify. If you did not request this, please ignore this message.`;
+    let body: string;
+    if (purpose === 'REDEEM') {
+      if (!context) {
+        throw new Error('Redeem OTP requires businessName/priceCoins/serviceName context.');
+      }
+      body = formatRedeemOtpSms({
+        businessName: context.businessName,
+        code,
+        priceCoins: context.priceCoins,
+        serviceName: context.serviceName,
+        minutes,
+      });
+    } else {
+      body = formatLoginOtpSms({ code, minutes });
+    }
 
     await this.sms.send(phone, body);
   }

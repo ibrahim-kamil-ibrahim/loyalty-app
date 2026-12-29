@@ -118,7 +118,7 @@ export class SmsService {
    */
   async notifyUsers(
     userIds: string[],
-    payload: { title: string; body: string },
+    payload: { title?: string; body?: string; text?: string },
   ): Promise<void> {
     if (userIds.length === 0 || this.unavailableReason()) return;
 
@@ -129,7 +129,7 @@ export class SmsService {
       });
       if (users.length === 0) return;
 
-      const text = `${payload.title}: ${payload.body}`;
+      const text = payload.text ?? `${payload.title ?? ''}: ${payload.body ?? ''}`;
       for (const user of users) {
         await this.sendSMS(user.phone, text);
       }
@@ -289,13 +289,33 @@ export function isValidEthiopianPhone(phone: string): boolean {
   return true;
 }
 
-/** Single SMS up to 160 chars; longer text becomes 153-char chunks. */
+/** GSM-7 basic + extension characters (single SMS = 160, multipart = 153). */
+const GSM7_PATTERN =
+  /^[A-Za-z0-9@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./:;<=>?¡ÄÖÑÜ§¿äöñüà^{}\\[~\]|€]*$/;
+
+/** Unicode/non-GSM messages (e.g. Amharic) use 70 chars, or 67 per part. */
+export const SMS_UNICODE_MAX_CHARS = 70;
+export const SMS_UNICODE_CHUNK_CHARS = 67;
+
+function isGsm7(message: string): boolean {
+  return GSM7_PATTERN.test(message);
+}
+
+/**
+ * Splits an SMS by Unicode code points. GSM-7 text keeps 160/153 limits;
+ * Unicode text (Amharic, emoji, etc.) uses 70 chars or 67 per part.
+ */
 export function splitMessage(message: string): string[] {
-  if (message.length <= SMS_MAX_CHARS) return [message];
+  const chars = Array.from(message);
+  const gsm = isGsm7(message);
+  const max = gsm ? SMS_MAX_CHARS : SMS_UNICODE_MAX_CHARS;
+  const chunkSize = gsm ? SMS_CHUNK_CHARS : SMS_UNICODE_CHUNK_CHARS;
+
+  if (chars.length <= max) return [message];
 
   const chunks: string[] = [];
-  for (let index = 0; index < message.length; index += SMS_CHUNK_CHARS) {
-    chunks.push(message.slice(index, index + SMS_CHUNK_CHARS));
+  for (let index = 0; index < chars.length; index += chunkSize) {
+    chunks.push(chars.slice(index, index + chunkSize).join(''));
   }
   return chunks;
 }

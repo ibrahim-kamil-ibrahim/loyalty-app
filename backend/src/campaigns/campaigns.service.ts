@@ -12,6 +12,7 @@ import {
 } from '../common/pagination.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { PushService } from '../push/push.service.js';
+import { formatCampaignSms } from '../sms/sms-templates.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import type {
   CampaignQuery,
@@ -92,6 +93,7 @@ export class CampaignsService {
           title: 'New campaign',
           body: `A new bonus campaign is live at ${business?.name ?? 'a business you follow'}.`,
           data: { type: 'campaign', businessId },
+          sms: formatCampaignSms({ businessName: business?.name }),
         },
       );
     }

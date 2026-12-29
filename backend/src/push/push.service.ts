@@ -7,6 +7,12 @@ export type PushPayload = {
   title: string;
   body: string;
   data?: Record<string, string>;
+  /**
+   * Optional SMS mirror override. Omit for the default `"{title}: {body}"`
+   * mirror; pass an exact string for a dedicated template; pass `false` to
+   * suppress the SMS mirror entirely (push + in-app notifications still run).
+   */
+  sms?: string | false;
 };
 
 /**
@@ -33,11 +39,16 @@ export class PushService {
 
     // Mirror the event over SMS independently of push: a user without a
     // registered device still gets the text. Fire and forget; SmsService never
-    // throws and skips itself when unconfigured.
-    void this.sms.notifyUsers(userIds, {
-      title: payload.title,
-      body: payload.body,
-    });
+    // throws and skips itself when unconfigured. Events that already send a
+    // direct SMS pass `sms: false` so each user gets at most one SMS.
+    if (payload.sms !== false) {
+      void this.sms.notifyUsers(
+        userIds,
+        typeof payload.sms === 'string'
+          ? { text: payload.sms }
+          : { title: payload.title, body: payload.body },
+      );
+    }
 
     try {
       const devices = await this.prisma.deviceToken.findMany({

@@ -24,7 +24,7 @@ export class SmsController {
   async test(@Body() input: SendTestSmsInput): Promise<SmsSendResponse> {
     const result = await this.sms.sendSMS(
       input.phone,
-      input.message ?? 'Loyalty SMS test',
+      input.message ?? 'WAFA SMS test',
     );
 
     return {

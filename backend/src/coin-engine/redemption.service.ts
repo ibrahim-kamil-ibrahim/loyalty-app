@@ -6,6 +6,7 @@ import type { AuthUser } from '../common/auth.types.js';
 import { maskPhone } from '../common/phone.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SmsService } from '../sms/sms.service.js';
+import { formatRedemptionSuccessSms } from '../sms/sms-templates.js';
 import type {
   PhoneRedemptionOtpResponse,
   RedemptionConfirmResponse,
@@ -366,11 +367,21 @@ export class RedemptionService {
       throw apiError(409, 'REDEMPTION_ALREADY_USED', 'This redemption code has already been used.');
     }
 
-    // Fire-and-forget receipt for the customer.
+    // Fire-and-forget receipt for the customer (SMS uses the WAFA template).
+    const business = await this.prisma.business.findUnique({
+      where: { id: binding.businessId },
+      select: { name: true },
+    });
     void this.push.notifyUser(redemption.customerId, {
       title: 'Redemption successful',
       body: `${redemption.service.name}: ${-priceCoins} coins`,
       data: { type: 'redemption_used', businessId: binding.businessId },
+      sms: formatRedemptionSuccessSms({
+        businessName: business?.name,
+        serviceName: redemption.service.name,
+        priceCoins,
+        balanceAfter: outcome.balanceAfter,
+      }),
     });
 
     return {
@@ -440,11 +451,15 @@ export class RedemptionService {
       throw apiError(400, 'VALIDATION_ERROR', 'Provide either phone or customerCode.');
     }
 
-    const [service, customer] = await Promise.all([
+    const [service, customer, business] = await Promise.all([
       this.prisma.service.findFirst({
         where: { id: input.serviceId, businessId: binding.businessId, status: 'ACTIVE' },
       }),
       this.resolveCustomerForRedeem(binding.businessId, input),
+      this.prisma.business.findUnique({
+        where: { id: binding.businessId },
+        select: { name: true },
+      }),
     ]);
 
     const phone = customer?.phone ?? input.phone;
@@ -502,7 +517,11 @@ export class RedemptionService {
       throw apiError(422, 'SERVICE_OUT_OF_STOCK', 'This service is out of stock.');
     }
 
-    await this.otp.requestRedeemOtp(phone);
+    await this.otp.requestRedeemOtp(phone, {
+      businessName: business?.name,
+      priceCoins: service.priceCoins,
+      serviceName: service.name,
+    });
 
     await this.prisma.auditLog.create({
       data: auditData({
@@ -691,17 +710,28 @@ export class RedemptionService {
       };
     });
 
+    const business = await this.prisma.business.findUnique({
+      where: { id: binding.businessId },
+      select: { name: true },
+    });
+    const smsText = formatRedemptionSuccessSms({
+      businessName: business?.name,
+      serviceName: service.name,
+      priceCoins: service.priceCoins,
+      balanceAfter: outcome.balanceAfter,
+    });
+
+    // Push + in-app stay; the SMS mirror is suppressed because this event
+    // sends its own direct SMS below (one SMS total per user).
     void this.push.notifyUser(customer.id, {
       title: 'Service redeemed',
       body: `${service.name} (-${service.priceCoins} coins)`,
       data: { type: 'redemption_used', businessId: binding.businessId },
+      sms: false,
     });
 
-    if (this.sms && !customer.smsOptOut && customer.claimedAt == null) {
-      void this.sms.sendSMS(
-        phone,
-        `Redeemed ${service.name} (-${service.priceCoins} coins). Remaining balance: ${outcome.balanceAfter} coins.`,
-      );
+    if (this.sms && !customer.smsOptOut) {
+      void this.sms.sendSMS(phone, smsText).catch(() => undefined);
     }
 
     return {

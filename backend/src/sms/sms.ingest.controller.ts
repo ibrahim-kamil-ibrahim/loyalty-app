@@ -34,8 +34,8 @@ export class SmsIngestController {
 
   @Post('ingest')
   @HttpCode(HttpStatus.OK)
-  @Roles(Role.OWNER, Role.STAFF)
-  @ApiOkResponse({ description: 'SMS ingested and processed through the payment pipeline' })
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Owner SMS ingested through the payment pipeline. STAFF cannot submit trusted SMS.' })
   async ingestPaymentSms(@Req() request: AuthenticatedRequest, @Body() input: IngestSmsInput) {
     const actor = requireUser(request);
 

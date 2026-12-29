@@ -6,6 +6,7 @@ import '../../../core/theme/app_design.dart';
 import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/ui_kit.dart';
 import '../../../l10n/generated/app_localizations.dart';
+import '../../security/transfer_auth.dart';
 import '../application/wallets_controller.dart';
 import '../data/wallet_repository.dart';
 
@@ -54,8 +55,10 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
     final l10n = AppLocalizations.of(context);
     final phone = _phoneCtrl.text.trim();
     final coins = int.tryParse(_coinsCtrl.text.trim()) ?? 0;
+    final fee = (coins * 10 + 99) ~/ 100;
+    final totalDebited = coins + fee;
 
-    if (phone.isEmpty || coins <= 0 || coins > wallet.balance) {
+    if (phone.isEmpty || coins <= 0 || totalDebited > wallet.balance) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(l10n.transferInvalidInput)));
       return;
@@ -82,11 +85,19 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
               _ReviewRow(label: l10n.transferPhoneLabel, value: phone),
               _ReviewRow(
                 label: l10n.transferAmountLabel,
-                value: '${l10n.walletCoins} $coins',
+                value: '$coins ${l10n.walletCoins}',
+              ),
+              _ReviewRow(
+                label: l10n.transferFeeLabel,
+                value: '$fee ${l10n.walletCoins}',
+              ),
+              _ReviewRow(
+                label: l10n.transferTotalLabel,
+                value: '$totalDebited ${l10n.walletCoins}',
               ),
               _ReviewRow(
                 label: l10n.transferRemainingLabel,
-                value: '${wallet.balance - coins} ${l10n.walletCoins}',
+                value: '${wallet.balance - totalDebited} ${l10n.walletCoins}',
               ),
               const SizedBox(height: AppSpace.lg),
               Row(
@@ -112,7 +123,13 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+
+    // Step-up security: after tapping Confirm, require the user's 4-digit PIN
+    // or fingerprint before the coins leave the wallet.
+    final authorized = await authorizeCoinTransfer(context, ref);
+    if (!authorized || !mounted) return;
+
     await _submit(wallet, phone, coins);
   }
 
@@ -236,7 +253,7 @@ class _TransferScreenState extends ConsumerState<TransferScreen> {
               ),
               const SizedBox(height: AppSpace.sm),
               Text(
-                '${l10n.transferMaxLabel}: ${wallet.balance} ${l10n.walletCoins}',
+                '${l10n.transferMaxLabel}: ${wallet.balance} ${l10n.walletCoins} · ${l10n.transferFeeHint}',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface
                       .withValues(alpha: 0.5),

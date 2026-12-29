@@ -164,12 +164,24 @@ class _BusinessSliverAppBar extends StatelessWidget {
     return SliverAppBar(
       expandedHeight: 190,
       pinned: true,
-      backgroundColor: theme.colorScheme.surface,
-      foregroundColor: theme.colorScheme.onSurface,
+      backgroundColor: AppPalette.primary,
+      foregroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
+      titleTextStyle: theme.textTheme.titleLarge?.copyWith(
+        color: Colors.white,
+        fontWeight: FontWeight.w800,
+      ),
       flexibleSpace: FlexibleSpaceBar(
         titlePadding: const EdgeInsets.fromLTRB(56, 0, 16, 14),
-        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
         background: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -357,10 +369,22 @@ class _MyCoinsCard extends StatelessWidget {
           ),
           if (!wallet.isLocked && wallet.balance > 0) ...[
             const SizedBox(height: AppSpace.lg),
-            SecondaryButton(
-              label: l10n.transferSendButton,
-              icon: Icons.send_rounded,
+            OutlinedButton.icon(
               onPressed: () => context.push('/transfer', extra: wallet.businessId),
+              icon: const Icon(Icons.send_rounded, size: 20),
+              label: Text(l10n.transferSendButton),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(54),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.45)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           ],
           if (wallet.isLocked && wallet.threshold != null) ...[

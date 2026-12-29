@@ -474,7 +474,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       Text(
                         secondary,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: AppColors.ink.withValues(alpha: 0.5),
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.55,
+                          ),
                         ),
                       ),
                     ],
@@ -512,7 +514,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   const Icon(
                     Icons.person_outline_rounded,
                     size: 20,
-                    color: Color(0xFF6B4C00),
+                    color: Color(0xFF10231C),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -520,7 +522,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       l10n.profileAddNamePrompt,
                       style: const TextStyle(
                         fontSize: 13,
-                        color: Color(0xFF6B4C00),
+                        color: Color(0xFF10231C),
                       ),
                     ),
                   ),
@@ -530,7 +532,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     icon: const Icon(
                       Icons.close_rounded,
                       size: 18,
-                      color: Color(0xFF6B4C00),
+                      color: Color(0xFF10231C),
                     ),
                   ),
                 ],
@@ -642,7 +644,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           )
                         : Icon(
                             Icons.circle_outlined,
-                            color: AppColors.navy.withValues(alpha: 0.25),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.25,
+                            ),
                           ),
                     onTap: () => ref
                         .read(localeControllerProvider.notifier)

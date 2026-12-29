@@ -44,7 +44,7 @@ class PendingSyncBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.sync_rounded, size: 18, color: Color(0xFF6B4C00)),
+          const Icon(Icons.sync_rounded, size: 18, color: Color(0xFF10231C)),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -55,12 +55,12 @@ class PendingSyncBanner extends StatelessWidget {
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF6B4C00),
+                    color: Color(0xFF10231C),
                   ),
                 ),
                 Text(
                   l10n.staffPendingSyncHint,
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B4C00)),
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF10231C)),
                 ),
               ],
             ),

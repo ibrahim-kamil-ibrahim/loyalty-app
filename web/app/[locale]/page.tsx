@@ -1,6 +1,7 @@
 import { getTranslations, setRequestLocale } from 'next-intl/server';
 import { Link } from '@/i18n/navigation';
 import { LocaleSwitcher } from '@/components/locale-switcher';
+import { WafaLogo } from '@/components/brand-logo';
 
 type HomePageProps = {
   params: Promise<{ locale: string }>;
@@ -28,12 +29,7 @@ export default async function HomePage({ params }: HomePageProps) {
 
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-6 py-6">
         <div className="flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className="grid size-10 place-items-center rounded-full bg-brand text-base font-semibold text-accent ring-1 ring-brand/20 ring-offset-2 ring-offset-background"
-          >
-            W
-          </span>
+          <WafaLogo width={72} priority />
           <span className="text-sm font-semibold tracking-[0.18em] text-brand uppercase">
             WAFA Coin
           </span>

@@ -10,22 +10,22 @@ const TEMPLATES: Record<
   { bg: string; printBg: string; accent: string; label: string }
 > = {
   'navy-gold': {
-    bg: 'bg-gradient-to-br from-[#0E2340] via-[#16345B] to-[#0B1B31]',
-    printBg: 'linear-gradient(135deg, #0E2340 0%, #16345B 55%, #0B1B31 100%)',
-    accent: '#E6B450',
-    label: 'Navy & Gold',
+    bg: 'bg-gradient-to-br from-[#101C2C] via-[#172B43] to-[#0B1420]',
+    printBg: 'linear-gradient(135deg, #101C2C 0%, #172B43 55%, #0B1420 100%)',
+    accent: '#72E6B5',
+    label: 'Midnight Navy & Jade',
   },
   'emerald-gold': {
-    bg: 'bg-gradient-to-br from-[#0A2E25] via-[#114B3C] to-[#07211A]',
-    printBg: 'linear-gradient(135deg, #0A2E25 0%, #114B3C 55%, #07211A 100%)',
-    accent: '#E6B450',
-    label: 'Emerald & Gold',
+    bg: 'bg-gradient-to-br from-[#101C2C] via-[#1D4A45] to-[#0A1F1C]',
+    printBg: 'linear-gradient(135deg, #101C2C 0%, #1D4A45 55%, #0A1F1C 100%)',
+    accent: '#72E6B5',
+    label: 'Emerald & Jade',
   },
   'obsidian-gold': {
-    bg: 'bg-gradient-to-br from-[#14171F] via-[#232836] to-[#0C0E13]',
-    printBg: 'linear-gradient(135deg, #14171F 0%, #232836 55%, #0C0E13 100%)',
-    accent: '#E6B450',
-    label: 'Obsidian & Gold',
+    bg: 'bg-gradient-to-br from-[#101C2C] via-[#172B43] to-[#080F18]',
+    printBg: 'linear-gradient(135deg, #101C2C 0%, #172B43 55%, #080F18 100%)',
+    accent: '#72E6B5',
+    label: 'Obsidian & Jade',
   },
 };
 
@@ -82,7 +82,7 @@ export function MasterCardPreview({
     QRCode.toDataURL(qrToken, {
       width: 240,
       margin: 1,
-      color: { dark: '#0E2340', light: '#FFFFFF' },
+      color: { dark: '#101C2C', light: '#FFFFFF' },
     })
       .then((url) => {
         if (active) setQrDataUrl(url);
@@ -339,7 +339,7 @@ export async function openAllCardsPrintWindow(cards: PrintableCard[]) {
       const qrDataUrl = await QRCode.toDataURL(card.qrToken, {
         width: 240,
         margin: 1,
-        color: { dark: '#0E2340', light: '#FFFFFF' },
+        color: { dark: '#101C2C', light: '#FFFFFF' },
       });
       return renderPrintablePairHtml(card, qrDataUrl);
     }),

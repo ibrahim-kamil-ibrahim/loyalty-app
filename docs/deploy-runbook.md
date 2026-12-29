@@ -4,7 +4,7 @@
 > **Before running this runbook:**
 > - **Code readiness:** Ensure all intended changes are committed and pushed to `origin/main` first. Never deploy uncommitted local state.
 > - **Do not touch other services:** Leave `/opt/bariisaa-tv` and `naik.bariisaatv.com` untouched.
-> - **Secrets & SMS:** Never print, log, or commit `.env.prod`, passwords, or tokens. Do not touch the GeezSMS IP allowlist. Keep `SMS_ENABLED=false`.
+> - **Secrets & SMS:** Never print, log, or commit `.env.prod`, passwords, or tokens. Production currently uses `SMS_ENABLED=true` with `SMS_PROVIDER=geezsms`; do not change without approval. Keep the GeezSMS IP allowlist unchanged.
 > - **Append-only ledger:** Never `UPDATE` or `DELETE` rows in `transactions`.
 > - **Compose file (critical):** The live VPS stack is defined by **`docker-compose.vps.yml`**, which exists **only on the server** at `/opt/loyalty` (untracked — not in git). It declares `name: loyalty`, pins container names (`loyalty_postgres`, `loyalty_backend`, `loyalty_web`), uses the **`loyalty_pgdata`** volume for the database and the **`loyalty_net`** network. **Pass `-f docker-compose.vps.yml -p loyalty --env-file .env.prod` for every compose command in this runbook.** Never substitute `docker-compose.prod.yml` on this server: compose sees a different config and will *replace* the live `postgres` container with one from the repo file — new container, **empty volume** (`loyalty_postgres-data`), different network. The real data stays safe in `loyalty_pgdata`, but the app's database goes offline until the original container is recreated from the vps file (`docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod up -d postgres`).
 
@@ -90,6 +90,8 @@ docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T
 scp root@<VPS_HOST>:/opt/loyalty/pre-deploy-*.dump ./backups/
 ```
 
+For the daily loyalty backup (retention, offsite copy, and restore drill), see [`docs/backup-and-restore.md`](backup-and-restore.md).
+
 ---
 
 ## C. Update Code
@@ -108,7 +110,7 @@ git log -1 --oneline
 
 ## D. Migrate Database
 
-Check migration status first, inspect `coin_wallets` before migrating, apply pending migrations inside a one-off `backend` container, and verify `activated_at` backfill is complete (`0` NULLs):
+Check migration status first, inspect the `coin_wallets` activation invariant before migrating, apply pending migrations inside a one-off `backend` container, and verify the invariant still reports `needs_attention = 0` (locked join-bonus wallets are informational only):
 
 ```bash
 cd /opt/loyalty
@@ -120,17 +122,17 @@ POSTGRES_DB="$(grep -E '^POSTGRES_DB=' .env.prod | cut -d= -f2- || echo loyalty)
 docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   run --rm --entrypoint npx backend prisma migrate status
 
-# 2. Before-migration check (if activated_at already exists; skip if column not yet created)
+# 2. Before-migration wallet invariant: `needs_attention` MUST be 0; `locked_join_bonus` is informational
 docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM coin_wallets WHERE activated_at IS NULL;" || true
+  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FILTER (WHERE w.activated_at IS NULL AND w.balance >= r.redeem_activation_coins) AS needs_attention, count(*) FILTER (WHERE w.activated_at IS NULL AND (r.redeem_activation_coins IS NULL OR w.balance < r.redeem_activation_coins)) AS locked_join_bonus FROM coin_wallets w LEFT JOIN coin_rules r ON r.business_id = w.business_id;"
 
 # 3. Apply migrations
 docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod \
   run --rm --entrypoint npx backend prisma migrate deploy
 
-# 4. After-migration verification: MUST return 0
+# 4. After-migration verification: `needs_attention` MUST be 0
 docker compose -p loyalty -f docker-compose.vps.yml --env-file .env.prod exec -T postgres \
-  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FROM coin_wallets WHERE activated_at IS NULL;"
+  psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT count(*) FILTER (WHERE w.activated_at IS NULL AND w.balance >= r.redeem_activation_coins) AS needs_attention, count(*) FILTER (WHERE w.activated_at IS NULL AND (r.redeem_activation_coins IS NULL OR w.balance < r.redeem_activation_coins)) AS locked_join_bonus FROM coin_wallets w LEFT JOIN coin_rules r ON r.business_id = w.business_id;"
 ```
 
 > [!NOTE]

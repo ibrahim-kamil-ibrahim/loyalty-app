@@ -5,6 +5,7 @@
 | [admin-pages.md](./admin-pages.md) | Every Super Admin portal page, one by one |
 | [owner-pages.md](./owner-pages.md) | Every Business Owner portal page, one by one |
 | [client-detail.md](./client-detail.md) | The customer experience in the mobile app, in detail |
+| [owner-mobile-app.md](./owner-mobile-app.md) | Owner mobile app + WAFA Smart Payment Rewards (architecture, API contract, SMS integration, testing, limitations) |
 | [guides/super-admin.md](./guides/super-admin.md) | Platform operator |
 | [guides/owner.md](./guides/owner.md) | Business owner (History Hotel) |
 | [guides/staff.md](./guides/staff.md) | Cashier / front desk, mobile staff mode |

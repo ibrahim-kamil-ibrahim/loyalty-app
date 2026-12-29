@@ -87,9 +87,11 @@ class _EntryTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.navy.withValues(alpha: 0.06)),
+        border: Border.all(
+          color: theme.colorScheme.outline.withValues(alpha: 0.6),
+        ),
       ),
       child: Row(
         children: [
@@ -117,7 +119,7 @@ class _EntryTile extends StatelessWidget {
                 Text(
                   '$label · ${_shortDateTime(entry.createdAt)}',
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.ink.withValues(alpha: 0.45),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                   ),
                 ),
               ],

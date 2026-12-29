@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/widgets/async_view.dart';
+import '../../../core/widgets/brand.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/staff_controllers.dart';
@@ -32,7 +33,13 @@ class StaffHomeScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.staffHomeTitle),
+        title: Row(
+          children: [
+            const BrandMark(size: 30),
+            const SizedBox(width: 10),
+            Text(l10n.staffHomeTitle),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: l10n.profileLogout,
@@ -94,6 +101,16 @@ class StaffHomeScreen extends ConsumerWidget {
                     onTap: () {
                       HapticFeedback.mediumImpact();
                       context.push('/staff/scan');
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  BigActionCard(
+                    icon: Icons.receipt_long_rounded,
+                    label: l10n.scanPaymentTitle,
+                    hint: l10n.scanPaymentSubtitle,
+                    onTap: () {
+                      HapticFeedback.mediumImpact();
+                      context.push('/staff/scan-payment');
                     },
                   ),
                   const SizedBox(height: 12),

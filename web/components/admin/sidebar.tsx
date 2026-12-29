@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { Link, usePathname } from '@/i18n/navigation';
 import { cn } from '@/lib/utils';
+import { WafaLogo } from '@/components/brand-logo';
 import {
   AuditIcon,
   BroadcastIcon,
@@ -62,9 +63,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         )}
       >
         <div className="flex items-center gap-3 px-5 py-5">
-          <span className="grid size-9 place-items-center rounded-full bg-brand text-sm font-bold text-accent">
-            W
-          </span>
+          <WafaLogo width={62} priority />
           <div className="leading-tight">
             <p className="text-sm font-semibold text-brand">{t('brand')}</p>
             <p className="text-[11px] font-medium tracking-wider text-foreground/40 uppercase">

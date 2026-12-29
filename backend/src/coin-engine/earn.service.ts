@@ -20,8 +20,10 @@ import { FraudService } from './fraud.service.js';
 import { isSerializationFailure, isUniqueViolation } from './prisma-errors.js';
 import { requireStaffBinding } from './staff-binding.js';
 import { PushService } from '../push/push.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 
 const MAX_SERIALIZABLE_ATTEMPTS = 3;
+const DOUBLE_EARN_WINDOW_MS = 30 * 60 * 1000;
 
 const REJECTION_MESSAGES: Record<EarnRejectionCode, string> = {
   EARN_BELOW_MIN_PURCHASE: 'This sale is below the minimum purchase needed to earn coins.',
@@ -211,6 +213,7 @@ export class EarnService {
       balanceAfter: number;
       cappedBy: string | null;
       activatedNow: boolean;
+      linkedPaymentId: string | null;
     };
 
     try {
@@ -218,6 +221,131 @@ export class EarnService {
         this.prisma.$transaction(
           async (tx) => {
             const now = new Date();
+
+            // Decision C: block a staff award unless the owner explicitly
+            // approved a matching pending/scanned payment, or no matching
+            // payment exists. This also prevents awarding via both paths.
+            let linkedPayment: {
+              id: string;
+              metadata: Prisma.JsonValue;
+            } | null = null;
+            if (input.paymentId) {
+              const payment = await tx.paymentTransaction.findFirst({
+                where: { id: input.paymentId, businessId: binding.businessId },
+                select: {
+                  id: true,
+                  customerId: true,
+                  amountEtb: true,
+                  status: true,
+                  rewardStatus: true,
+                  metadata: true,
+                },
+              });
+              if (!payment) {
+                throw apiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+              }
+              if (
+                ['IGNORED', 'REVERSED', 'DUPLICATE', 'REWARDED', 'FAILED'].includes(
+                  payment.status,
+                ) ||
+                payment.rewardStatus === 'AWARDED' ||
+                payment.rewardStatus === 'REVERSED'
+              ) {
+                throw apiError(
+                  409,
+                  'PAYMENT_DOUBLE_EARN_BLOCKED',
+                  'This payment can no longer be used for a staff award.',
+                );
+              }
+              if (payment.customerId && payment.customerId !== clientId) {
+                throw apiError(
+                  409,
+                  'PAYMENT_CUSTOMER_MISMATCH',
+                  'The selected customer does not match the payment customer.',
+                );
+              }
+              if (!new Prisma.Decimal(payment.amountEtb).equals(input.amountEtb)) {
+                throw apiError(
+                  409,
+                  'PAYMENT_AMOUNT_MISMATCH',
+                  'The staff award amount must match the linked payment amount.',
+                );
+              }
+              const alreadyLinked = await tx.transaction.findFirst({
+                where: {
+                  businessId: binding.businessId,
+                  linkedPaymentId: payment.id,
+                  type: 'EARN',
+                },
+                select: { id: true },
+              });
+              if (alreadyLinked) {
+                throw apiError(
+                  409,
+                  'PAYMENT_DOUBLE_EARN_BLOCKED',
+                  'This payment has already been awarded by a staff member.',
+                );
+              }
+              if (!this.hasOwnerStaffEarnApproval(payment.metadata)) {
+                throw apiError(
+                  409,
+                  'PAYMENT_OWNER_APPROVAL_REQUIRED',
+                  'Owner approval is required before awarding coins for this payment.',
+                );
+              }
+              linkedPayment = { id: payment.id, metadata: payment.metadata };
+            } else {
+              const from = new Date(now.getTime() - DOUBLE_EARN_WINDOW_MS);
+              const to = new Date(now.getTime() + DOUBLE_EARN_WINDOW_MS);
+              const candidates = await tx.paymentTransaction.findMany({
+                where: {
+                  businessId: binding.businessId,
+                  customerId: clientId,
+                  amountEtb: new Prisma.Decimal(input.amountEtb),
+                  transactionAt: { gte: from, lte: to },
+                  status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED', 'REWARDED'] },
+                },
+                select: {
+                  id: true,
+                  status: true,
+                  rewardStatus: true,
+                  metadata: true,
+                },
+                orderBy: [{ transactionAt: 'desc' }],
+                take: 5,
+              });
+              if (candidates.length > 0) {
+                const approved = candidates.find(
+                  (payment) =>
+                    payment.status !== 'REWARDED' &&
+                    payment.rewardStatus !== 'AWARDED' &&
+                    this.hasOwnerStaffEarnApproval(payment.metadata),
+                );
+                if (!approved) {
+                  throw apiError(
+                    409,
+                    'PAYMENT_DOUBLE_EARN_BLOCKED',
+                    'A matching payment record exists. Owner approval is required before awarding coins.',
+                  );
+                }
+                const alreadyLinked = await tx.transaction.findFirst({
+                  where: {
+                    businessId: binding.businessId,
+                    linkedPaymentId: approved.id,
+                    type: 'EARN',
+                  },
+                  select: { id: true },
+                });
+                if (alreadyLinked) {
+                  throw apiError(
+                    409,
+                    'PAYMENT_DOUBLE_EARN_BLOCKED',
+                    'This payment has already been awarded by a staff member.',
+                  );
+                }
+                linkedPayment = { id: approved.id, metadata: approved.metadata };
+              }
+            }
 
             const rule = await tx.coinRule.findUnique({
               where: { businessId: binding.businessId },
@@ -333,8 +461,33 @@ export class EarnService {
                 amountEtb: input.amountEtb,
                 coins,
                 idempotencyKey: input.idempotencyKey,
+                linkedPaymentId: linkedPayment?.id ?? null,
               },
             });
+
+            if (linkedPayment) {
+              const paymentMeta =
+                typeof linkedPayment.metadata === 'object' &&
+                linkedPayment.metadata !== null &&
+                !Array.isArray(linkedPayment.metadata)
+                  ? (linkedPayment.metadata as Record<string, unknown>)
+                  : {};
+              await tx.paymentTransaction.update({
+                where: { id: linkedPayment.id },
+                data: {
+                  status: 'IGNORED',
+                  customerId: clientId,
+                  matchStatus: 'MANUAL',
+                  processedAt: now,
+                  resolutionNote: 'Staff award approved by owner',
+                  metadata: {
+                    ...paymentMeta,
+                    staffEarnTransactionId: transaction.id,
+                    staffEarnAwardedAt: now.toISOString(),
+                  } as Prisma.InputJsonValue,
+                },
+              });
+            }
 
             // Coin movements audit inside the transaction (CLAUDE.md §Audit).
             await tx.auditLog.create({
@@ -353,6 +506,7 @@ export class EarnService {
                   multiplier,
                   cappedBy,
                   activatedNow,
+                  ...(linkedPayment ? { linkedPaymentId: linkedPayment.id } : {}),
                 },
               }),
             });
@@ -384,6 +538,7 @@ export class EarnService {
               balanceAfter: wallet.balance,
               cappedBy,
               activatedNow,
+              linkedPaymentId: linkedPayment?.id ?? null,
             };
           },
           { isolationLevel: 'Serializable' },
@@ -435,6 +590,14 @@ export class EarnService {
     }
 
     return { ...outcome, amountEtb: input.amountEtb, fraudFlags };
+  }
+
+  private hasOwnerStaffEarnApproval(metadata: Prisma.JsonValue): boolean {
+    if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) {
+      return false;
+    }
+    const approval = (metadata as Record<string, unknown>).staffEarnApproval;
+    return typeof approval === 'object' && approval !== null && !Array.isArray(approval);
   }
 
   private async sendEarnSms(

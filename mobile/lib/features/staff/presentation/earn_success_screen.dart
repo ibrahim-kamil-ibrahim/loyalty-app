@@ -99,14 +99,14 @@ class _EarnSuccessScreenState extends State<EarnSuccessScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.sync_rounded, size: 15, color: Color(0xFF6B4C00)),
+                      const Icon(Icons.sync_rounded, size: 15, color: Color(0xFF10231C)),
                       const SizedBox(width: 5),
                       Text(
                         l10n.staffEarnPendingBadge,
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF6B4C00),
+                          color: Color(0xFF10231C),
                         ),
                       ),
                     ],

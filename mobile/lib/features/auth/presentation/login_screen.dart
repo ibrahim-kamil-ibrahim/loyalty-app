@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/network/api_exception.dart';
+import '../../../core/services/otp_sms_service.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/utils/phone.dart';
 import '../../../core/widgets/brand.dart';
@@ -37,15 +39,73 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Timer? _resendTimer;
   int _resendSeconds = 0;
+  static const _otpSms = OtpSmsService();
+  Timer? _otpPollTimer;
+  bool _otpSmsActive = false;
+  bool _otpPollBusy = false;
 
   @override
   void dispose() {
     _resendTimer?.cancel();
+    _otpPollTimer?.cancel();
+    if (_otpSmsActive) {
+      _otpSmsActive = false;
+      unawaited(_otpSms.setOtpCapture(false));
+    }
     _phone.dispose();
     _otp.dispose();
     _password.dispose();
     _passwordFocus.dispose();
     super.dispose();
+  }
+
+  Future<bool> _startOtpSmsCapture() async {
+    if (!_otpSms.isSupported) return false;
+    var status = await _otpSms.permissionStatus();
+    if (status != 'granted') {
+      status = await _otpSms.requestPermission();
+    }
+    if (status != 'granted') return false;
+    await _otpSms.clearPendingOtp();
+    await _otpSms.setOtpCapture(true);
+    _otpSmsActive = true;
+    return true;
+  }
+
+  void _stopOtpSmsCapture() {
+    _otpPollTimer?.cancel();
+    _otpPollTimer = null;
+    if (_otpSmsActive) {
+      _otpSmsActive = false;
+      unawaited(_otpSms.setOtpCapture(false));
+      unawaited(_otpSms.clearPendingOtp());
+    }
+  }
+
+  void _listenForOtpSms() {
+    _otpPollTimer?.cancel();
+    if (!_otpSmsActive) return;
+    _otpPollTimer = Timer.periodic(const Duration(milliseconds: 900), (_) async {
+      if (!mounted || !_otpSmsActive || _otpPollBusy) return;
+      _otpPollBusy = true;
+      try {
+        final code = await _otpSms.getPendingOtp();
+        if (!mounted || !_otpSmsActive) return;
+        if (code == null || !RegExp(r'^\d{6}$').hasMatch(code)) return;
+        _otpPollTimer?.cancel();
+        _otpPollTimer = null;
+        _otpSmsActive = false;
+        unawaited(_otpSms.setOtpCapture(false));
+        unawaited(_otpSms.clearPendingOtp());
+        _otp.value = TextEditingValue(
+          text: code,
+          selection: TextSelection.collapsed(offset: code.length),
+        );
+        if (!_busy) await _verifyOtp();
+      } finally {
+        _otpPollBusy = false;
+      }
+    });
   }
 
   void _startResendCountdown() {
@@ -79,8 +139,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _busy = true;
       _error = null;
     });
+    _stopOtpSmsCapture();
 
     try {
+      final captureSms = await _startOtpSmsCapture();
       await ref.read(authControllerProvider.notifier).requestOtp(phone);
       if (mounted) {
         setState(() {
@@ -88,8 +150,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           _otp.clear();
         });
         _startResendCountdown();
+        if (captureSms) _listenForOtpSms();
       }
     } on ApiException catch (error) {
+      _stopOtpSmsCapture();
       if (mounted) {
         setState(() {
           _error = error.isNetworkError
@@ -98,6 +162,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         });
       }
     } catch (_) {
+      _stopOtpSmsCapture();
       if (mounted) setState(() => _error = l10n.errorUnexpected);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -133,6 +198,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             acceptedTerms: true,
             language: language,
           );
+      _stopOtpSmsCapture();
       if (mounted && session.claimedExistingCoins > 0) {
         final messenger = ScaffoldMessenger.maybeOf(context);
         final lang = Localizations.localeOf(context).languageCode;
@@ -243,7 +309,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 36),
                 if (inOtp) ...[
-                  const Center(child: CoinIllustration(size: 108)),
+                  Center(
+                    child: Container(
+                      width: 112,
+                      height: 112,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppPalette.accent.withValues(alpha: 0.7),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppPalette.accent.withValues(alpha: 0.28),
+                            blurRadius: 26,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: const BrandMark(size: 76),
+                    ),
+                  ),
                   const SizedBox(height: 24),
                 ],
                 Text(
@@ -348,10 +436,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             TextButton(
                               onPressed: _busy
                                   ? null
-                                  : () => setState(() {
-                                      _otpSent = false;
-                                      _error = null;
-                                    }),
+                                  : () {
+                                      _stopOtpSmsCapture();
+                                      setState(() {
+                                        _otpSent = false;
+                                        _error = null;
+                                      });
+                                    },
                               child: Text(l10n.otpChangePhone),
                             ),
                           ],
@@ -449,14 +540,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   child: TextButton(
                     onPressed: _busy
                         ? null
-                        : () => setState(() {
-                            _usePassword = !_usePassword;
-                            _otpSent = false;
-                            _error = null;
-                          }),
+                        : () {
+                            _stopOtpSmsCapture();
+                            setState(() {
+                              _usePassword = !_usePassword;
+                              _otpSent = false;
+                              _error = null;
+                            });
+                          },
                     child: Text(
                       _usePassword ? l10n.loginUseOtp : l10n.loginUsePassword,
                     ),
+                  ),
+                ),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: _busy ? null : () => context.go('/owner/login'),
+                    icon: const Icon(Icons.storefront_outlined, size: 18),
+                    label: Text(l10n.ownerLoginTitle),
                   ),
                 ),
               ],

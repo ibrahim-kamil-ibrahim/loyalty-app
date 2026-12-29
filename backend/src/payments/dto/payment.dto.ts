@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDateString,
@@ -67,6 +67,15 @@ export class IngestPaymentInput {
   @MaxLength(160)
   customerName?: string;
 
+  @ApiPropertyOptional({
+    example: '1*******9123',
+    description: 'Masked payer account digits parsed from the SMS when present.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payerAccountMasked?: string;
+
   @ApiPropertyOptional({ example: 'History Hotel / 1000123456789' })
   @IsOptional()
   @IsString()
@@ -99,6 +108,24 @@ export class IngestPaymentInput {
   clientKey?: string;
 
   @ApiPropertyOptional({
+    example: 'a3f1...64 hex chars',
+    description:
+      'SHA-256 of normalized sender id + normalized SMS body from the phone for reference-less payments. Only the hash is uploaded.',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-fA-F0-9]{64}$/, { message: 'smsFingerprint must be a 64-character SHA-256 hex digest' })
+  smsFingerprint?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'True when the SMS contains a timestamp, balance or other distinguishing value so identical texts cannot represent two different payments.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  smsDistinctive?: boolean;
+
+  @ApiPropertyOptional({
     default: false,
     description: 'When true and the payment is VERIFIED + matched, reward immediately.',
   })
@@ -111,6 +138,150 @@ export class IngestPaymentInput {
   @IsString()
   @MaxLength(40)
   parserVersion?: string;
+}
+
+/** POST /businesses/:businessId/payments/scan */
+export class ScanPaymentInput {
+  @ApiProperty({ enum: ['QR', 'OCR', 'MANUAL'] })
+  @IsIn(['QR', 'OCR', 'MANUAL'])
+  captureType!: 'QR' | 'OCR' | 'MANUAL';
+
+  @ApiProperty({ example: 'cbe' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  providerId!: string;
+
+  @ApiPropertyOptional({ example: 'FT261229ABCD' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  transactionRef?: string;
+
+  @ApiProperty({ example: '500.00' })
+  @Matches(/^\d{1,10}(\.\d{1,2})?$/, { message: 'amountEtb must be a decimal like 500 or 500.50' })
+  amountEtb!: string;
+
+  @ApiPropertyOptional({ example: '2026-12-29T10:28:00.000Z' })
+  @IsOptional()
+  @IsDateString()
+  transactionAt?: string;
+
+  @ApiPropertyOptional({ example: 'Abebe Kebede' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  payerName?: string;
+
+  @ApiPropertyOptional({ example: '0911223344' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payerPhone?: string;
+
+  @ApiPropertyOptional({ example: '1*******9123' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  payerAccountMasked?: string;
+
+  @ApiPropertyOptional({ example: 'History Hotel' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  receiverName?: string;
+
+  @ApiPropertyOptional({ example: '1*******1234' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  receiverAccount?: string;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  @ApiPropertyOptional({ example: '0911223344', description: 'Customer phone instead of customerId.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  customerPhone?: string;
+
+  @ApiPropertyOptional({ example: 'HH-AA001', description: 'Customer code instead of customerId.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  customerCode?: string;
+
+  @ApiProperty({ example: 'scan-9f1c2f7e-8b3a-4d1e-9c55' })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(80)
+  idempotencyKey!: string;
+}
+
+export class PaymentCandidateResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() providerId!: string;
+  @ApiProperty() providerName!: string;
+  @ApiPropertyOptional({ nullable: true }) transactionRef!: string | null;
+  @ApiProperty() amountEtb!: string;
+  @ApiProperty() transactionAt!: string;
+  @ApiProperty() receivedAt!: string;
+  @ApiPropertyOptional({ nullable: true }) customerId!: string | null;
+  @ApiPropertyOptional({ nullable: true }) customerName!: string | null;
+  @ApiProperty() status!: string;
+  @ApiProperty() verificationStatus!: string;
+  @ApiProperty() source!: string;
+  @ApiProperty() smsMatched!: boolean;
+  @ApiProperty() scanStatus!: string;
+}
+
+/** POST /businesses/:businessId/payments/:paymentId/link-candidate */
+export class LinkPaymentCandidateInput {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  targetPaymentId!: string;
+}
+
+/** Receiving account configuration */
+export class ReceivingAccountInput {
+  @ApiProperty({ example: 'cbe' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  providerId!: string;
+
+  @ApiProperty({ example: 'History Hotel' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  receiverName!: string;
+
+  @ApiProperty({ example: '1000123456789' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  accountNumber!: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+export class ReceivingAccountResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() providerId!: string;
+  @ApiProperty() receiverName!: string;
+  @ApiProperty({ example: '****6789' }) accountMasked!: string;
+  @ApiProperty() active!: boolean;
+  @ApiProperty() createdAt!: string;
+  @ApiProperty() updatedAt!: string;
 }
 
 /** GET /businesses/:businessId/payments */
@@ -204,6 +375,46 @@ export class VerifyPaymentInput {
   @IsOptional()
   @IsBoolean()
   autoProcess?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Owner-retyped transaction reference from their bank/wallet account. Required when approving a SCAN/MANUAL payment with no SMS match.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  confirmedReference?: string;
+
+  @ApiPropertyOptional({
+    example: '500.00',
+    description:
+      'Owner-retyped exact amount from their bank/wallet account. Required when approving a SCAN/MANUAL payment with no SMS match.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  confirmedAmountEtb?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Explicit confirmation that this is a separate payment from the same customer\'s rewarded payment(s) within 30 days.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmPriorRewardedPayment?: boolean;
+}
+
+/** POST /businesses/:businessId/payments/:paymentId/process */
+export class ProcessPaymentInput {
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Explicit owner confirmation that this held SMS is a separate payment from a similar scan. Required when the payment was held with SIMILAR_SCAN_PAYMENT_FOUND.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  confirmSeparatePayment?: boolean;
 }
 
 /** POST /businesses/:businessId/payments/:paymentId/ignore */
@@ -213,6 +424,44 @@ export class IgnorePaymentInput {
   @MinLength(3)
   @MaxLength(300)
   reason!: string;
+}
+
+/** POST /businesses/:businessId/payments/:paymentId/reverse */
+export class ReversePaymentInput {
+  @ApiProperty({ example: 'Matched to wrong customer.' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(300)
+  reason!: string;
+}
+
+/** PATCH /businesses/:businessId/payments/settings */
+export class UpdatePaymentSettingsInput {
+  @ApiProperty({ example: '1000.00' })
+  @Matches(/^\d{1,10}(\.\d{1,2})?$/, {
+    message: 'maxNameMatchAmountEtb must be a decimal like 1000 or 1000.00',
+  })
+  maxNameMatchAmountEtb!: string;
+}
+
+export class PaymentSettingsResponse {
+  @ApiProperty({ example: '1000.00' })
+  maxNameMatchAmountEtb!: string;
+}
+
+export class PaymentPayerAliasResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiProperty() providerId!: string;
+  @ApiProperty() normalizedName!: string;
+  @ApiProperty() displayName!: string;
+  @ApiProperty({ enum: ['ACTIVE', 'AMBIGUOUS'] }) status!: 'ACTIVE' | 'AMBIGUOUS';
+  @ApiPropertyOptional({ nullable: true }) customerId!: string | null;
+  @ApiPropertyOptional({ nullable: true }) customerName!: string | null;
+  @ApiPropertyOptional({ nullable: true }) customerPhone!: string | null;
+  @ApiPropertyOptional({ nullable: true }) payerAccountMasked!: string | null;
+  @ApiProperty() createdAt!: string;
+  @ApiProperty() updatedAt!: string;
 }
 
 export class PaymentResponse {
@@ -227,6 +476,7 @@ export class PaymentResponse {
   @ApiProperty() receivedAt!: string;
   @ApiPropertyOptional({ nullable: true }) customerPhone!: string | null;
   @ApiPropertyOptional({ nullable: true }) customerName!: string | null;
+  @ApiPropertyOptional({ nullable: true }) payerAccountMasked!: string | null;
   @ApiPropertyOptional({ nullable: true }) merchantInfo!: string | null;
   @ApiProperty({ enum: PaymentStatus }) status!: PaymentStatus;
   @ApiProperty() verificationStatus!: string;
@@ -240,9 +490,40 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) duplicateOfId!: string | null;
   @ApiPropertyOptional({ nullable: true }) failureReason!: string | null;
   @ApiPropertyOptional({ nullable: true }) resolutionNote!: string | null;
+  @ApiProperty({ description: 'True when matched automatically through a learned CBE payer name.' })
+  autoMatchedByName!: boolean;
+  @ApiPropertyOptional({ nullable: true }) payerAliasId!: string | null;
+  @ApiProperty({ enum: ['SMS', 'SCAN', 'MANUAL'] }) source!: string;
+  @ApiPropertyOptional({ nullable: true }) scannedByUserId!: string | null;
+  @ApiPropertyOptional({ nullable: true }) scannedByName!: string | null;
+  @ApiPropertyOptional({ nullable: true }) scannedAt!: string | null;
+  @ApiPropertyOptional({ nullable: true }) receiverName!: string | null;
+  @ApiPropertyOptional({ nullable: true }) receiverAccountMasked!: string | null;
+  @ApiPropertyOptional({ nullable: true }) smsMatchedAt!: string | null;
+  @ApiProperty() smsMatched!: boolean;
+  @ApiPropertyOptional({ nullable: true }) receiverMatchStatus!: string | null;
+  @ApiProperty() scanStatus!: string;
+  @ApiPropertyOptional({ type: [PaymentCandidateResponse] })
+  similarPayments?: PaymentCandidateResponse[];
+  @ApiPropertyOptional({ type: [PaymentCandidateResponse] })
+  priorRewardedPayments?: PaymentCandidateResponse[];
   @ApiProperty() hasRawSms!: boolean;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;
+}
+
+export class ScanPaymentResponse {
+  @ApiProperty({ type: PaymentResponse })
+  payment!: PaymentResponse;
+  @ApiProperty({
+    enum: ['WAITING_FOR_SMS', 'NEEDS_OWNER_REVIEW', 'REWARDED', 'ALREADY_REWARDED', 'REJECTED'],
+  })
+  scanStatus!: string;
+  @ApiProperty() duplicate!: boolean;
+  @ApiProperty({ type: [PaymentCandidateResponse] })
+  candidates!: PaymentCandidateResponse[];
+  @ApiProperty({ type: [String] })
+  conflicts!: string[];
 }
 
 export class PaymentIngestResponse {

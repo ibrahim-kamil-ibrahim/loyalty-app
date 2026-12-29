@@ -23,6 +23,12 @@ class AuthRepository {
     return session;
   }
 
+  Future<AuthSession> loginWithEmail(String email, String password) async {
+    final session = await mapDioErrors(() => _api.loginWithEmail(email, password));
+    await _cacheUser(session.user);
+    return session;
+  }
+
   Future<void> requestOtp(String phone) =>
       mapDioErrors(() => _api.requestOtp(phone));
 

@@ -18,6 +18,28 @@ import '../../features/history/presentation/history_screen.dart';
 import '../../features/home/presentation/home_shell.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/notifications/presentation/notifications_screen.dart';
+import '../../features/owner/domain/owner_models.dart';
+import '../../features/owner/presentation/owner_business_profile_screen.dart';
+import '../../features/owner/presentation/owner_campaigns_screen.dart';
+import '../../features/owner/presentation/owner_cards_screen.dart';
+import '../../features/owner/presentation/owner_coin_rules_screen.dart';
+import '../../features/owner/presentation/owner_customer_detail_screen.dart';
+import '../../features/owner/presentation/owner_customers_screen.dart';
+import '../../features/owner/presentation/owner_dashboard_screen.dart';
+import '../../features/owner/presentation/owner_login_screen.dart';
+import '../../features/owner/presentation/owner_more_screen.dart';
+import '../../features/owner/presentation/owner_notifications_screen.dart';
+import '../../features/owner/presentation/owner_payment_detail_screen.dart';
+import '../../features/owner/presentation/owner_payment_inbox_screen.dart';
+import '../../features/owner/presentation/owner_payment_settings_screen.dart';
+import '../../features/owner/presentation/owner_reports_screen.dart';
+import '../../features/owner/presentation/owner_services_screen.dart';
+import '../../features/owner/presentation/owner_settings_screen.dart';
+import '../../features/owner/presentation/owner_shell.dart';
+import '../../features/owner/presentation/owner_staff_screen.dart';
+import '../../features/owner/presentation/owner_subscription_screen.dart';
+import '../../features/owner/presentation/owner_transactions_screen.dart';
+import '../../features/owner/presentation/payment_scan_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/qr/presentation/qr_screen.dart';
 import '../../features/wallet/presentation/transfer_screen.dart';
@@ -65,26 +87,43 @@ final routerProvider = Provider<GoRouter>((ref) {
         return location == '/consent' || location.startsWith('/policy') ? null : '/consent';
       }
 
+      String homeFor(UserRole role) => switch (role) {
+            UserRole.staff => '/staff',
+            UserRole.owner => '/owner/home',
+            _ => '/home',
+          };
+
       if (location == '/consent') {
         if (user == null) return '/login';
-        return user.role == UserRole.staff ? '/staff' : '/home';
+        return homeFor(user.role);
       }
 
       if (location == '/splash' || location == '/language') {
         if (user == null) return '/login';
-        return user.role == UserRole.staff ? '/staff' : '/home';
+        return homeFor(user.role);
       }
 
       if (user == null) {
-        if (location == '/login' || location.startsWith('/policy')) {
+        if (location == '/login' ||
+            location == '/owner/login' ||
+            location.startsWith('/policy')) {
           return null;
         }
         return '/login';
       }
 
+      // Owner mobile app: separate shell and screens under /owner/*.
+      if (user.role == UserRole.owner) {
+        if (location.startsWith('/owner') && location != '/owner/login') return null;
+        return '/owner/home';
+      }
+      if (location == '/owner/login' || location.startsWith('/owner/')) {
+        return homeFor(user.role);
+      }
+
       if (user.role == UserRole.staff) return location.startsWith('/staff') ? null : '/staff';
 
-      // A client never sees staff mode or the login screen.
+      // A client never sees staff/owner mode or the login screen.
       if (location == '/login' || location.startsWith('/staff')) {
         return '/home';
       }
@@ -99,8 +138,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => PolicyScreen(doc: state.pathParameters['doc'] ?? 'terms'),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(path: '/owner/login', builder: (context, state) => const OwnerLoginScreen()),
       GoRoute(path: '/staff', builder: (context, state) => const StaffHomeScreen()),
       GoRoute(path: '/staff/scan', builder: (context, state) => const ClientScanScreen()),
+      GoRoute(
+        path: '/staff/scan-payment',
+        builder: (context, state) => const PaymentScanScreen(isOwner: false),
+      ),
       GoRoute(
         path: '/staff/amount',
         builder: (context, state) {
@@ -181,6 +225,110 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => RedeemFlowScreen(
           service: state.extra is Service ? state.extra as Service : null,
         ),
+      ),
+      // ---------------------------------------------------------------------
+      // WAFA Owner mobile app
+      // ---------------------------------------------------------------------
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) =>
+            OwnerShell(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/owner/home',
+                builder: (context, state) => const OwnerDashboardScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/owner/payments',
+                builder: (context, state) => const OwnerPaymentInboxScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/owner/customers',
+                builder: (context, state) => const OwnerCustomersScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/owner/reports',
+                builder: (context, state) => const OwnerReportsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/owner/more',
+                builder: (context, state) => const OwnerMoreScreen(),
+              ),
+            ],
+          ),
+        ],
+      ),
+      GoRoute(
+        path: '/owner/payments/:paymentId',
+        builder: (context, state) => OwnerPaymentDetailScreen(
+          paymentId: state.pathParameters['paymentId']!,
+        ),
+      ),
+      GoRoute(
+        path: '/owner/scan-payment',
+        builder: (context, state) => const PaymentScanScreen(isOwner: true),
+      ),
+      GoRoute(
+        path: '/owner/payment-settings',
+        builder: (context, state) => const OwnerPaymentSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/owner/customers/:customerId',
+        builder: (context, state) => OwnerCustomerDetailScreen(
+          customerId: state.pathParameters['customerId']!,
+          initial: state.extra is OwnerCustomer ? state.extra as OwnerCustomer : null,
+        ),
+      ),
+      GoRoute(path: '/owner/staff', builder: (context, state) => const OwnerStaffScreen()),
+      GoRoute(
+        path: '/owner/coin-rules',
+        builder: (context, state) => const OwnerCoinRulesScreen(),
+      ),
+      GoRoute(
+        path: '/owner/services',
+        builder: (context, state) => const OwnerServicesScreen(),
+      ),
+      GoRoute(
+        path: '/owner/campaigns',
+        builder: (context, state) => const OwnerCampaignsScreen(),
+      ),
+      GoRoute(path: '/owner/cards', builder: (context, state) => const OwnerCardsScreen()),
+      GoRoute(
+        path: '/owner/transactions',
+        builder: (context, state) => const OwnerTransactionsScreen(),
+      ),
+      GoRoute(
+        path: '/owner/business-profile',
+        builder: (context, state) => const OwnerBusinessProfileScreen(),
+      ),
+      GoRoute(
+        path: '/owner/subscription',
+        builder: (context, state) => const OwnerSubscriptionScreen(),
+      ),
+      GoRoute(
+        path: '/owner/notifications',
+        builder: (context, state) => const OwnerNotificationsScreen(),
+      ),
+      GoRoute(
+        path: '/owner/settings',
+        builder: (context, state) => const OwnerSettingsScreen(),
       ),
     ],
   );

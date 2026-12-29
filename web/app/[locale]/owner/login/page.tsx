@@ -6,6 +6,7 @@ import { Link, useRouter } from '@/i18n/navigation';
 import { getMe, login, logout } from '@/lib/api/auth';
 import { ApiError, getAccessToken, refreshSession } from '@/lib/api/client';
 import { LocaleSwitcher } from '@/components/locale-switcher';
+import { WafaLogo } from '@/components/brand-logo';
 import { Alert, Button, Field, Input, Spinner } from '@/components/admin/ui';
 
 /** Business Owner sign-in. Non-owner accounts are rejected and signed out. */
@@ -74,9 +75,7 @@ export default function OwnerLoginPage() {
 
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-6">
         <Link href="/" className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-full bg-brand text-base font-semibold text-accent">
-            W
-          </span>
+          <WafaLogo width={72} priority />
           <span className="text-sm font-semibold tracking-[0.18em] text-brand uppercase">
             WAFA Business
           </span>
@@ -88,6 +87,7 @@ export default function OwnerLoginPage() {
         <div className="grid w-full overflow-hidden rounded-3xl border border-brand/10 bg-white shadow-xl lg:grid-cols-[1.1fr_1fr]">
           <section className="relative hidden flex-col justify-between gap-10 bg-brand p-10 text-white lg:flex">
             <div>
+              <WafaLogo width={112} className="mb-6" />
               <p className="text-xs font-semibold tracking-[0.2em] text-accent uppercase">
                 Business Owner
               </p>

@@ -51,11 +51,75 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     ...overrides,
   });
 
+  let fingerprintCounter = 0;
+  const nextFingerprint = () =>
+    (++fingerprintCounter).toString(16).padStart(64, '0');
+
+  const cbeNoRef = (overrides: Record<string, unknown> = {}) =>
+    payload({
+      providerId: 'cbe',
+      senderId: 'CBE',
+      transactionRef: undefined,
+      customerPhone: undefined,
+      autoProcess: true,
+      smsDistinctive: true,
+      smsFingerprint: nextFingerprint(),
+      ...overrides,
+    });
+
+  const createCustomerWithWallet = async (phone: string, fullName: string) => {
+    const user = await prisma.user.create({
+      data: { phone, fullName, role: 'CLIENT', status: 'ACTIVE' },
+    });
+    await prisma.coinWallet.create({
+      data: { customerId: user.id, businessId, balance: 0, activatedAt: new Date() },
+    });
+    return user;
+  };
+
+  const learnPayerAlias = async (
+    payerName: string,
+    customerIdForAlias: string,
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName, ...overrides }));
+    expect([200, 201]).toContain(created.status);
+    expect(created.body.payment.failureReason).toBe('PAYER_ALIAS_NOT_FOUND');
+    const paymentId = created.body.payment.id as string;
+
+    const verified = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
+      .set(as(ownerToken))
+      .send({ approved: true });
+    expect([200, 201]).toContain(verified.status);
+
+    const matched = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
+      .set(as(ownerToken))
+      .send({ customerId: customerIdForAlias, autoProcess: true });
+    expect([200, 201]).toContain(matched.status);
+    expect(matched.body.status).toBe('REWARDED');
+
+    const aliases = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
+      .set(as(ownerToken))
+      .expect(200);
+    const alias = aliases.body.data.find(
+      (row: { normalizedName: string }) => row.normalizedName === payerName.toLowerCase(),
+    );
+    expect(alias).toBeTruthy();
+    return alias as { id: string; status: string; customerId: string };
+  };
+
   beforeAll(async () => {
     prisma = new PrismaService({ getOrThrow: () => TEST_URL } as unknown as ConfigService);
     await prisma.$connect();
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "payment_transactions", "audit_logs", "fraud_flags", "transactions",
+      `TRUNCATE TABLE "payment_payer_aliases", "payment_settings", "payment_transactions",
+         "audit_logs", "fraud_flags", "transactions",
          "redemptions", "coin_wallets", "services", "staff", "coin_rules", "campaigns",
          "subscriptions", "notifications", "refresh_tokens", "device_tokens",
          "businesses", "users", "otp_codes", "physical_cards" CASCADE`,
@@ -148,7 +212,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: ref }))
-      .expect(200);
+      .expect(201);
     const paymentId = created.body.payment.id as string;
 
     await api()
@@ -165,7 +229,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     await api()
       .post(`/api/v1/businesses/${otherBusinessId}/payments/${paymentId}/process`)
       .set(as(otherOwnerToken))
-      .expect(403);
+      .expect(404);
   });
 
   it('verifies + rewards a matched payment using server coin rules, idempotently', async () => {
@@ -174,7 +238,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: ref, autoProcess: true }))
-      .expect(200);
+      .expect(201);
 
     expect(first.body.duplicate).toBe(false);
     expect(first.body.rewardCoins).toBe(5); // 500 ETB / 100 ETB-per-coin
@@ -190,14 +254,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: ref, autoProcess: true, idempotencyKey: undefined }))
-      .expect(200);
+      .expect(201);
     expect(duplicate.body.duplicate).toBe(true);
 
     // Re-running process returns the original reward.
     const replay = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${first.body.payment.id}/process`)
       .set(as(ownerToken))
-      .expect(200);
+      .expect(201);
     expect(replay.body.alreadyRewarded).toBe(true);
     expect(replay.body.coinsAwarded).toBe(5);
 
@@ -224,7 +288,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ senderId: 'random-sender', autoProcess: true }))
-      .expect(200);
+      .expect(201);
     expect(untrusted.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(untrusted.body.payment.status).toBe('PENDING');
     expect(untrusted.body.rewardCoins).toBeNull();
@@ -233,7 +297,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: undefined, clientKey: 'sms-no-ref-1', autoProcess: true }))
-      .expect(200);
+      .expect(201);
     expect(noRef.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(noRef.body.payment.rewardStatus).toBe('NOT_AWARDED');
 
@@ -250,7 +314,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: ref, customerPhone: SECOND_CUSTOMER_PHONE, customerName: 'New Person' }))
-      .expect(200);
+      .expect(201);
     expect(created.body.payment.matchStatus).toBe('UNMATCHED');
     expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
     expect(created.body.payment.rewardStatus).toBe('NOT_AWARDED');
@@ -260,20 +324,20 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/customers`)
       .set(as(ownerToken))
       .send({ phone: SECOND_CUSTOMER_PHONE, fullName: 'New Person' })
-      .expect(200);
+      .expect(201);
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/match`)
       .set(as(ownerToken))
       .send({ customerId: added.body.customer.id })
-      .expect(200);
+      .expect(201);
     expect(matched.body.matchStatus).toBe('MANUAL');
     expect(matched.body.status).toBe('VERIFIED');
 
     const rewarded = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/process`)
       .set(as(ownerToken))
-      .expect(200);
+      .expect(201);
     expect(rewarded.body.coinsAwarded).toBe(5);
     expect(rewarded.body.payment.status).toBe('REWARDED');
   });
@@ -289,7 +353,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
           customerName: 'Abebe Kebede',
         }),
       )
-      .expect(200);
+      .expect(201);
     expect(created.body.payment.matchStatus).toBe('UNMATCHED');
     expect(created.body.payment.customerId).toBeNull();
     expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
@@ -300,14 +364,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ senderId: 'random-sender', customerPhone: CUSTOMER_PHONE }))
-      .expect(200);
+      .expect(201);
     expect(verify.body.payment.verificationStatus).toBe('UNVERIFIED');
 
     const approved = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verify.body.payment.id}/verify`)
       .set(as(ownerToken))
       .send({ approved: true, note: 'Checked bank statement' })
-      .expect(200);
+      .expect(201);
     expect(approved.body.verificationStatus).toBe('VERIFIED');
     expect(approved.body.status).toBe('VERIFIED');
 
@@ -315,7 +379,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments/${verify.body.payment.id}/ignore`)
       .set(as(ownerToken))
       .send({ reason: 'Duplicate personal transfer' })
-      .expect(200);
+      .expect(201);
     expect(ignored.body.status).toBe('IGNORED');
 
     const audit = await prisma.auditLog.findFirst({
@@ -330,20 +394,20 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'AUTOMATCH12345', customerPhone: phone, customerName: 'Auto Match' }))
-      .expect(200);
+      .expect(201);
     expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
 
     const added = await api()
       .post(`/api/v1/businesses/${businessId}/customers`)
       .set(as(ownerToken))
       .send({ phone, fullName: 'Auto Match' })
-      .expect(200);
+      .expect(201);
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/match`)
       .set(as(ownerToken))
       .send({ customerId: added.body.customer.id, autoProcess: true })
-      .expect(200);
+      .expect(201);
     expect(matched.body.status).toBe('REWARDED');
     expect(matched.body.rewardStatus).toBe('AWARDED');
     expect(matched.body.coinsAwarded).toBe(5);
@@ -359,14 +423,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
           customerPhone: CUSTOMER_PHONE,
         }),
       )
-      .expect(200);
+      .expect(201);
     expect(verified.body.payment.verificationStatus).toBe('UNVERIFIED');
 
     const approved = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verified.body.payment.id}/verify`)
       .set(as(ownerToken))
       .send({ approved: true, autoProcess: true, note: 'Verified statement' })
-      .expect(200);
+      .expect(201);
     expect(approved.body.verificationStatus).toBe('VERIFIED');
     expect(approved.body.status).toBe('REWARDED');
     expect(approved.body.coinsAwarded).toBe(5);
@@ -377,7 +441,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'PHONEFMT12345', customerPhone: '0911000201' }))
-      .expect(200);
+      .expect(201);
     expect(formatted.body.payment.matchStatus).toBe('MATCHED');
     expect(formatted.body.payment.customerId).toBe(customerId);
 
@@ -389,7 +453,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'NOWALLET12345', customerPhone: walletlessPhone }))
-      .expect(200);
+      .expect(201);
     expect(walletless.body.payment.matchStatus).toBe('UNMATCHED');
     expect(walletless.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
   });
@@ -399,7 +463,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'SUSPENDED12345' }))
-      .expect(200);
+      .expect(201);
     expect(created.body.payment.status).toBe('VERIFIED');
 
     await prisma.business.update({ where: { id: businessId }, data: { status: 'SUSPENDED' } });
@@ -424,7 +488,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'CONCURRENT12345' }))
-      .expect(200);
+      .expect(201);
     const id = created.body.payment.id as string;
 
     const results = await Promise.all([
@@ -432,8 +496,8 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       api().post(`/api/v1/businesses/${businessId}/payments/${id}/process`).set(as(ownerToken)),
     ]);
     for (const result of results) {
-      expect([200, 409]).toContain(result.status);
-      if (result.status === 200) expect(result.body.coinsAwarded).toBe(5);
+      expect([200, 201, 409]).toContain(result.status);
+      if (result.status !== 409) expect(result.body.coinsAwarded).toBe(5);
     }
 
     const ledger = await prisma.transaction.findMany({
@@ -470,5 +534,604 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .expect(200);
     expect(providers.body.data.length).toBeGreaterThan(5);
+  });
+
+  it('learns a full CBE payer name on manual verify+match and auto-rewards later reference-less payments', async () => {
+    const payerName = 'Learned Payer One';
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName }));
+    expect([200, 201]).toContain(created.status);
+    expect(created.body.payment.status).toBe('PENDING');
+    expect(created.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(created.body.payment.matchStatus).toBe('UNMATCHED');
+    expect(created.body.payment.failureReason).toBe('PAYER_ALIAS_NOT_FOUND');
+    expect(created.body.rewardCoins).toBeNull();
+    const paymentId = created.body.payment.id as string;
+
+    const verified = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
+      .set(as(ownerToken))
+      .send({ approved: true });
+    expect([200, 201]).toContain(verified.status);
+    expect(verified.body.verificationStatus).toBe('VERIFIED');
+
+    const matched = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
+      .set(as(ownerToken))
+      .send({ customerId, autoProcess: true });
+    expect([200, 201]).toContain(matched.status);
+    expect(matched.body.status).toBe('REWARDED');
+    expect(matched.body.matchStatus).toBe('MANUAL');
+
+    const aliases = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
+      .set(as(ownerToken))
+      .expect(200);
+    const alias = aliases.body.data.find(
+      (row: { normalizedName: string }) => row.normalizedName === payerName.toLowerCase(),
+    );
+    expect(alias).toMatchObject({
+      displayName: payerName,
+      status: 'ACTIVE',
+      customerId,
+      providerId: 'cbe',
+    });
+
+    const learnedAudit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.payer_alias_learned', entityId: alias.id },
+    });
+    expect(learnedAudit).not.toBeNull();
+
+    const next = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: '  LEARNED   PAYER ONE ', amountEtb: '500.00' }));
+    expect([200, 201]).toContain(next.status);
+    expect(next.body.rewardCoins).toBe(5);
+    expect(next.body.payment.status).toBe('REWARDED');
+    expect(next.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(next.body.payment.matchStatus).toBe('LEARNED_NAME');
+    expect(next.body.payment.autoMatchedByName).toBe(true);
+    expect(next.body.payment.payerAliasId).toBe(alias.id);
+    expect(next.body.payment.customerId).toBe(customerId);
+    expect(next.body.payment.coinsAwarded).toBe(5);
+
+    const nextId = next.body.payment.id as string;
+    const ledger = await prisma.transaction.findMany({
+      where: { businessId, customerId, referenceId: `payment:${nextId}`, type: 'EARN' },
+    });
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].coins).toBe(5);
+  });
+
+  it('matches every joined customer by normalized name and rechecks ambiguity at payment time', async () => {
+    const payerName = 'Joined Name Payer';
+    const customerA = await createCustomerWithWallet('+251911000401', 'joined name payer');
+    const first = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName }));
+    expect([200, 201]).toContain(first.status);
+    expect(first.body.rewardCoins).toBe(5);
+    expect(first.body.payment.status).toBe('REWARDED');
+    expect(first.body.payment.matchStatus).toBe('LEARNED_NAME');
+    expect(first.body.payment.customerId).toBe(customerA.id);
+
+    // A new customer joins later with the same normalized full name. The next
+    // payment must stay pending instead of auto-matching the old alias.
+    const customerB = await createCustomerWithWallet('+251911000402', '  JOINED   NAME   PAYER ');
+    const walletBefore = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId: customerA.id, businessId } },
+    });
+    const blocked = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName, amountEtb: '500.00' }));
+    expect([200, 201]).toContain(blocked.status);
+    expect(blocked.body.rewardCoins).toBeNull();
+    expect(blocked.body.payment.status).toBe('PENDING');
+    expect(blocked.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(blocked.body.payment.matchStatus).toBe('UNMATCHED');
+    expect(blocked.body.payment.customerId).toBeNull();
+    expect(blocked.body.payment.failureReason).toBe('PAYER_ALIAS_AMBIGUOUS');
+
+    const walletAfter = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId: customerA.id, businessId } },
+    });
+    expect(walletAfter?.balance).toBe(walletBefore?.balance);
+
+    // The owner can still choose the correct customer manually.
+    const paymentId = blocked.body.payment.id as string;
+    const verified = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
+      .set(as(ownerToken))
+      .send({ approved: true });
+    expect([200, 201]).toContain(verified.status);
+    const chosen = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
+      .set(as(ownerToken))
+      .send({ customerId: customerB.id });
+    expect([200, 201]).toContain(chosen.status);
+    expect(chosen.body.matchStatus).toBe('MANUAL');
+    expect(chosen.body.customerId).toBe(customerB.id);
+  });
+
+  it('stores masked payer account digits with the alias and keeps differing digits pending', async () => {
+    const payerName = 'Digits Match Payer';
+    const alias = await learnPayerAlias(payerName, customerId, {
+      payerAccountMasked: '1*******1234',
+    });
+    const aliases = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
+      .set(as(ownerToken))
+      .expect(200);
+    const saved = aliases.body.data.find(
+      (row: { normalizedName: string }) => row.normalizedName === payerName.toLowerCase(),
+    );
+    expect(saved).toMatchObject({
+      id: alias.id,
+      payerAccountMasked: '1*******1234',
+    });
+
+    const walletBefore = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    const mismatch = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: payerName,
+          payerAccountMasked: '1*******9999',
+          amountEtb: '500.00',
+        }),
+      );
+    expect([200, 201]).toContain(mismatch.status);
+    expect(mismatch.body.rewardCoins).toBeNull();
+    expect(mismatch.body.payment.status).toBe('PENDING');
+    expect(mismatch.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(mismatch.body.payment.failureReason).toBe('PAYER_ACCOUNT_MISMATCH');
+
+    const walletAfter = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfter?.balance).toBe(walletBefore?.balance);
+
+    const matching = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: payerName,
+          payerAccountMasked: '1*******1234',
+          amountEtb: '500.00',
+        }),
+      );
+    expect([200, 201]).toContain(matching.status);
+    expect(matching.body.rewardCoins).toBe(5);
+    expect(matching.body.payment.status).toBe('REWARDED');
+    expect(matching.body.payment.matchStatus).toBe('LEARNED_NAME');
+  });
+
+  it('keeps transaction_ref payments on the existing path and does not learn aliases from phone matches', async () => {
+    const before = await prisma.paymentPayerAlias.count({ where: { businessId } });
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'cbe',
+          senderId: 'CBE',
+          transactionRef: 'FT261229REF1',
+          customerPhone: CUSTOMER_PHONE,
+          customerName: 'Ref Payer Name',
+          autoProcess: true,
+        }),
+      );
+    expect([200, 201]).toContain(created.status);
+    expect(created.body.rewardCoins).toBe(5);
+    expect(created.body.payment.status).toBe('REWARDED');
+    expect(created.body.payment.matchStatus).toBe('MATCHED');
+    expect(created.body.payment.autoMatchedByName).toBe(false);
+    expect(created.body.payment.payerAliasId).toBeNull();
+
+    expect(await prisma.paymentPayerAlias.count({ where: { businessId } })).toBe(before);
+    expect(
+      await prisma.paymentPayerAlias.findFirst({
+        where: { businessId, normalizedName: 'ref payer name' },
+      }),
+    ).toBeNull();
+  });
+
+  it('keeps reference-less CBE payments pending with clear reasons when learned-name rules fail', async () => {
+    const alias = await learnPayerAlias('Rule Check Payer', customerId);
+    expect(alias.status).toBe('ACTIVE');
+    const walletBefore = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+
+    const overLimit = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'Rule Check Payer', amountEtb: '1000.01' }));
+    expect(overLimit.body.payment.status).toBe('PENDING');
+    expect(overLimit.body.rewardCoins).toBeNull();
+    expect(overLimit.body.payment.failureReason).toBe('NAME_MATCH_AMOUNT_LIMIT_EXCEEDED');
+
+    const unofficial = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: 'Rule Check Payer',
+          senderId: 'Commercial Bank of Ethiopia',
+        }),
+      );
+    expect(unofficial.body.payment.failureReason).toBe('UNOFFICIAL_CBE_SENDER');
+
+    const badName = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'account' }));
+    expect(badName.body.payment.failureReason).toBe('PAYER_NAME_NOT_FULL');
+
+    const nonDistinctive = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'Rule Check Payer', smsDistinctive: false }));
+    expect(nonDistinctive.body.payment.failureReason).toBe('SMS_NOT_DISTINCTIVE');
+
+    const noFingerprint = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: 'Rule Check Payer',
+          smsFingerprint: undefined,
+          clientKey: 'legacy-no-fp',
+        }),
+      );
+    expect(noFingerprint.body.payment.failureReason).toBe('MISSING_SMS_FINGERPRINT');
+
+    const unknownName = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'Never Learned Payer' }));
+    expect(unknownName.body.payment.failureReason).toBe('PAYER_ALIAS_NOT_FOUND');
+
+    const autoOff = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'Rule Check Payer', autoProcess: false }));
+    expect(autoOff.body.payment.failureReason).toBe('AUTO_PROCESS_DISABLED');
+
+    for (const response of [
+      overLimit,
+      unofficial,
+      badName,
+      nonDistinctive,
+      noFingerprint,
+      unknownName,
+      autoOff,
+    ]) {
+      expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(response.body.payment.rewardStatus).toBe('NOT_AWARDED');
+      expect(response.body.payment.coinsAwarded).toBe(0);
+      expect(response.body.rewardCoins).toBeNull();
+    }
+    const walletAfter = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfter?.balance).toBe(walletBefore?.balance);
+  });
+
+  it('allows the owner to configure the learned-name amount limit', async () => {
+    await learnPayerAlias('Limit Config Payer', customerId);
+    const defaults = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/settings`)
+      .set(as(ownerToken))
+      .expect(200);
+    expect(defaults.body.maxNameMatchAmountEtb).toBe('1000.00');
+
+    const updated = await api()
+      .patch(`/api/v1/businesses/${businessId}/payments/settings`)
+      .set(as(ownerToken))
+      .send({ maxNameMatchAmountEtb: '2000.00' })
+      .expect(200);
+    expect(updated.body.maxNameMatchAmountEtb).toBe('2000.00');
+
+    try {
+      const higher = await api()
+        .post(`/api/v1/businesses/${businessId}/payments`)
+        .set(as(ownerToken))
+        .send(cbeNoRef({ customerName: 'Limit Config Payer', amountEtb: '1500.00' }));
+      expect([200, 201]).toContain(higher.status);
+      expect(higher.body.rewardCoins).toBe(15);
+      expect(higher.body.payment.status).toBe('REWARDED');
+      expect(higher.body.payment.matchStatus).toBe('LEARNED_NAME');
+
+      const audit = await prisma.auditLog.findFirst({
+        where: { action: 'payment.settings_updated', entityId: businessId },
+      });
+      expect(audit).not.toBeNull();
+    } finally {
+      await api()
+        .patch(`/api/v1/businesses/${businessId}/payments/settings`)
+        .set(as(ownerToken))
+        .send({ maxNameMatchAmountEtb: '1000.00' })
+        .expect(200);
+    }
+  });
+
+  it('marks a name alias ambiguous on a second customer and never auto-matches it, then supports removal', async () => {
+    const payerName = 'Ambiguous Payer Name';
+    const customerA = await createCustomerWithWallet('+251911000301', 'Ambig Customer A');
+    const customerB = await createCustomerWithWallet('+251911000302', 'Ambig Customer B');
+    const alias = await learnPayerAlias(payerName, customerA.id);
+
+    const refPayment = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'cbe',
+          senderId: 'CBE',
+          transactionRef: 'FT261229AMB1',
+          customerPhone: undefined,
+          customerName: payerName,
+        }),
+      );
+    expect([200, 201]).toContain(refPayment.status);
+    expect(refPayment.body.payment.verificationStatus).toBe('VERIFIED');
+
+    const matched = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${refPayment.body.payment.id}/match`)
+      .set(as(ownerToken))
+      .send({ customerId: customerB.id });
+    expect([200, 201]).toContain(matched.status);
+    expect(matched.body.matchStatus).toBe('MANUAL');
+
+    const aliases = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
+      .set(as(ownerToken))
+      .expect(200);
+    const ambiguous = aliases.body.data.find(
+      (row: { normalizedName: string }) => row.normalizedName === payerName.toLowerCase(),
+    );
+    expect(ambiguous).toMatchObject({ id: alias.id, status: 'AMBIGUOUS', customerId: null });
+    const ambiguousAudit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.payer_alias_ambiguous', entityId: alias.id },
+    });
+    expect(ambiguousAudit).not.toBeNull();
+
+    const blocked = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName }));
+    expect(blocked.body.payment.status).toBe('PENDING');
+    expect(blocked.body.payment.failureReason).toBe('PAYER_ALIAS_AMBIGUOUS');
+    expect(blocked.body.rewardCoins).toBeNull();
+
+    const removed = await api()
+      .delete(`/api/v1/businesses/${businessId}/payments/payer-aliases/${alias.id}`)
+      .set(as(ownerToken))
+      .expect(200);
+    expect(removed.body.removed).toBe(true);
+    const removedAudit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.payer_alias_removed', entityId: alias.id },
+    });
+    expect(removedAudit).not.toBeNull();
+
+    const afterRemoval = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: payerName }));
+    expect(afterRemoval.body.payment.failureReason).toBe('PAYER_ALIAS_NOT_FOUND');
+  });
+
+  it('deduplicates reference-less rewards by SMS fingerprint across retries and phones', async () => {
+    await learnPayerAlias('Fingerprint Payer', customerId);
+    const fp = nextFingerprint();
+    const first = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: 'Fingerprint Payer',
+          smsFingerprint: fp,
+          clientKey: 'phone-a',
+        }),
+      );
+    expect([200, 201]).toContain(first.status);
+    expect(first.body.rewardCoins).toBe(5);
+    expect(first.body.payment.status).toBe('REWARDED');
+    const paymentId = first.body.payment.id as string;
+
+    const walletAfterFirst = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+
+    const second = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        cbeNoRef({
+          customerName: 'Fingerprint Payer',
+          smsFingerprint: fp,
+          clientKey: 'phone-b',
+          parserVersion: 'cbe-3',
+        }),
+      );
+    expect([200, 201]).toContain(second.status);
+    expect(second.body.duplicate).toBe(true);
+    expect(second.body.payment.id).toBe(paymentId);
+    expect(second.body.rewardCoins).toBe(5);
+
+    const walletAfterSecond = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfterSecond?.balance).toBe(walletAfterFirst?.balance);
+    expect(
+      await prisma.paymentTransaction.count({ where: { businessId, smsFingerprint: fp } }),
+    ).toBe(1);
+    expect(
+      await prisma.transaction.findMany({
+        where: { businessId, customerId, referenceId: `payment:${paymentId}`, type: 'EARN' },
+      }),
+    ).toHaveLength(1);
+
+    // Two phones uploading the same SMS at the same time still award once.
+    const concurrentFp = nextFingerprint();
+    const walletBeforeConcurrent = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    const concurrent = await Promise.all([
+      api()
+        .post(`/api/v1/businesses/${businessId}/payments`)
+        .set(as(ownerToken))
+        .send(
+          cbeNoRef({
+            customerName: 'Fingerprint Payer',
+            smsFingerprint: concurrentFp,
+            clientKey: 'phone-c',
+          }),
+        ),
+      api()
+        .post(`/api/v1/businesses/${businessId}/payments`)
+        .set(as(ownerToken))
+        .send(
+          cbeNoRef({
+            customerName: 'Fingerprint Payer',
+            smsFingerprint: concurrentFp,
+            clientKey: 'phone-d',
+          }),
+        ),
+    ]);
+    for (const response of concurrent) {
+      expect([200, 201]).toContain(response.status);
+    }
+    expect(concurrent.filter((response) => response.body.duplicate === false)).toHaveLength(1);
+    expect(concurrent.filter((response) => response.body.duplicate === true)).toHaveLength(1);
+    const concurrentPayment = concurrent.find((response) => response.body.duplicate === false)!;
+    const concurrentId = concurrentPayment.body.payment.id as string;
+    expect(
+      await prisma.transaction.findMany({
+        where: {
+          businessId,
+          customerId,
+          referenceId: `payment:${concurrentId}`,
+          type: 'EARN',
+        },
+      }),
+    ).toHaveLength(1);
+    const walletAfterConcurrent = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfterConcurrent?.balance).toBe(
+      (walletBeforeConcurrent?.balance ?? 0) + 5,
+    );
+  });
+
+  it('reverses a wrong award with an append-only ledger adjustment, audit trail and idempotency', async () => {
+    await learnPayerAlias('Reversal Payer', customerId);
+    const before = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    const paid = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(cbeNoRef({ customerName: 'Reversal Payer', amountEtb: '500.00' }));
+    expect([200, 201]).toContain(paid.status);
+    expect(paid.body.payment.status).toBe('REWARDED');
+    expect(paid.body.payment.matchStatus).toBe('LEARNED_NAME');
+    const paymentId = paid.body.payment.id as string;
+
+    const reversed = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/reverse`)
+      .set(as(ownerToken))
+      .send({ reason: 'Matched to wrong customer' });
+    expect([200, 201]).toContain(reversed.status);
+    expect(reversed.body.status).toBe('REVERSED');
+    expect(reversed.body.rewardStatus).toBe('REVERSED');
+    expect(reversed.body.resolutionNote).toBe('Matched to wrong customer');
+
+    const wallet = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(wallet?.balance).toBe((before?.balance ?? 0) + 5 - 5);
+
+    const reversalRows = await prisma.transaction.findMany({
+      where: {
+        businessId,
+        customerId,
+        referenceId: `payment-reversal:${paymentId}`,
+        type: 'ADJUST',
+      },
+    });
+    expect(reversalRows).toHaveLength(1);
+    expect(reversalRows[0].coins).toBe(-5);
+    expect(reversalRows[0].idempotencyKey).toBe(`payment-reversal:${paymentId}`);
+
+    const reverseAudit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.reward_reversed', entityId: paymentId },
+    });
+    const coinsAudit = await prisma.auditLog.findFirst({
+      where: { action: 'coins.reversed', entityId: reversalRows[0].id },
+    });
+    expect(reverseAudit).not.toBeNull();
+    expect(coinsAudit).not.toBeNull();
+
+    const repeat = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/reverse`)
+      .set(as(ownerToken))
+      .send({ reason: 'Matched to wrong customer' });
+    expect([200, 201]).toContain(repeat.status);
+    expect(repeat.body.status).toBe('REVERSED');
+    const walletAfterRepeat = await prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfterRepeat?.balance).toBe(wallet?.balance);
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, customerId, referenceId: `payment-reversal:${paymentId}` },
+      }),
+    ).toBe(1);
+
+    const processAfterReverse = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
+      .set(as(ownerToken));
+    expect(processAfterReverse.status).toBe(409);
+    expect(processAfterReverse.body.code).toBe('PAYMENT_REVERSED');
+  });
+
+  it('enforces tenant isolation on payment settings, aliases and reversal', async () => {
+    await api()
+      .get(`/api/v1/businesses/${businessId}/payments/settings`)
+      .set(as(otherOwnerToken))
+      .expect(403);
+    await api()
+      .patch(`/api/v1/businesses/${businessId}/payments/settings`)
+      .set(as(otherOwnerToken))
+      .send({ maxNameMatchAmountEtb: '2000.00' })
+      .expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
+      .set(as(otherOwnerToken))
+      .expect(403);
+    await api()
+      .delete(
+        `/api/v1/businesses/${businessId}/payments/payer-aliases/00000000-0000-0000-0000-000000000000`,
+      )
+      .set(as(otherOwnerToken))
+      .expect(403);
+    await api()
+      .post(
+        `/api/v1/businesses/${businessId}/payments/00000000-0000-0000-0000-000000000000/reverse`,
+      )
+      .set(as(otherOwnerToken))
+      .send({ reason: 'Not allowed' })
+      .expect(403);
   });
 });

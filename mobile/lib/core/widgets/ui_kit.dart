@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_design.dart';
+import 'brand.dart';
 
 /// The ledger kinds a [TransactionTile] can render, mapped to a consistent
 /// icon + semantic colour so history, home and detail all agree.
@@ -56,7 +57,14 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
             : CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Row(
+            mainAxisSize: centerTitle ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              const BrandMark(size: 26),
+              const SizedBox(width: 8),
+              Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ],
+          ),
           if (subtitle != null)
             Text(
               subtitle!,
@@ -286,6 +294,9 @@ class CoinBalance extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tint = color ?? theme.colorScheme.primary;
+    final unitTint = color != null
+        ? color!.withValues(alpha: 0.8)
+        : theme.colorScheme.onSurface.withValues(alpha: 0.55);
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -294,24 +305,21 @@ class CoinBalance extends StatelessWidget {
         const SizedBox(width: AppSpace.sm),
         Text(
           '$coins',
-          style: hero
-              ? theme.textTheme.displaySmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                )
-              : theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                ),
+          style: (hero
+                  ? theme.textTheme.displaySmall
+                  : theme.textTheme.titleLarge)
+              ?.copyWith(
+                color: tint,
+                fontWeight: FontWeight.w800,
+                height: 1,
+              ),
         ),
         const SizedBox(width: AppSpace.xs),
         Padding(
           padding: const EdgeInsets.only(bottom: 3),
           child: Text(
             unitLabel,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-            ),
+            style: theme.textTheme.labelMedium?.copyWith(color: unitTint),
           ),
         ),
       ],
@@ -455,12 +463,15 @@ class MonogramAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: onDark
-              ? [AppPalette.primaryDark, AppPalette.primary]
+              ? const [Color(0xFF0B6B4A), AppPalette.success]
               : [theme.colorScheme.primary, theme.colorScheme.secondary],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(size * 0.32),
+        border: onDark
+            ? Border.all(color: Colors.white.withValues(alpha: 0.22))
+            : null,
       ),
       child: Text(
         letter.isEmpty ? '?' : letter.substring(0, 1).toUpperCase(),
@@ -1085,8 +1096,8 @@ class AuthBackground extends StatelessWidget {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: isDark
-              ? const [Color(0xFF071A16), Color(0xFF0B241D)]
-              : const [Color(0xFFF8FAFC), Color(0xFFECFDF5)],
+              ? const [Color(0xFF063D2C), Color(0xFF0B5F43)]
+              : const [Color(0xFFF5F5F0), Color(0xFFE4F8F0)],
         ),
       ),
       child: Stack(

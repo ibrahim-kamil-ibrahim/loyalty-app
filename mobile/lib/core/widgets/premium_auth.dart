@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_design.dart';
 
-/// Top and bottom stops of the light authentication backdrop.
-const List<Color> lightAuthGradient = [Color(0xFFFAF9FE), Color(0xFFF2ECFE)];
+/// Top and bottom stops of the light authentication backdrop (Soft Ivory → white).
+const List<Color> lightAuthGradient = [Color(0xFFF5F5F0), Color(0xFFEDF7F3)];
 
-/// Top and bottom stops of the dark authentication backdrop.
-const List<Color> darkAuthGradient = [Color(0xFF140A26), Color(0xFF1C0F35)];
+/// Top and bottom stops of the dark authentication backdrop (deep green → WAFA Green).
+const List<Color> darkAuthGradient = [Color(0xFF063D2C), Color(0xFF0B5F43)];
 
 /// Scaffold background matching the bottom of the authentication backdrop,
 /// so no unpainted sliver (system bar area, keyboard edge, inset gap) can
@@ -18,7 +18,7 @@ Color authScaffoldBackground(BuildContext context) =>
     ? darkAuthGradient.last
     : lightAuthGradient.last;
 
-/// Premium layered purple backdrop for the authentication surfaces.
+/// Premium layered WAFA backdrop (Midnight Navy / Jade Mint) for auth surfaces.
 ///
 /// The decoration is a full-screen [Stack] layer ([Positioned.fill] inside
 /// [StackFit.expand]): it always covers 100% of the available width and

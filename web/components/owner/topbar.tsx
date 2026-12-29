@@ -6,6 +6,7 @@ import { useRouter } from '@/i18n/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { useBusiness } from '@/lib/business/business-provider';
 import { LocaleSwitcher } from '@/components/locale-switcher';
+import { WafaLogo } from '@/components/brand-logo';
 import { ConfirmDialog } from '@/components/admin/confirm-dialog';
 import { LogoutIcon, MenuIcon } from '@/components/admin/icons';
 import { Button, Select } from '@/components/admin/ui';
@@ -32,6 +33,8 @@ export function OwnerTopbar({ onMenu }: { onMenu: () => void }) {
         >
           <MenuIcon className="size-5" />
         </Button>
+
+        <WafaLogo width={54} className="lg:hidden" priority />
 
         {businesses.length > 1 ? (
           <Select

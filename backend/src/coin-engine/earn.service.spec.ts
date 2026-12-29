@@ -44,6 +44,12 @@ const txMock = {
   transaction: { create: txCreate, aggregate: txAggregate },
   coinWallet: { upsert: walletUpsert, findUnique: txWalletFindUnique },
   auditLog: { create: auditCreate },
+  // Staff Award Coins performs Scan Payment double-earn checks (Decision C).
+  paymentTransaction: {
+    findMany: vi.fn().mockResolvedValue([]),
+    findFirst: vi.fn().mockResolvedValue(null),
+    update: vi.fn().mockResolvedValue({}),
+  },
 };
 
 const prisma = {

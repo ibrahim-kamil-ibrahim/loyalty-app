@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Link } from '@/i18n/navigation';
 import { routing } from '@/i18n/routing';
 import { LocaleSwitcher } from '@/components/locale-switcher';
+import { WafaLogo } from '@/components/brand-logo';
 
 /** Shared chrome for the Terms / Privacy / Coin Policy pages. */
 export default async function LegalLayout({
@@ -23,9 +24,7 @@ export default async function LegalLayout({
     <div className="mx-auto flex min-h-dvh w-full max-w-3xl flex-col px-6 py-8">
       <header className="flex items-center justify-between gap-4 border-b border-brand/10 pb-5">
         <Link href="/" className="flex items-center gap-3">
-          <span className="grid size-9 place-items-center rounded-full bg-brand text-sm font-semibold text-accent">
-            W
-          </span>
+          <WafaLogo width={64} priority />
           <span className="text-sm font-semibold tracking-[0.16em] text-brand uppercase">
             {t('hub')}
           </span>

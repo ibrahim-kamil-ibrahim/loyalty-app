@@ -1,46 +1,43 @@
 import 'package:flutter/material.dart';
 
-/// Centralized design tokens — the premium **LOYALTY COIN** purple fintech
-/// identity. Shared by every screen; the authentication surfaces are the
-/// showcase, but the same palette keeps the whole app on-brand.
-///
-/// The legacy [AppColors] (navy + gold) stay in `app_theme.dart` so the staff
-/// screens keep their exact hardcoded identity.
+/// Centralized WAFA design tokens — the official Deep Navy + Jade Mint +
+/// Soft Ivory identity. Shared by every screen (client, staff and owner).
+/// Also mirrored in `app_theme.dart` for legacy `AppColors` consumers.
 abstract final class AppPalette {
-  // Brand — LOYALTY COIN purple.
-  static const primary = Color(0xFF6D28D9); // violet
-  static const secondary = Color(0xFF8B5CF6); // soft violet
-  static const accent = Color(0xFFA78BFA); // lavender accent
-  static const primaryDark = Color(0xFF2E1065); // deep purple
-  static const lavender = Color(0xFFEDE9FE); // light lavender
+  // WAFA brand — WAFA Green primary, Jade Mint signature accent.
+  static const primary = Color(0xFF0F7B57); // WAFA Green
+  static const secondary = Color(0xFF0B5F43); // Deep Green
+  static const accent = Color(0xFF72E6B5); // Jade Mint
+  static const primaryDark = Color(0xFF063D2C); // deeper green for gradients
+  static const lavender = Color(0xFFE4F8F0); // soft jade tint (legacy name)
 
-  // Light surfaces — soft off-white with lavender tints.
-  static const lightBackground = Color(0xFFFAF9FE);
-  static const lightSurface = Color(0xFFFFFFFF);
-  static const lightSurfaceAlt = Color(0xFFF5F3FF);
-  static const lightBorder = Color(0xFFE9E4F5);
-  static const lightText = Color(0xFF1F2937);
-  static const lightTextSecondary = Color(0xFF6B7280);
+  // Light surfaces — Soft Ivory background + Pure White cards.
+  static const lightBackground = Color(0xFFF5F5F0); // Soft Ivory
+  static const lightSurface = Color(0xFFFFFFFF); // Pure White
+  static const lightSurfaceAlt = Color(0xFFEDF5F2);
+  static const lightBorder = Color(0xFFD9E8E2);
+  static const lightText = Color(0xFF10231C); // deep green ink
+  static const lightTextSecondary = Color(0xFF5F756C); // muted green-gray
 
-  // Dark surfaces — deep midnight purple with layered violet.
-  static const darkBackground = Color(0xFF140A26);
-  static const darkSurface = Color(0xFF1E1138);
-  static const darkSurfaceAlt = Color(0xFF2A1B4D);
-  static const darkBorder = Color(0xFF3B2A63);
-  static const darkText = Color(0xFFF5F3FF);
-  static const darkTextSecondary = Color(0xFFC4B5FD);
+  // Dark surfaces — deep green background + elevated green surfaces.
+  static const darkBackground = Color(0xFF063D2C);
+  static const darkSurface = Color(0xFF0B5F43);
+  static const darkSurfaceAlt = Color(0xFF114F3A);
+  static const darkBorder = Color(0xFF1C6B50);
+  static const darkText = Color(0xFFF5F5F0);
+  static const darkTextSecondary = Color(0xFFA9D6C5);
 
   // Semantic.
-  static const success = Color(0xFF10B981);
-  static const warning = Color(0xFFF59E0B);
-  static const danger = Color(0xFFEF4444);
+  static const success = Color(0xFF16A36A);
+  static const warning = Color(0xFFE9A23B);
+  static const danger = Color(0xFFDC4C64);
   static const info = Color(0xFF3B82F6);
 }
 
 /// Reusable brand gradients for hero surfaces and primary CTAs.
 abstract final class AppGradients {
   static const primaryLinear = LinearGradient(
-    colors: [AppPalette.primaryDark, AppPalette.primary, AppPalette.secondary],
+    colors: [AppPalette.primaryDark, AppPalette.primary, Color(0xFF14855F)],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
@@ -52,7 +49,7 @@ abstract final class AppGradients {
   );
 
   static const coinLinear = LinearGradient(
-    colors: [Color(0xFFFCD34D), Color(0xFFF59E0B)],
+    colors: [Color(0xFFA7F3D8), AppPalette.accent],
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
   );
@@ -77,7 +74,7 @@ abstract final class AppRadius {
   static const pill = 999.0;
 }
 
-/// Builds the light [ThemeData] from the purple palette.
+/// Builds the light [ThemeData] — Soft Ivory backgrounds with Midnight Navy.
 ThemeData buildAppLightTheme() {
   final scheme = const ColorScheme.light(
     primary: AppPalette.primary,
@@ -151,7 +148,7 @@ ThemeData buildAppLightTheme() {
   );
 }
 
-/// Builds the dark [ThemeData] — deep midnight purple with glowing violet.
+/// Builds the dark [ThemeData] — Midnight Navy surfaces with Jade Mint accents.
 ThemeData buildAppDarkTheme() {
   final scheme = const ColorScheme.dark(
     primary: AppPalette.accent,

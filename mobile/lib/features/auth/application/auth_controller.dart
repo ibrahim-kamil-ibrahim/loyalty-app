@@ -96,6 +96,44 @@ class AuthController extends AsyncNotifier<AppUser?> {
     return user;
   }
 
+  Future<AppUser> loginWithEmail(String email, String password) async {
+    state = const AsyncLoading();
+    try {
+      final session = await ref
+          .read(authRepositoryProvider)
+          .loginWithEmail(email, password);
+      if (session.user.role != UserRole.owner) {
+        await ref.read(sessionManagerProvider).clear();
+        throw ApiException(
+          statusCode: 403,
+          code: 'OWNER_ONLY',
+          message: 'This account is not a business owner account.',
+        );
+      }
+      await ref
+          .read(sessionManagerProvider)
+          .save(access: session.accessToken, refresh: session.refreshToken);
+      // POST /auth/login returns a plain profile without `ownedBusinesses`;
+      // only GET /me includes the businesses bound to this owner.
+      var user = session.user;
+      try {
+        user = await ref.read(authRepositoryProvider).me();
+      } on ApiException catch (error) {
+        if (!error.isNetworkError) rethrow;
+      }
+      state = AsyncData(user);
+      unawaited(PushService.register(ref));
+      return user;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      // Restore the signed-out state so the router stays on the owner login.
+      if (error is ApiException && error.code == 'OWNER_ONLY') {
+        state = const AsyncData(null);
+      }
+      rethrow;
+    }
+  }
+
   Future<AppUser> login(String phone, String password) async {
     state = const AsyncLoading();
     try {

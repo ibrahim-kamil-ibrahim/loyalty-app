@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { useRouter } from '@/i18n/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { LocaleSwitcher } from '@/components/locale-switcher';
+import { WafaLogo } from '@/components/brand-logo';
 import { ConfirmDialog } from './confirm-dialog';
 import { LogoutIcon, MenuIcon } from './icons';
 import { Button } from './ui';
@@ -30,6 +31,7 @@ export function Topbar({ onMenu }: { onMenu: () => void }) {
         >
           <MenuIcon className="size-5" />
         </Button>
+        <WafaLogo width={54} className="lg:hidden" priority />
         <div className="leading-tight">
           <p className="text-xs font-semibold tracking-wider text-foreground/40 uppercase">
             {t('signedInAs')}

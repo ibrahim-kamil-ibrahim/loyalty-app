@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -7,11 +18,21 @@ import { requireUser } from '../coin-engine/client.controller.js';
 import {
   IgnorePaymentInput,
   IngestPaymentInput,
+  LinkPaymentCandidateInput,
   MatchPaymentInput,
   PaymentIngestResponse,
+  PaymentPayerAliasResponse,
   PaymentQuery,
   PaymentResponse,
   PaymentRewardResponse,
+  PaymentSettingsResponse,
+  ProcessPaymentInput,
+  ReceivingAccountInput,
+  ReceivingAccountResponse,
+  ReversePaymentInput,
+  ScanPaymentInput,
+  ScanPaymentResponse,
+  UpdatePaymentSettingsInput,
   VerifyPaymentInput,
 } from './dto/payment.dto.js';
 import { PaymentsService } from './payments.service.js';
@@ -39,6 +60,124 @@ export class PaymentsController {
     @Param('businessId', ParseUUIDPipe) businessId: string,
   ) {
     return this.payments.summary(requireUser(request), businessId);
+  }
+
+  @Get('settings')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentSettingsResponse })
+  settings(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ) {
+    return this.payments.getSettings(requireUser(request), businessId);
+  }
+
+  @Patch('settings')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentSettingsResponse })
+  updateSettings(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: UpdatePaymentSettingsInput,
+  ) {
+    return this.payments.updateSettings(requireUser(request), businessId, input);
+  }
+
+  @Get('payer-aliases')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Learned payer-name aliases for this business.' })
+  payerAliases(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ) {
+    return this.payments.listPayerAliases(requireUser(request), businessId);
+  }
+
+  @Delete('payer-aliases/:aliasId')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Learned payer-name alias removed.' })
+  removePayerAlias(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('aliasId', ParseUUIDPipe) aliasId: string,
+  ) {
+    return this.payments.removePayerAlias(requireUser(request), businessId, aliasId);
+  }
+
+  @Get('receiving-accounts')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: [ReceivingAccountResponse] })
+  receivingAccounts(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ) {
+    return this.payments.listReceivingAccounts(requireUser(request), businessId);
+  }
+
+  @Post('receiving-accounts')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: ReceivingAccountResponse })
+  createReceivingAccount(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: ReceivingAccountInput,
+  ) {
+    return this.payments.createReceivingAccount(requireUser(request), businessId, input);
+  }
+
+  @Patch('receiving-accounts/:accountId')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: ReceivingAccountResponse })
+  updateReceivingAccount(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('accountId', ParseUUIDPipe) accountId: string,
+    @Body() input: ReceivingAccountInput,
+  ) {
+    return this.payments.updateReceivingAccount(requireUser(request), businessId, accountId, input);
+  }
+
+  @Delete('receiving-accounts/:accountId')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ description: 'Receiving account removed.' })
+  removeReceivingAccount(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('accountId', ParseUUIDPipe) accountId: string,
+  ) {
+    return this.payments.removeReceivingAccount(requireUser(request), businessId, accountId);
+  }
+
+  @Post('scan')
+  @Roles(Role.OWNER, Role.STAFF)
+  @ApiOkResponse({ type: ScanPaymentResponse })
+  scanPayment(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: ScanPaymentInput,
+  ) {
+    return this.payments.scanPayment(requireUser(request), businessId, input);
+  }
+
+  @Get('scans')
+  @Roles(Role.OWNER, Role.STAFF)
+  @ApiOkResponse({ description: 'Owner sees all scans; staff sees only their own scans.' })
+  scanList(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+  ) {
+    return this.payments.listScanPayments(requireUser(request), businessId);
+  }
+
+  @Get('scans/:paymentId')
+  @Roles(Role.OWNER, Role.STAFF)
+  @ApiOkResponse({ type: PaymentResponse })
+  scanDetail(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+  ) {
+    return this.payments.getScanPayment(requireUser(request), businessId, paymentId);
   }
 
   @Get()
@@ -105,8 +244,9 @@ export class PaymentsController {
     @Req() request: AuthenticatedRequest,
     @Param('businessId', ParseUUIDPipe) businessId: string,
     @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() input: ProcessPaymentInput,
   ) {
-    return this.payments.process(requireUser(request), businessId, paymentId);
+    return this.payments.process(requireUser(request), businessId, paymentId, input ?? {});
   }
 
   @Post(':paymentId/ignore')
@@ -119,5 +259,40 @@ export class PaymentsController {
     @Body() input: IgnorePaymentInput,
   ) {
     return this.payments.ignore(requireUser(request), businessId, paymentId, input);
+  }
+
+  @Post(':paymentId/reverse')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentResponse })
+  reverse(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() input: ReversePaymentInput,
+  ) {
+    return this.payments.reverseReward(requireUser(request), businessId, paymentId, input);
+  }
+
+  @Post(':paymentId/link-candidate')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentResponse })
+  linkCandidate(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() input: LinkPaymentCandidateInput,
+  ) {
+    return this.payments.linkCandidate(requireUser(request), businessId, paymentId, input);
+  }
+
+  @Post(':paymentId/approve-staff-earn')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentResponse })
+  approveStaffEarn(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+  ) {
+    return this.payments.approveStaffEarn(requireUser(request), businessId, paymentId);
   }
 }

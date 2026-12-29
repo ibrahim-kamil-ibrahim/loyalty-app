@@ -290,7 +290,7 @@ class _ConfirmView extends StatelessWidget {
                 const Icon(
                   Icons.lock_outline_rounded,
                   size: 18,
-                  color: Color(0xFF6B4C00),
+                  color: Color(0xFF10231C),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -299,7 +299,7 @@ class _ConfirmView extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xFF6B4C00),
+                      color: Color(0xFF10231C),
                     ),
                   ),
                 ),
@@ -428,7 +428,7 @@ class _CodeView extends StatelessWidget {
               fontSize: 26,
               letterSpacing: 6,
               fontWeight: FontWeight.w800,
-              color: Color(0xFF6B4C00),
+              color: Color(0xFF10231C),
             ),
           ),
         ),

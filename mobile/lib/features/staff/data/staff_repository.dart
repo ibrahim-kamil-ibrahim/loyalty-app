@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/dio_provider.dart';
 import '../../../core/storage/prefs.dart';
+import '../../owner/domain/payment_models.dart';
 import '../domain/staff_models.dart';
 
 class StaffApi {
@@ -100,6 +101,34 @@ class StaffApi {
     );
     return RedemptionResult.fromJson(response.data!);
   }
+
+  Future<PaymentScanResult> scanPayment(
+    String businessId,
+    PaymentScanRequest request,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/businesses/$businessId/payments/scan',
+      data: request.toJson(),
+    );
+    return PaymentScanResult.fromJson(response.data!);
+  }
+
+  Future<List<PaymentItem>> scanPayments(String businessId) async {
+    final response = await _dio.get<List<dynamic>>(
+      '/api/v1/businesses/$businessId/payments/scans',
+    );
+    return (response.data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(PaymentItem.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<PaymentItem> scanPaymentDetail(String businessId, String paymentId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/businesses/$businessId/payments/scans/$paymentId',
+    );
+    return PaymentItem.fromJson(response.data!);
+  }
 }
 
 /// Staff-side repository with an offline snapshot of the shift (business,
@@ -184,6 +213,18 @@ class StaffRepository {
             code: code,
             idempotencyKey: idempotencyKey,
           ));
+
+  Future<PaymentScanResult> scanPayment(
+    String businessId,
+    PaymentScanRequest request,
+  ) =>
+      mapDioErrors(() => _api.scanPayment(businessId, request));
+
+  Future<List<PaymentItem>> scanPayments(String businessId) =>
+      mapDioErrors(() => _api.scanPayments(businessId));
+
+  Future<PaymentItem> scanPaymentDetail(String businessId, String paymentId) =>
+      mapDioErrors(() => _api.scanPaymentDetail(businessId, paymentId));
 }
 
 final staffApiProvider = Provider<StaffApi>((ref) => StaffApi(ref.read(dioProvider)));

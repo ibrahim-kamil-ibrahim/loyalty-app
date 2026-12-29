@@ -24,10 +24,17 @@ class AuthApi {
   final Dio _dio;
 
   /// Phone + password sign-in used by the mobile app.
-  Future<AuthSession> login(String phone, String password) async {
+  Future<AuthSession> login(String phone, String password) =>
+      _login({'phone': phone, 'password': password});
+
+  /// Email + password sign-in used by business owners (web and owner mobile).
+  Future<AuthSession> loginWithEmail(String email, String password) =>
+      _login({'email': email.trim(), 'password': password});
+
+  Future<AuthSession> _login(Map<String, dynamic> body) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/auth/login',
-      data: {'phone': phone, 'password': password},
+      data: body,
     );
     final data = response.data!;
 

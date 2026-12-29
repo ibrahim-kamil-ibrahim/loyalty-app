@@ -35,6 +35,11 @@ export class EarnResponse {
     description: 'True when this earn unlocked redeeming for the customer wallet.',
   })
   activatedNow!: boolean;
+  @ApiProperty({
+    nullable: true,
+    description: 'Scanned/manual payment linked to this staff earn after owner approval.',
+  })
+  linkedPaymentId?: string | null;
 }
 
 export class RedemptionRequestResponse {

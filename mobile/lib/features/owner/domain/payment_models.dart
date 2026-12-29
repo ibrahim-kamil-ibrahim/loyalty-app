@@ -1,0 +1,637 @@
+// Domain models for WAFA Smart Payment Rewards.
+//
+// All models are immutable. Money is kept as exact decimal strings — never
+// doubles — and the backend remains the authority for verification and coin
+// calculation.
+
+enum PaymentParseStatus {
+  /// A credit payment notification was understood and is eligible for upload.
+  parsed,
+
+  /// Understood, but not eligible (debit, failed, reversed, OTP, disabled…).
+  ignored,
+
+  /// Known or unknown sender but the message format was not understood.
+  unrecognized,
+}
+
+enum PaymentDirection { credit, debit }
+
+class PaymentSms {
+  const PaymentSms({
+    required this.sender,
+    required this.body,
+    required this.receivedAt,
+  });
+
+  final String sender;
+  final String body;
+  final DateTime receivedAt;
+}
+
+class ParsedPayment {
+  const ParsedPayment({
+    required this.providerId,
+    required this.providerName,
+    required this.senderId,
+    required this.amountEtb,
+    required this.direction,
+    required this.successful,
+    required this.receivedAt,
+    required this.parserVersion,
+    this.transactionRef,
+    this.customerPhone,
+    this.customerName,
+    this.merchantInfo,
+    this.transactionAt,
+    this.referenceMissing = false,
+    this.payerAccountMasked,
+  });
+
+  final String providerId;
+  final String providerName;
+  final String senderId;
+
+  /// Exact ETB decimal string matching `^\d{1,10}(\.\d{1,2})?$`.
+  final String amountEtb;
+  final PaymentDirection direction;
+  final bool successful;
+  final DateTime receivedAt;
+  final DateTime? transactionAt;
+  final String? transactionRef;
+  final String? customerPhone;
+  final String? customerName;
+  final String? merchantInfo;
+  final String parserVersion;
+  final bool referenceMissing;
+  final String? payerAccountMasked;
+
+  bool get eligibleForAutoReward =>
+      direction == PaymentDirection.credit && successful && transactionRef != null;
+}
+
+class PaymentParseResult {
+  const PaymentParseResult._(this.status, {this.payment, this.reason, this.providerId});
+
+  PaymentParseResult.parsed(ParsedPayment payment)
+      : this._(PaymentParseStatus.parsed, payment: payment, providerId: payment.providerId);
+
+  const PaymentParseResult.ignored(String reason, {String? providerId})
+      : this._(PaymentParseStatus.ignored, reason: reason, providerId: providerId);
+
+  const PaymentParseResult.unrecognized({String? reason, String? providerId})
+      : this._(PaymentParseStatus.unrecognized, reason: reason, providerId: providerId);
+
+  final PaymentParseStatus status;
+  final ParsedPayment? payment;
+  final String? reason;
+  final String? providerId;
+}
+
+class PaymentProviderInfo {
+  const PaymentProviderInfo({
+    required this.id,
+    required this.name,
+    required this.kind,
+    required this.senderAliases,
+    required this.parserVersion,
+    required this.supported,
+  });
+
+  final String id;
+  final String name;
+  final String kind;
+  final List<String> senderAliases;
+  final String parserVersion;
+  final bool supported;
+}
+
+// Server payment record (PaymentResponse).
+class PaymentItem {
+  const PaymentItem({
+    required this.id,
+    required this.businessId,
+    required this.providerId,
+    required this.providerName,
+    required this.senderId,
+    required this.amountEtb,
+    required this.transactionAt,
+    required this.receivedAt,
+    required this.status,
+    required this.verificationStatus,
+    required this.matchStatus,
+    required this.rewardStatus,
+    required this.coinsAwarded,
+    required this.createdAt,
+    required this.updatedAt,
+    this.transactionRef,
+    this.customerPhone,
+    this.customerName,
+    this.merchantInfo,
+    this.customerId,
+    this.customerCode,
+    this.walletBalance,
+    this.transactionId,
+    this.duplicateOfId,
+    this.failureReason,
+    this.resolutionNote,
+    this.autoMatchedByName = false,
+    this.payerAliasId,
+    this.source = 'SMS',
+    this.scannedByUserId,
+    this.scannedByName,
+    this.scannedAt,
+    this.receiverName,
+    this.receiverAccountMasked,
+    this.smsMatchedAt,
+    this.smsMatched = true,
+    this.receiverMatchStatus,
+    this.scanStatus = 'NEEDS_OWNER_REVIEW',
+    this.similarPayments = const [],
+    this.priorRewardedPayments = const [],
+  });
+
+  final String id;
+  final String businessId;
+  final String providerId;
+  final String providerName;
+  final String senderId;
+  final String? transactionRef;
+  final String amountEtb;
+  final DateTime transactionAt;
+  final DateTime receivedAt;
+  final String? customerPhone;
+  final String? customerName;
+  final String? merchantInfo;
+  final String status;
+  final String verificationStatus;
+  final String matchStatus;
+  final String rewardStatus;
+  final String? customerId;
+  final String? customerCode;
+  final int? walletBalance;
+  final String? transactionId;
+  final int coinsAwarded;
+  final String? duplicateOfId;
+  final String? failureReason;
+  final String? resolutionNote;
+  final bool autoMatchedByName;
+  final String? payerAliasId;
+  final String source; // SMS | SCAN | MANUAL
+  final String? scannedByUserId;
+  final String? scannedByName;
+  final DateTime? scannedAt;
+  final String? receiverName;
+  final String? receiverAccountMasked;
+  final DateTime? smsMatchedAt;
+  final bool smsMatched;
+  final String? receiverMatchStatus;
+  final String scanStatus;
+  final List<PaymentCandidate> similarPayments;
+  final List<PaymentCandidate> priorRewardedPayments;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  bool get isRewarded => rewardStatus == 'AWARDED' || status == 'REWARDED';
+  bool get isReversed => status == 'REVERSED' || rewardStatus == 'REVERSED';
+  bool get isVerified => verificationStatus == 'VERIFIED';
+  bool get isMatched => matchStatus != 'UNMATCHED' && customerId != null;
+  bool get needsCustomer => !isMatched && status != 'IGNORED' && status != 'DUPLICATE';
+  bool get isIgnored => status == 'IGNORED';
+  bool get isDuplicate => status == 'DUPLICATE';
+
+  factory PaymentItem.fromJson(Map<String, dynamic> json) => PaymentItem(
+        id: json['id'] as String,
+        businessId: json['businessId'] as String,
+        providerId: json['providerId'] as String? ?? '',
+        providerName: json['providerName'] as String? ?? '',
+        senderId: json['senderId'] as String? ?? '',
+        transactionRef: json['transactionRef'] as String?,
+        amountEtb: (json['amountEtb'] ?? '0').toString(),
+        transactionAt: DateTime.tryParse(json['transactionAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        receivedAt: DateTime.tryParse(json['receivedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        customerPhone: json['customerPhone'] as String?,
+        customerName: json['customerName'] as String?,
+        merchantInfo: json['merchantInfo'] as String?,
+        status: json['status'] as String? ?? 'PENDING',
+        verificationStatus: json['verificationStatus'] as String? ?? 'UNVERIFIED',
+        matchStatus: json['matchStatus'] as String? ?? 'UNMATCHED',
+        rewardStatus: json['rewardStatus'] as String? ?? 'NOT_AWARDED',
+        customerId: json['customerId'] as String?,
+        customerCode: json['customerCode'] as String?,
+        walletBalance: (json['walletBalance'] as num?)?.toInt(),
+        transactionId: json['transactionId'] as String?,
+        coinsAwarded: (json['coinsAwarded'] as num?)?.toInt() ?? 0,
+        duplicateOfId: json['duplicateOfId'] as String?,
+        failureReason: json['failureReason'] as String?,
+        resolutionNote: json['resolutionNote'] as String?,
+        autoMatchedByName: json['autoMatchedByName'] as bool? ??
+            (json['matchStatus'] as String? ?? '') == 'LEARNED_NAME',
+        payerAliasId: json['payerAliasId'] as String?,
+        source: json['source'] as String? ?? 'SMS',
+        scannedByUserId: json['scannedByUserId'] as String?,
+        scannedByName: json['scannedByName'] as String?,
+        scannedAt: DateTime.tryParse(json['scannedAt'] as String? ?? '')?.toUtc(),
+        receiverName: json['receiverName'] as String?,
+        receiverAccountMasked: json['receiverAccountMasked'] as String?,
+        smsMatchedAt: DateTime.tryParse(json['smsMatchedAt'] as String? ?? '')?.toUtc(),
+        smsMatched: json['smsMatched'] as bool? ??
+            ((json['source'] as String? ?? 'SMS') == 'SMS' || json['smsMatchedAt'] != null),
+        receiverMatchStatus: json['receiverMatchStatus'] as String?,
+        scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
+        similarPayments: ((json['similarPayments'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PaymentCandidate.fromJson)
+            .toList(growable: false),
+        priorRewardedPayments:
+            ((json['priorRewardedPayments'] as List<dynamic>?) ?? const [])
+                .whereType<Map<String, dynamic>>()
+                .map(PaymentCandidate.fromJson)
+                .toList(growable: false),
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+      );
+}
+
+class PaymentCandidate {
+  const PaymentCandidate({
+    required this.id,
+    required this.businessId,
+    required this.providerId,
+    required this.providerName,
+    required this.amountEtb,
+    required this.transactionAt,
+    required this.receivedAt,
+    required this.status,
+    required this.verificationStatus,
+    required this.source,
+    required this.smsMatched,
+    required this.scanStatus,
+    this.transactionRef,
+    this.customerId,
+    this.customerName,
+  });
+
+  final String id;
+  final String businessId;
+  final String providerId;
+  final String providerName;
+  final String? transactionRef;
+  final String amountEtb;
+  final DateTime transactionAt;
+  final DateTime receivedAt;
+  final String? customerId;
+  final String? customerName;
+  final String status;
+  final String verificationStatus;
+  final String source;
+  final bool smsMatched;
+  final String scanStatus;
+
+  factory PaymentCandidate.fromJson(Map<String, dynamic> json) => PaymentCandidate(
+        id: json['id'] as String,
+        businessId: json['businessId'] as String? ?? '',
+        providerId: json['providerId'] as String? ?? '',
+        providerName: json['providerName'] as String? ?? '',
+        transactionRef: json['transactionRef'] as String?,
+        amountEtb: (json['amountEtb'] ?? '0').toString(),
+        transactionAt: DateTime.tryParse(json['transactionAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        receivedAt: DateTime.tryParse(json['receivedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        customerId: json['customerId'] as String?,
+        customerName: json['customerName'] as String?,
+        status: json['status'] as String? ?? 'PENDING',
+        verificationStatus: json['verificationStatus'] as String? ?? 'UNVERIFIED',
+        source: json['source'] as String? ?? 'SCAN',
+        smsMatched: json['smsMatched'] as bool? ?? false,
+        scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
+      );
+}
+
+class PaymentScanResult {
+  const PaymentScanResult({
+    required this.payment,
+    required this.scanStatus,
+    required this.duplicate,
+    required this.candidates,
+    required this.conflicts,
+  });
+
+  final PaymentItem payment;
+  final String scanStatus;
+  final bool duplicate;
+  final List<PaymentCandidate> candidates;
+  final List<String> conflicts;
+
+  factory PaymentScanResult.fromJson(Map<String, dynamic> json) => PaymentScanResult(
+        payment: PaymentItem.fromJson(json['payment'] as Map<String, dynamic>),
+        scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
+        duplicate: json['duplicate'] as bool? ?? false,
+        candidates: ((json['candidates'] as List<dynamic>?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(PaymentCandidate.fromJson)
+            .toList(growable: false),
+        conflicts: ((json['conflicts'] as List<dynamic>?) ?? const [])
+            .map((e) => e.toString())
+            .toList(growable: false),
+      );
+}
+
+class PaymentReceivingAccount {
+  const PaymentReceivingAccount({
+    required this.id,
+    required this.businessId,
+    required this.providerId,
+    required this.receiverName,
+    required this.accountMasked,
+    required this.active,
+  });
+
+  final String id;
+  final String businessId;
+  final String providerId;
+  final String receiverName;
+  final String accountMasked;
+  final bool active;
+
+  factory PaymentReceivingAccount.fromJson(Map<String, dynamic> json) =>
+      PaymentReceivingAccount(
+        id: json['id'] as String,
+        businessId: json['businessId'] as String? ?? '',
+        providerId: json['providerId'] as String? ?? '',
+        receiverName: json['receiverName'] as String? ?? '',
+        accountMasked: json['accountMasked'] as String? ?? '',
+        active: json['active'] as bool? ?? true,
+      );
+}
+
+class PaymentScanRequest {
+  const PaymentScanRequest({
+    required this.captureType,
+    required this.providerId,
+    required this.amountEtb,
+    required this.transactionAt,
+    required this.idempotencyKey,
+    this.transactionRef,
+    this.payerName,
+    this.payerPhone,
+    this.payerAccountMasked,
+    this.receiverName,
+    this.receiverAccount,
+    this.customerId,
+    this.customerPhone,
+    this.customerCode,
+  });
+
+  /// QR | OCR | MANUAL
+  final String captureType;
+  final String providerId;
+  final String? transactionRef;
+  final String amountEtb;
+  final DateTime transactionAt;
+  final String? payerName;
+  final String? payerPhone;
+  final String? payerAccountMasked;
+  final String? receiverName;
+  final String? receiverAccount;
+  final String? customerId;
+  final String? customerPhone;
+  final String? customerCode;
+  final String idempotencyKey;
+
+  Map<String, dynamic> toJson() => {
+        'captureType': captureType,
+        'providerId': providerId,
+        'amountEtb': amountEtb,
+        'transactionAt': transactionAt.toUtc().toIso8601String(),
+        'idempotencyKey': idempotencyKey,
+        if (transactionRef != null && transactionRef!.trim().isNotEmpty)
+          'transactionRef': transactionRef!.trim(),
+        if (payerName != null && payerName!.trim().isNotEmpty)
+          'payerName': payerName!.trim(),
+        if (payerPhone != null && payerPhone!.trim().isNotEmpty)
+          'payerPhone': payerPhone!.trim(),
+        if (payerAccountMasked != null && payerAccountMasked!.trim().isNotEmpty)
+          'payerAccountMasked': payerAccountMasked!.trim(),
+        if (receiverName != null && receiverName!.trim().isNotEmpty)
+          'receiverName': receiverName!.trim(),
+        if (receiverAccount != null && receiverAccount!.trim().isNotEmpty)
+          'receiverAccount': receiverAccount!.trim(),
+        if (customerId != null && customerId!.isNotEmpty) 'customerId': customerId,
+        if (customerPhone != null && customerPhone!.trim().isNotEmpty)
+          'customerPhone': customerPhone!.trim(),
+        if (customerCode != null && customerCode!.trim().isNotEmpty)
+          'customerCode': customerCode!.trim().toUpperCase(),
+      };
+}
+
+class PaymentIngestResult {
+  const PaymentIngestResult({
+    required this.payment,
+    required this.duplicate,
+    this.rewardCoins,
+    this.rewardError,
+  });
+
+  final PaymentItem payment;
+  final bool duplicate;
+  final int? rewardCoins;
+  final String? rewardError;
+
+  factory PaymentIngestResult.fromJson(Map<String, dynamic> json) => PaymentIngestResult(
+        payment: PaymentItem.fromJson(json['payment'] as Map<String, dynamic>),
+        duplicate: json['duplicate'] as bool? ?? false,
+        rewardCoins: (json['rewardCoins'] as num?)?.toInt(),
+        rewardError: json['rewardError'] as String?,
+      );
+}
+
+class PaymentPage {
+  const PaymentPage({required this.data, this.nextCursor});
+
+  final List<PaymentItem> data;
+  final String? nextCursor;
+}
+
+class PaymentNameMatchSettings {
+  const PaymentNameMatchSettings({required this.maxNameMatchAmountEtb});
+
+  final String maxNameMatchAmountEtb;
+
+  static const defaults = PaymentNameMatchSettings(maxNameMatchAmountEtb: '1000.00');
+
+  factory PaymentNameMatchSettings.fromJson(Map<String, dynamic> json) =>
+      PaymentNameMatchSettings(
+        maxNameMatchAmountEtb: (json['maxNameMatchAmountEtb'] ?? '1000.00').toString(),
+      );
+}
+
+class PaymentPayerAlias {
+  const PaymentPayerAlias({
+    required this.id,
+    required this.businessId,
+    required this.providerId,
+    required this.normalizedName,
+    required this.displayName,
+    required this.status,
+    required this.createdAt,
+    required this.updatedAt,
+    this.customerId,
+    this.customerName,
+    this.customerPhone,
+    this.payerAccountMasked,
+  });
+
+  final String id;
+  final String businessId;
+  final String providerId;
+  final String normalizedName;
+  final String displayName;
+  final String status; // ACTIVE | AMBIGUOUS
+  final String? customerId;
+  final String? customerName;
+  final String? customerPhone;
+  final String? payerAccountMasked;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  bool get isAmbiguous => status == 'AMBIGUOUS';
+
+  factory PaymentPayerAlias.fromJson(Map<String, dynamic> json) => PaymentPayerAlias(
+        id: json['id'] as String,
+        businessId: json['businessId'] as String? ?? '',
+        providerId: json['providerId'] as String? ?? '',
+        normalizedName: json['normalizedName'] as String? ?? '',
+        displayName: json['displayName'] as String? ?? '',
+        status: json['status'] as String? ?? 'ACTIVE',
+        customerId: json['customerId'] as String?,
+        customerName: json['customerName'] as String?,
+        customerPhone: json['customerPhone'] as String?,
+        payerAccountMasked: json['payerAccountMasked'] as String?,
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+      );
+}
+
+class PaymentSummary {
+  const PaymentSummary({
+    required this.todayDetected,
+    required this.todayVerified,
+    required this.pendingReview,
+    required this.unmatched,
+    required this.todayCoinsAwarded,
+    this.lastSyncedAt,
+  });
+
+  final int todayDetected;
+  final int todayVerified;
+  final int pendingReview;
+  final int unmatched;
+  final int todayCoinsAwarded;
+  final DateTime? lastSyncedAt;
+
+  static const empty = PaymentSummary(
+    todayDetected: 0,
+    todayVerified: 0,
+    pendingReview: 0,
+    unmatched: 0,
+    todayCoinsAwarded: 0,
+  );
+
+  factory PaymentSummary.fromJson(Map<String, dynamic> json) => PaymentSummary(
+        todayDetected: (json['todayDetected'] as num?)?.toInt() ?? 0,
+        todayVerified: (json['todayVerified'] as num?)?.toInt() ?? 0,
+        pendingReview: (json['pendingReview'] as num?)?.toInt() ?? 0,
+        unmatched: (json['unmatched'] as num?)?.toInt() ?? 0,
+        todayCoinsAwarded: (json['todayCoinsAwarded'] as num?)?.toInt() ?? 0,
+        lastSyncedAt: DateTime.tryParse(json['lastSyncedAt'] as String? ?? '')?.toUtc(),
+      );
+}
+
+/// Every supported payment provider is enabled by default; owners can turn
+/// individual providers off in Payment settings.
+const defaultPaymentProviderIds = <String>{
+  'telebirr',
+  'ebirr',
+  'cbe',
+  'awash',
+  'dashen',
+  'boa',
+  'wegagen',
+  'zemen',
+  'hibret',
+  'bunna',
+  'berhan',
+  'coop_oromia',
+  'enat',
+  'ahadu',
+  'coopay',
+  'siinqee',
+  'zamzam',
+};
+
+class PaymentProcessingSettings {
+  const PaymentProcessingSettings({
+    this.monitoringEnabled = false,
+    this.autoProcessTrusted = true,
+    this.manualReviewUncertain = true,
+    this.showNotificationPreview = false,
+    this.enabledProviderIds = defaultPaymentProviderIds,
+  });
+
+  final bool monitoringEnabled;
+  final bool autoProcessTrusted;
+  final bool manualReviewUncertain;
+  final bool showNotificationPreview;
+  final Set<String> enabledProviderIds;
+
+  PaymentProcessingSettings copyWith({
+    bool? monitoringEnabled,
+    bool? autoProcessTrusted,
+    bool? manualReviewUncertain,
+    bool? showNotificationPreview,
+    Set<String>? enabledProviderIds,
+  }) =>
+      PaymentProcessingSettings(
+        monitoringEnabled: monitoringEnabled ?? this.monitoringEnabled,
+        autoProcessTrusted: autoProcessTrusted ?? this.autoProcessTrusted,
+        manualReviewUncertain: manualReviewUncertain ?? this.manualReviewUncertain,
+        showNotificationPreview: showNotificationPreview ?? this.showNotificationPreview,
+        enabledProviderIds: enabledProviderIds ?? this.enabledProviderIds,
+      );
+}
+
+class PaymentMonitoringStatus {
+  const PaymentMonitoringStatus({
+    required this.permissionStatus,
+    required this.monitoringEnabled,
+    required this.platformSupported,
+    this.lastDetectionAt,
+    this.lastSyncAt,
+    this.lastError,
+    this.batteryStatus = 'unknown',
+    this.nativeLastSmsAt,
+  });
+
+  final String permissionStatus; // granted | denied | permanentlyDenied | unknown
+  final bool monitoringEnabled;
+  final bool platformSupported;
+  final DateTime? lastDetectionAt;
+  final DateTime? lastSyncAt;
+  final String? lastError;
+  final String batteryStatus; // ignoring | optimized | unknown | unsupported
+  /// Timestamp of the last SMS received by the Android receiver (any sender),
+  /// for diagnosing whether SMS actually reaches the phone.
+  final DateTime? nativeLastSmsAt;
+
+  bool get hasPermission => permissionStatus == 'granted';
+  bool get permissionPermanentlyDenied => permissionStatus == 'permanentlyDenied';
+  bool get batteryOptimized => batteryStatus == 'optimized';
+}

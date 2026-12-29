@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 
-/// Warm navy + gold identity for the mobile app.
+/// WAFA official brand identity (WAFA Green + Jade Mint + Soft Ivory).
+/// Kept as legacy `AppColors` aliases for existing staff/brand widgets.
 abstract final class AppColors {
-  static const navy = Color(0xFF0E2340);
-  static const navySoft = Color(0xFF1D3A5F);
-  static const gold = Color(0xFFE6B450);
-  static const goldSoft = Color(0xFFF7E8C6);
-  static const cream = Color(0xFFFBF6EC);
-  static const ink = Color(0xFF17222F);
-  static const success = Color(0xFF1E7B52);
-  static const danger = Color(0xFFB3362B);
+  static const navy = Color(0xFF0F7B57); // WAFA Green (legacy alias name)
+  static const navySoft = Color(0xFF0B5F43); // Deep Green
+  static const gold = Color(0xFF72E6B5); // Jade Mint signature accent
+  static const goldSoft = Color(0xFFE4F8F0); // soft jade tint
+  static const cream = Color(0xFFF5F5F0); // Soft Ivory
+  static const ink = Color(0xFF10231C); // deep green ink
+  static const success = Color(0xFF16A36A);
+  static const danger = Color(0xFFDC4C64);
 }
 
 ThemeData buildAppTheme() {

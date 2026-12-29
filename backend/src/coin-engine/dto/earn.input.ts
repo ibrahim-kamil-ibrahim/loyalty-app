@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
 import { normalizeEthiopianPhone } from '../../common/phone.js';
 
 /** POST /staff/earn — award coins via client QR token, phone number, or Customer ID. */
@@ -46,4 +46,13 @@ export class EarnInput {
   @IsString()
   @Length(8, 80)
   idempotencyKey!: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Optional link to a scanned/manual payment. Requires explicit owner approval to avoid double-earning.',
+  })
+  @IsOptional()
+  @IsUUID()
+  paymentId?: string;
 }

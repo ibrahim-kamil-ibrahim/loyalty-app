@@ -19,4 +19,12 @@ abstract final class PrefKeys {
   static const namePromptDismissed = 'profile.name_prompt_dismissed';
   static const themeMode = 'app.theme_mode';
   static const appLockBiometric = 'security.app_lock_biometric';
+
+  // Owner app (non-sensitive local preferences and caches only).
+  static const ownerActiveBusinessId = 'owner.active_business';
+  static const ownerPaymentSettings = 'owner.payment_settings';
+  static const ownerPaymentEvents = 'owner.payment_events';
+  static const ownerLastPaymentSync = 'owner.payment_last_sync';
+  static const ownerLastPaymentDetection = 'owner.payment_last_detection';
+  static const ownerPendingPaymentUploads = 'owner.pending_payment_uploads';
 }

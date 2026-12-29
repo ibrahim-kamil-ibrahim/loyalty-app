@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../theme/app_design.dart';
 import '../theme/app_theme.dart';
 
-/// Round "W" brand mark used across the onboarding screens, in the emerald
-/// fintech palette.
+/// Official WAFA brand mark (mint W logo) used across onboarding, login and
+/// headers. Uses the bundled transparent PNG so it reads on both ivory and
+/// midnight-navy surfaces.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 56, this.onDark = false});
 
@@ -13,39 +14,31 @@ class BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       width: size,
       height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          colors: [AppPalette.primaryDark, AppPalette.primary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        border: Border.all(color: AppPalette.accent.withValues(alpha: 0.55), width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: AppPalette.primary.withValues(alpha: 0.30),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
+      child: Center(
+        child: Image.asset(
+          'assets/images/wafa_logo.png',
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          semanticLabel: 'WAFA',
+          errorBuilder: (_, _, _) => Text(
+            'W',
+            style: TextStyle(
+              color: onDark ? Colors.white : AppPalette.primary,
+              fontSize: size * 0.5,
+              fontWeight: FontWeight.w800,
+            ),
           ),
-        ],
-      ),
-      child: Text(
-        'W',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: size * 0.42,
-          fontWeight: FontWeight.w800,
         ),
       ),
     );
   }
 }
 
-/// Navy card with soft gold accents used for hero panels.
+/// Midnight Navy hero card with Jade Mint accents used for hero panels.
 class HeroPanel extends StatelessWidget {
   const HeroPanel({super.key, required this.child, this.padding = const EdgeInsets.all(22)});
 
@@ -58,11 +51,11 @@ class HeroPanel extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
         gradient: const LinearGradient(
-          colors: [AppColors.navy, AppColors.navySoft, Color(0xFF234570)],
+          colors: [AppColors.navy, AppColors.navySoft, Color(0xFF14855F)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.32)),
         boxShadow: [
           BoxShadow(
             color: AppColors.navy.withValues(alpha: 0.26),
@@ -86,7 +79,7 @@ class HeroPanel extends StatelessWidget {
                     shape: BoxShape.circle,
                     gradient: RadialGradient(
                       colors: [
-                        AppColors.gold.withValues(alpha: 0.22),
+                        AppColors.gold.withValues(alpha: 0.26),
                         AppColors.gold.withValues(alpha: 0),
                       ],
                     ),
@@ -102,7 +95,7 @@ class HeroPanel extends StatelessWidget {
   }
 }
 
-/// Small gold coin chip: "120 coins".
+/// Small jade coin chip: "120 coins".
 class CoinPill extends StatelessWidget {
   const CoinPill({super.key, required this.coins, this.label = 'coins'});
 
@@ -116,16 +109,20 @@ class CoinPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.goldSoft,
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.6)),
+        border: Border.all(color: AppColors.gold.withValues(alpha: 0.7)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.monetization_on_rounded, size: 14, color: Color(0xFF8A6200)),
+          const Icon(Icons.monetization_on_rounded, size: 14, color: AppPalette.primary),
           const SizedBox(width: 4),
           Text(
             '$coins $label',
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF6B4C00)),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppPalette.primary,
+            ),
           ),
         ],
       ),
@@ -133,7 +130,7 @@ class CoinPill extends StatelessWidget {
   }
 }
 
-/// Subtle warm background with soft glows (used on onboarding screens).
+/// Subtle Soft Ivory background with soft mint/navy glows.
 class WarmBackground extends StatelessWidget {
   const WarmBackground({super.key, required this.child});
 
@@ -146,7 +143,7 @@ class WarmBackground extends StatelessWidget {
         Positioned(
           top: -140,
           right: -110,
-          child: _Glow(size: 320, color: AppColors.gold.withValues(alpha: 0.28)),
+          child: _Glow(size: 320, color: AppColors.gold.withValues(alpha: 0.30)),
         ),
         Positioned(
           bottom: -180,
@@ -180,7 +177,7 @@ class _Glow extends StatelessWidget {
   }
 }
 
-/// Soft card with the app's standard border/shadow.
+/// Soft white card with the app's standard border/shadow.
 class AppCard extends StatelessWidget {
   const AppCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.onTap});
 
@@ -190,15 +187,23 @@ class AppCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final card = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.navy.withValues(alpha: 0.08)),
+        border: Border.all(
+          color: isDark
+              ? theme.colorScheme.outline.withValues(alpha: 0.7)
+              : AppColors.navy.withValues(alpha: 0.08),
+        ),
         boxShadow: [
           BoxShadow(
-            color: AppColors.navy.withValues(alpha: 0.05),
+            color: (isDark ? Colors.black : AppColors.navy).withValues(
+              alpha: isDark ? 0.22 : 0.05,
+            ),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),

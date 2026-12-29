@@ -114,6 +114,7 @@ enum PaymentStatus {
   PENDING_CUSTOMER_MATCH
   VERIFIED
   REWARDED
+  REVERSED
   FAILED
   DUPLICATE
   IGNORED
@@ -129,12 +130,25 @@ enum PaymentMatchStatus {
   UNMATCHED
   MATCHED
   MANUAL
+  LEARNED_NAME
 }
 
 enum PaymentRewardStatus {
   NOT_AWARDED
   AWARDED
+  REVERSED
   FAILED
+}
+
+enum PaymentPayerAliasStatus {
+  ACTIVE
+  AMBIGUOUS
+}
+
+enum PaymentSource {
+  SMS
+  SCAN
+  MANUAL
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +194,8 @@ model User {
   physicalCards        PhysicalCard[]
   paymentCustomer      PaymentTransaction[] @relation("PaymentCustomer")
   paymentCreator       PaymentTransaction[] @relation("PaymentCreator")
+  scannedPayments      PaymentTransaction[] @relation("PaymentScanner")
+  paymentPayerAliases  PaymentPayerAlias[]
 
   @@index([status, role])
   @@index([claimedAt, createdAt])
@@ -227,6 +243,9 @@ model Business {
   fraudFlags    FraudFlag[]
   physicalCards PhysicalCard[]
   payments      PaymentTransaction[]
+  paymentSettings PaymentSetting?
+  payerAliases  PaymentPayerAlias[]
+  paymentReceivingAccounts PaymentReceivingAccount[]
 
   @@index([ownerId])
   @@index([status])
@@ -331,6 +350,10 @@ model Transaction {
   amountEtb   Decimal?        @map("amount_etb") @db.Decimal(12, 2) // ETB spent; set on EARN only
   coins       Int // signed: EARN > 0, REDEEM/EXPIRE < 0, ADJUST either
   referenceId String?         @map("reference_id") @db.VarChar(80) // polymorphic (e.g. redemption id)
+  // Optional explicit link from a staff EARN to a scanned/manual payment so
+  // the same purchase can never be rewarded twice.
+  linkedPaymentId String?     @map("linked_payment_id") @db.Uuid
+  linkedPayment   PaymentTransaction? @relation("StaffEarnPayment", fields: [linkedPaymentId], references: [id], onDelete: SetNull)
   // Client-supplied retry key. A duplicate submission returns the original
   // row instead of moving coins twice (bad mobile networks retry blindly).
   idempotencyKey String?      @map("idempotency_key") @db.VarChar(80)
@@ -342,6 +365,7 @@ model Transaction {
   @@index([customerId, createdAt])
   @@index([staffId])
   @@index([referenceId])
+  @@index([linkedPaymentId])
   @@map("transactions")
 }
 
@@ -562,6 +586,18 @@ model PaymentTransaction {
   customerName       String?                   @map("customer_name") @db.VarChar(160)
   merchantInfo       String?                   @map("merchant_info") @db.VarChar(200)
   rawSms             String?                   @map("raw_sms") @db.Text
+  // SHA-256 of normalized sender id + normalized SMS body for no-reference
+  // payments. Only the hash is uploaded; raw SMS never leaves the phone.
+  smsFingerprint     String?                   @map("sms_fingerprint") @db.VarChar(64)
+  payerAccountMasked String?                   @map("payer_account_masked") @db.VarChar(32)
+  source             PaymentSource             @default(SMS)
+  scannedById        String?                   @map("scanned_by_user_id") @db.Uuid
+  scannedBy          User?                     @relation("PaymentScanner", fields: [scannedById], references: [id], onDelete: SetNull)
+  scannedAt          DateTime?                 @map("scanned_at")
+  receiverName       String?                   @map("receiver_name") @db.VarChar(160)
+  receiverAccountMasked String?                @map("receiver_account_masked") @db.VarChar(80)
+  smsMatchedAt       DateTime?                 @map("sms_matched_at")
+  staffEarns         Transaction[]             @relation("StaffEarnPayment")
   status             PaymentStatus             @default(PENDING)
   verificationStatus PaymentVerificationStatus @default(UNVERIFIED) @map("verification_status")
   matchStatus        PaymentMatchStatus        @default(UNMATCHED) @map("match_status")
@@ -582,9 +618,64 @@ model PaymentTransaction {
   updatedAt          DateTime                  @updatedAt @map("updated_at")
 
   @@unique([businessId, idempotencyKey])
+  @@unique([businessId, providerId, smsFingerprint], map: "payment_transactions_business_provider_fingerprint_key")
+  // Partial unique index for non-duplicate provider references is created in
+  // migration 20261229030000_add_payment_scan_reconciliation.
+  @@index([scannedById])
+  @@index([businessId, source, scannedAt])
   @@index([businessId, status, createdAt])
   @@index([businessId, providerId, transactionRef])
   @@index([businessId, customerId])
   @@index([businessId, receivedAt])
   @@map("payment_transactions")
+}
+
+// Owner-configurable payment automation settings. Absent row = safe defaults.
+model PaymentSetting {
+  businessId              String   @id @map("business_id") @db.Uuid
+  business                Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  maxNameMatchAmountEtb   Decimal  @default(1000.00) @map("max_name_match_amount_etb") @db.Decimal(12, 2)
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  @@map("payment_settings")
+}
+
+// Learned payer-name aliases for manual verify + match. Ambiguous aliases keep
+// their row with customerId = null so they are never auto-matched again.
+model PaymentPayerAlias {
+  id             String                   @id @default(uuid()) @db.Uuid
+  businessId     String                   @map("business_id") @db.Uuid
+  business       Business                 @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  providerId     String                   @map("provider_id") @db.VarChar(40)
+  normalizedName     String                   @map("normalized_name") @db.VarChar(160)
+  displayName        String                   @map("display_name") @db.VarChar(160)
+  payerAccountMasked String?                  @map("payer_account_masked") @db.VarChar(32)
+  customerId     String?                  @map("customer_id") @db.Uuid
+  customer       User?                    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  status         PaymentPayerAliasStatus   @default(ACTIVE)
+  createdAt      DateTime                 @default(now()) @map("created_at")
+  updatedAt      DateTime                 @updatedAt @map("updated_at")
+
+  @@unique([businessId, providerId, normalizedName], map: "payment_payer_aliases_business_provider_name_key")
+  @@index([businessId, providerId, status], map: "payment_payer_aliases_business_provider_status_idx")
+  @@index([customerId], map: "payment_payer_aliases_customer_id_idx")
+  @@map("payment_payer_aliases")
+}
+
+// Configured business receiving accounts used as a hint when reconciling
+// scanned receipts. Masked/last-4 matches are never sufficient to verify.
+model PaymentReceivingAccount {
+  id                String   @id @default(uuid()) @db.Uuid
+  businessId        String   @map("business_id") @db.Uuid
+  business          Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  providerId        String   @map("provider_id") @db.VarChar(40)
+  receiverName      String   @map("receiver_name") @db.VarChar(160)
+  accountNormalized String   @map("account_normalized") @db.VarChar(160)
+  accountLast4      String   @map("account_last4") @db.VarChar(4)
+  active            Boolean  @default(true)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  @@index([businessId, providerId, active])
+  @@map("payment_receiving_accounts")
 }

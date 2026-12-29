@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/config/app_env.dart';
 import '../../../core/theme/app_design.dart';
 import '../../../core/utils/ledger_format.dart';
+import '../../../core/widgets/brand.dart';
 import '../../../core/widgets/ui_kit.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../auth/application/auth_controller.dart';
@@ -106,11 +107,17 @@ class _HomeHeader extends StatelessWidget {
                 style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 2),
-              Text(
-                l10n.appTitle,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
-                ),
+              Row(
+                children: [
+                  const BrandMark(size: 22),
+                  const SizedBox(width: 5),
+                  Text(
+                    l10n.appTitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -207,13 +214,13 @@ class _TotalHero extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppRadius.xl),
         gradient: const LinearGradient(
-          colors: [AppPalette.primaryDark, AppPalette.primary],
+          colors: [AppPalette.primaryDark, AppPalette.primary, AppPalette.success],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         boxShadow: [
           BoxShadow(
-            color: AppPalette.primary.withValues(alpha: 0.30),
+            color: AppPalette.success.withValues(alpha: 0.30),
             blurRadius: 26,
             offset: const Offset(0, 12),
           ),

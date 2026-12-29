@@ -12,6 +12,27 @@ enum UserRole {
       };
 }
 
+/// Minimal business reference returned by `GET /me` for owners.
+class OwnedBusinessRef {
+  const OwnedBusinessRef({
+    required this.id,
+    required this.name,
+    required this.status,
+  });
+
+  final String id;
+  final String name;
+  final String status;
+
+  factory OwnedBusinessRef.fromJson(Map<String, dynamic> json) => OwnedBusinessRef(
+        id: json['id'] as String,
+        name: json['name'] as String? ?? 'Business',
+        status: json['status'] as String? ?? 'PENDING',
+      );
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'status': status};
+}
+
 class AppUser {
   const AppUser({
     required this.id,
@@ -23,6 +44,8 @@ class AppUser {
     this.fullName,
     this.bio,
     this.avatarUrl,
+    this.ownedBusinesses = const [],
+    this.staffBusinessId,
   });
 
   final String id;
@@ -34,6 +57,8 @@ class AppUser {
   final UserRole role;
   final String status;
   final String language;
+  final List<OwnedBusinessRef> ownedBusinesses;
+  final String? staffBusinessId;
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
         id: json['id'] as String,
@@ -45,6 +70,11 @@ class AppUser {
         role: UserRole.fromApi(json['role'] as String),
         status: json['status'] as String? ?? 'ACTIVE',
         language: json['language'] as String? ?? 'EN',
+        ownedBusinesses: (json['ownedBusinesses'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(OwnedBusinessRef.fromJson)
+            .toList(growable: false),
+        staffBusinessId: json['staffBusinessId'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -57,6 +87,8 @@ class AppUser {
         'role': role.name,
         'status': status,
         'language': language,
+        'ownedBusinesses': ownedBusinesses.map((b) => b.toJson()).toList(),
+        'staffBusinessId': staffBusinessId,
       };
 
   /// Roles round-trip as API enums, so a cached user can be re-read unchanged.
@@ -69,9 +101,17 @@ class AppUser {
       fullName: json['fullName'] as String?,
       bio: json['bio'] as String?,
       avatarUrl: json['avatarUrl'] as String?,
-      role: UserRole.values.firstWhere((role) => role.name == roleName, orElse: () => UserRole.client),
+      role: UserRole.values.firstWhere(
+        (role) => role.name == roleName,
+        orElse: () => UserRole.client,
+      ),
       status: json['status'] as String? ?? 'ACTIVE',
       language: json['language'] as String? ?? 'EN',
+      ownedBusinesses: (json['ownedBusinesses'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(OwnedBusinessRef.fromJson)
+          .toList(growable: false),
+      staffBusinessId: json['staffBusinessId'] as String?,
     );
   }
 }

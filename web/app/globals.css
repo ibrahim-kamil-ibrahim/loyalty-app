@@ -1,11 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f7f4ec;
-  --foreground: #10231b;
-  --brand: #0b5b3f;
-  --brand-soft: #e3ede6;
-  --accent: #e8b23a;
+  /* WAFA Brand */
+  --wafa-primary: #101c2c;
+  --wafa-accent: #72e6b5;
+  --wafa-ivory: #f5f5f0;
+  --wafa-white: #ffffff;
+  --wafa-text-secondary: #64748b;
+  --wafa-deep-blue: #172b43;
+
+  /* UI */
+  --wafa-background: #f5f5f0;
+  --wafa-surface: #ffffff;
+  --wafa-text-primary: #101c2c;
+  --wafa-border: #e2e8f0;
+
+  --background: var(--wafa-background);
+  --foreground: var(--wafa-text-primary);
+  --brand: var(--wafa-primary);
+  --brand-soft: #e4f8f0;
+  --accent: var(--wafa-accent);
 }
 
 @theme inline {
@@ -14,6 +28,10 @@
   --color-brand: var(--brand);
   --color-brand-soft: var(--brand-soft);
   --color-accent: var(--accent);
+  --color-ivory: var(--wafa-ivory);
+  --color-surface: var(--wafa-surface);
+  --color-deep-blue: var(--wafa-deep-blue);
+  --color-slate-gray: var(--wafa-text-secondary);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
     "Noto Sans Ethiopic", "Noto Sans", sans-serif;
 }
@@ -27,5 +45,5 @@ body {
 
 ::selection {
   background: var(--accent);
-  color: #10231b;
+  color: var(--wafa-primary);
 }

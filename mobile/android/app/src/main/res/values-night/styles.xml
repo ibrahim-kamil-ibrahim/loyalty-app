@@ -16,8 +16,8 @@
         <!-- Brand background behind the Flutter UI: also colors the system
              status/navigation strips on devices that are not edge-to-edge,
              so no white system strip ever shows at the bottom. -->
-        <item name="android:windowBackground">#140A26</item>
-        <item name="android:statusBarColor">#140A26</item>
-        <item name="android:navigationBarColor">#140A26</item>
+        <item name="android:windowBackground">@color/wafa_navy</item>
+        <item name="android:statusBarColor">@color/wafa_navy</item>
+        <item name="android:navigationBarColor">@color/wafa_navy</item>
     </style>
 </resources>

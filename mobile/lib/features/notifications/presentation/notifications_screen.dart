@@ -111,7 +111,7 @@ class _NotificationTile extends StatelessWidget {
               size: 20,
               color: item.read
                   ? AppColors.navy.withValues(alpha: 0.5)
-                  : const Color(0xFF8A6200),
+                  : const Color(0xFF0B5F43),
             ),
           ),
           const SizedBox(width: 12),

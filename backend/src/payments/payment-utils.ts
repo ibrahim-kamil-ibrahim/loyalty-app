@@ -6,6 +6,253 @@ import { findPaymentProvider, isTrustedSender } from './payment-providers.js';
 export const PAYMENT_REF_PATTERN = /^[A-Z0-9][A-Z0-9_-]{3,39}$/;
 export const PAYMENT_AMOUNT_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
 export const ETHIOPIAN_MOBILE_PATTERN = /^\+251[79]\d{8}$/;
+export const SMS_FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
+export const DEFAULT_NAME_MATCH_MAX_AMOUNT_ETB = '1000.00';
+
+const CBE_PROVIDER_ID = 'cbe';
+const CBE_OFFICIAL_SENDER_IDS = new Set(['CBE']);
+
+const PAYER_NAME_STOP_WORDS = new Set([
+  'account',
+  'accounts',
+  'atm',
+  'bank',
+  'business',
+  'card',
+  'cbe',
+  'client',
+  'commercial',
+  'company',
+  'customer',
+  'ethiopia',
+  'ethiopian',
+  'merchant',
+  'mobile',
+  'number',
+  'payment',
+  'plc',
+  'receiver',
+  'sc',
+  'sender',
+  'share',
+  'transfer',
+  'unknown',
+  'wallet',
+]);
+
+/** Official CBE SMS sender id only; fuzzy aliases are not enough for auto-match. */
+export function isOfficialCbeSender(senderId: string | null | undefined): boolean {
+  if (typeof senderId !== 'string') return false;
+  return CBE_OFFICIAL_SENDER_IDS.has(senderId.trim().toUpperCase());
+}
+
+/** Lowercase SHA-256 hex from the phone; anything else is rejected. */
+export function normalizeSmsFingerprint(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase();
+  return SMS_FINGERPRINT_PATTERN.test(value) ? value : null;
+}
+
+/**
+ * Normalize a payer name for alias storage and require a real full name.
+ * Rejects single words, generic labels ("account", "customer"), masked account
+ * numbers, digits, URLs and punctuation-only names.
+ */
+export function normalizeFullPayerName(
+  raw: string | null | undefined,
+): { normalized: string; displayName: string } | null {
+  if (typeof raw !== 'string') return null;
+  const displayName = raw.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  if (displayName.length < 3 || displayName.length > 160) return null;
+  if (/[\d*#@_/\\]/.test(displayName)) return null;
+  if (!/^[\p{L}\p{M}][\p{L}\p{M}'’.\- ]*$/u.test(displayName)) return null;
+
+  const tokens = displayName.split(' ').filter(Boolean);
+  if (tokens.length < 2) return null;
+  for (const token of tokens) {
+    if (!/\p{L}/u.test(token)) return null;
+    const bare = token.toLowerCase().replace(/[.'’\-]/g, '');
+    if (!bare || PAYER_NAME_STOP_WORDS.has(bare)) return null;
+  }
+
+  return {
+    normalized: displayName.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim(),
+    displayName,
+  };
+}
+
+/** Normalize a masked account token like "1*******9123"; returns null if not masked. */
+export function normalizePayerAccountMasked(
+  raw: string | null | undefined,
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw
+    .trim()
+    .replace(/[\s-]/g, '')
+    .replace(/[xX]/g, '*');
+  if (!/^[0-9*]{4,32}$/.test(value)) return null;
+  if (!value.includes('*')) return null;
+  const digits = value.replace(/\*/g, '');
+  if (digits.length < 4) return null;
+  return value;
+}
+
+export type PayerAliasResolution =
+  | {
+      id: string;
+      status: 'ACTIVE' | 'AMBIGUOUS';
+      customerId: string | null;
+      customerActive: boolean;
+      walletExists: boolean;
+      payerAccountMasked?: string | null;
+    }
+  | null;
+
+export type PayerJoinedCustomerMatch = {
+  customerId: string;
+  customerActive: boolean;
+  walletExists?: boolean;
+};
+
+export type LearnedNameMatchInput = {
+  providerId: string;
+  senderId: string;
+  transactionRef: string | null;
+  amountEtb: string;
+  maxAmountEtb: string;
+  smsFingerprint: string | null;
+  smsDistinctive: boolean;
+  autoProcess: boolean;
+  payerName: string | null;
+  alias: PayerAliasResolution;
+  /** Every customer who has joined this business and has the same normalized full name. */
+  joinedCustomerMatches?: PayerJoinedCustomerMatch[];
+  /** Masked payer account digits parsed from the SMS, if present. */
+  payerAccountMasked?: string | null;
+};
+
+export type LearnedNameMatchDecision =
+  | {
+      matched: true;
+      aliasId: string | null;
+      customerId: string;
+      normalizedName: string;
+      displayName: string;
+    }
+  | {
+      matched: false;
+      reason: string;
+      normalizedName?: string;
+    };
+
+/**
+ * The single gate for reference-less CBE learned-name matching. Every rule must
+ * pass; any failure returns a clear manual-review reason.
+ */
+export function evaluateLearnedNameMatch(
+  input: LearnedNameMatchInput,
+): LearnedNameMatchDecision {
+  if (input.transactionRef) {
+    return { matched: false, reason: 'HAS_TRANSACTION_REFERENCE' };
+  }
+  if (!input.autoProcess) {
+    return { matched: false, reason: 'AUTO_PROCESS_DISABLED' };
+  }
+  if (input.providerId.trim().toLowerCase() !== CBE_PROVIDER_ID) {
+    return { matched: false, reason: 'MISSING_TRANSACTION_REFERENCE' };
+  }
+  if (!isOfficialCbeSender(input.senderId)) {
+    return { matched: false, reason: 'UNOFFICIAL_CBE_SENDER' };
+  }
+  if (
+    decimalToScaled(input.amountEtb, 2) > decimalToScaled(input.maxAmountEtb, 2)
+  ) {
+    return { matched: false, reason: 'NAME_MATCH_AMOUNT_LIMIT_EXCEEDED' };
+  }
+  if (!input.smsFingerprint) {
+    return { matched: false, reason: 'MISSING_SMS_FINGERPRINT' };
+  }
+  if (!input.smsDistinctive) {
+    return { matched: false, reason: 'SMS_NOT_DISTINCTIVE' };
+  }
+  const payerName = normalizeFullPayerName(input.payerName);
+  if (!payerName) {
+    return { matched: false, reason: 'PAYER_NAME_NOT_FULL' };
+  }
+  if (input.alias?.status === 'AMBIGUOUS' || (input.alias && !input.alias.customerId)) {
+    return {
+      matched: false,
+      reason: 'PAYER_ALIAS_AMBIGUOUS',
+      normalizedName: payerName.normalized,
+    };
+  }
+
+  const payerAccount = normalizePayerAccountMasked(input.payerAccountMasked);
+  const storedAccount = normalizePayerAccountMasked(input.alias?.payerAccountMasked);
+  if (payerAccount && storedAccount && payerAccount !== storedAccount) {
+    return {
+      matched: false,
+      reason: 'PAYER_ACCOUNT_MISMATCH',
+      normalizedName: payerName.normalized,
+    };
+  }
+
+  // Recheck all joined customers at payment time (a new same-name customer may
+  // have joined since the alias was learned) and include the saved alias.
+  const candidates = new Map<string, { active: boolean; walletExists: boolean }>();
+  for (const joined of input.joinedCustomerMatches ?? []) {
+    const current = candidates.get(joined.customerId);
+    candidates.set(joined.customerId, {
+      active: (current?.active ?? true) && joined.customerActive,
+      walletExists: (current?.walletExists ?? false) || (joined.walletExists ?? true),
+    });
+  }
+  if (input.alias?.customerId) {
+    const current = candidates.get(input.alias.customerId);
+    candidates.set(input.alias.customerId, {
+      active: (current?.active ?? true) && input.alias.customerActive,
+      walletExists: (current?.walletExists ?? false) || input.alias.walletExists,
+    });
+  }
+
+  if (candidates.size === 0) {
+    return {
+      matched: false,
+      reason: 'PAYER_ALIAS_NOT_FOUND',
+      normalizedName: payerName.normalized,
+    };
+  }
+  if (candidates.size > 1) {
+    return {
+      matched: false,
+      reason: 'PAYER_ALIAS_AMBIGUOUS',
+      normalizedName: payerName.normalized,
+    };
+  }
+
+  const [customerId, state] = [...candidates.entries()][0];
+  if (!state.active) {
+    return {
+      matched: false,
+      reason: 'PAYER_CUSTOMER_NOT_ACTIVE',
+      normalizedName: payerName.normalized,
+    };
+  }
+  if (!state.walletExists) {
+    return {
+      matched: false,
+      reason: 'PAYER_CUSTOMER_NOT_IN_BUSINESS',
+      normalizedName: payerName.normalized,
+    };
+  }
+  return {
+    matched: true,
+    aliasId: input.alias?.customerId === customerId ? input.alias.id : null,
+    customerId,
+    normalizedName: payerName.normalized,
+    displayName: payerName.displayName,
+  };
+}
 
 /** Uppercase and validate a provider transaction reference. Returns null if invalid. */
 export function normalizeTransactionRef(raw: string | null | undefined): string | null {
@@ -33,6 +280,51 @@ export function normalizeCustomerPhone(raw: string | null | undefined): string |
   return ETHIOPIAN_MOBILE_PATTERN.test(value) ? value : null;
 }
 
+export type NormalizedAccount = {
+  normalized: string;
+  last4: string;
+  masked: string;
+};
+
+/** Normalize a configured or scanned payment account. Never log the result. */
+export function normalizeAccountIdentifier(
+  raw: string | null | undefined,
+): NormalizedAccount | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw
+    .trim()
+    .replace(/[\s-]/g, '')
+    .replace(/[xX]/g, '*');
+  if (!/^[0-9*]{4,64}$/.test(normalized)) return null;
+  const digits = normalized.replace(/\*/g, '');
+  if (digits.length < 4) return null;
+  return {
+    normalized,
+    last4: digits.slice(-4),
+    masked: normalized.includes('*') ? normalized : `****${digits.slice(-4)}`,
+  };
+}
+
+/**
+ * Receiver account comparison is only a hint and never verifies a payment.
+ * Full accounts must match exactly; masked/partial values compare last 4.
+ */
+export function compareReceivingAccount(
+  scannedRaw: string | null | undefined,
+  configuredRaw: string | null | undefined,
+): 'MATCHED_HINT' | 'MISMATCH' | 'MISSING_ACCOUNT' {
+  const scanned = normalizeAccountIdentifier(scannedRaw);
+  const configured = normalizeAccountIdentifier(configuredRaw);
+  if (!scanned) return 'MISSING_ACCOUNT';
+  if (!configured) return 'MISMATCH';
+  const scannedMasked = scanned.normalized.includes('*');
+  const configuredMasked = configured.normalized.includes('*');
+  if (!scannedMasked && !configuredMasked) {
+    return scanned.normalized === configured.normalized ? 'MATCHED_HINT' : 'MISMATCH';
+  }
+  return scanned.last4 === configured.last4 ? 'MATCHED_HINT' : 'MISMATCH';
+}
+
 /**
  * Stable deduplication key. With a trusted provider reference the key is
  * deterministic; without one the caller must supply a per-notification key
@@ -41,10 +333,13 @@ export function normalizeCustomerPhone(raw: string | null | undefined): string |
 export function buildPaymentIdempotencyKey(params: {
   providerId: string;
   transactionRef: string | null;
+  smsFingerprint?: string | null;
   clientKey?: string | null;
 }): string {
   const provider = params.providerId.trim().toLowerCase();
   if (params.transactionRef) return `pay:${provider}:${params.transactionRef}`.slice(0, 140);
+  const fingerprint = normalizeSmsFingerprint(params.smsFingerprint);
+  if (fingerprint) return `pay:${provider}:fp:${fingerprint}`.slice(0, 140);
   const supplied = params.clientKey?.trim();
   if (supplied) return `pay:${provider}:key:${supplied}`.slice(0, 140);
   return `pay:${provider}:noref:${randomUUID()}`.slice(0, 140);

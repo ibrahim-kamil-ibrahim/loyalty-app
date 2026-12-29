@@ -142,6 +142,22 @@ class AppLockController extends Notifier<AppLockState> {
     }
   }
 
+  /// Step-up biometric check for sensitive actions (e.g. confirming a coin
+  /// transfer). Unlike [unlockWithBiometric], this works whenever the device
+  /// has an enrolled biometric — the user does not have to enable app-lock
+  /// biometrics first — and it never changes the app-lock state.
+  Future<bool> authorizeWithBiometric(String reason) async {
+    if (!state.biometricAvailable) return false;
+    try {
+      return await _localAuth.authenticate(
+        localizedReason: reason,
+        biometricOnly: true,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> setPin(String pin) async {
     await _secure.write(key: _pinKey, value: pin);
     state = state.copyWith(hasPin: true, locked: false);

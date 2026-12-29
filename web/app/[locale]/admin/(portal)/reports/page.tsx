@@ -100,7 +100,7 @@ function ReportsPage() {
         <div className="flex flex-col gap-4">
           <section className="rounded-2xl border border-brand/10 bg-white p-5 shadow-sm">
             <h2 className="mb-4 text-sm font-semibold text-foreground/80">
-              {t('issued')} vs {t('redeemed')}
+              {t('issuedVsRedeemed')}
             </h2>
             <BarChart
               groups={data.buckets.map((bucket) => ({

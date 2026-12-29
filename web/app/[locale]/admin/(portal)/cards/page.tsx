@@ -79,6 +79,8 @@ function AdminCardsPage() {
   const generateAction = useAction();
   const editAction = useAction();
   const deleteAction = useAction();
+  const statusLabel = (status: string) =>
+    tCommon.has(`statuses.${status}`) ? tCommon(`statuses.${status}`) : status;
 
   useEffect(() => {
     let active = true;
@@ -284,6 +286,12 @@ function AdminCardsPage() {
   }
 
   const selectedBusiness = businesses.find((b) => b.id === businessId);
+  const cardPrintLabels = {
+    brand: t('cardBrand'),
+    cardId: t('cardIdLabel'),
+    pass: t('cardPassLabel'),
+    scanHint: t('cardScanHint'),
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -307,7 +315,7 @@ function AdminCardsPage() {
                 >
                   {businesses.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.name} ({b.status})
+                      {b.name} ({statusLabel(b.status)})
                     </option>
                   ))}
                 </Select>
@@ -517,7 +525,13 @@ function AdminCardsPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => void openAllCardsPrintWindow(cards)}
+                      onClick={() =>
+                        void openAllCardsPrintWindow(
+                          cards,
+                          t('printDocumentTitle', { count: cards.length }),
+                          cardPrintLabels,
+                        )
+                      }
                     >
                       {t('printAll')}
                     </Button>
@@ -564,16 +578,19 @@ function AdminCardsPage() {
                       frontLabel={t('frontSide')}
                       backLabel={t('backSide')}
                       onPrint={(qrDataUrl) =>
-                        openSingleCardPrintWindow({
-                          businessName: card.businessName,
-                          businessLogoUrl: card.businessLogoUrl ?? selectedBusiness?.logoUrl ?? null,
-                          cardCode: card.cardCode,
-                          qrToken: card.qrToken,
-                          designTemplate: card.designTemplate,
-                          frontImageUrl: card.frontImageUrl,
-                          backImageUrl: card.backImageUrl,
-                          qrDataUrl,
-                        })
+                        openSingleCardPrintWindow(
+                          {
+                            businessName: card.businessName,
+                            businessLogoUrl: card.businessLogoUrl ?? selectedBusiness?.logoUrl ?? null,
+                            cardCode: card.cardCode,
+                            qrToken: card.qrToken,
+                            designTemplate: card.designTemplate,
+                            frontImageUrl: card.frontImageUrl,
+                            backImageUrl: card.backImageUrl,
+                            qrDataUrl,
+                          },
+                          cardPrintLabels,
+                        )
                       }
                     />
                     <div className="flex items-center justify-between px-1 text-xs">

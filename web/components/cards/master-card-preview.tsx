@@ -1,31 +1,29 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import QRCode from 'qrcode';
 import { API_URL } from '@/lib/api/client';
 import type { CardDesignTemplate } from '@/lib/api/cards';
 
 const TEMPLATES: Record<
   CardDesignTemplate,
-  { bg: string; printBg: string; accent: string; label: string }
+  { bg: string; printBg: string; accent: string }
 > = {
   'navy-gold': {
     bg: 'bg-gradient-to-br from-[#101C2C] via-[#172B43] to-[#0B1420]',
     printBg: 'linear-gradient(135deg, #101C2C 0%, #172B43 55%, #0B1420 100%)',
     accent: '#72E6B5',
-    label: 'Midnight Navy & Jade',
   },
   'emerald-gold': {
     bg: 'bg-gradient-to-br from-[#101C2C] via-[#1D4A45] to-[#0A1F1C]',
     printBg: 'linear-gradient(135deg, #101C2C 0%, #1D4A45 55%, #0A1F1C 100%)',
     accent: '#72E6B5',
-    label: 'Emerald & Jade',
   },
   'obsidian-gold': {
     bg: 'bg-gradient-to-br from-[#101C2C] via-[#172B43] to-[#080F18]',
     printBg: 'linear-gradient(135deg, #101C2C 0%, #172B43 55%, #080F18 100%)',
     accent: '#72E6B5',
-    label: 'Obsidian & Jade',
   },
 };
 
@@ -53,9 +51,9 @@ export function MasterCardPreview({
   frontImageUrl,
   backImageUrl,
   onPrint,
-  printLabel = 'Print card',
-  frontLabel = 'Front',
-  backLabel = 'Back',
+  printLabel,
+  frontLabel,
+  backLabel,
 }: {
   businessName: string;
   businessLogoUrl?: string | null;
@@ -69,9 +67,13 @@ export function MasterCardPreview({
   frontLabel?: string;
   backLabel?: string;
 }) {
+  const t = useTranslations('admin.cards');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [side, setSide] = useState<'front' | 'back'>('front');
   const style = TEMPLATES[designTemplate] ?? TEMPLATES['navy-gold'];
+  const printText = printLabel ?? t('printOne');
+  const frontText = frontLabel ?? t('frontSide');
+  const backText = backLabel ?? t('backSide');
   const frontBg = resolveCardImageUrl(frontImageUrl);
   const backBg = resolveCardImageUrl(backImageUrl);
   const logoSrc = resolveCardImageUrl(businessLogoUrl);
@@ -105,7 +107,7 @@ export function MasterCardPreview({
               : 'bg-white text-foreground/60 hover:bg-brand-soft'
           }`}
         >
-          {frontLabel}
+          {frontText}
         </button>
         <button
           type="button"
@@ -116,7 +118,7 @@ export function MasterCardPreview({
               : 'bg-white text-foreground/60 hover:bg-brand-soft'
           }`}
         >
-          {backLabel}
+          {backText}
         </button>
       </div>
 
@@ -138,7 +140,7 @@ export function MasterCardPreview({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[10px] font-semibold tracking-[0.2em] text-amber-300/90 uppercase">
-                  WAFA Member Card
+                  {t('cardBrand')}
                 </p>
                 <h3 className="mt-1 line-clamp-1 text-base font-bold tracking-tight text-white">
                   {businessName}
@@ -160,12 +162,14 @@ export function MasterCardPreview({
 
             <div className="flex items-end justify-between gap-3">
               <div>
-                <p className="text-[10px] tracking-wider text-white/70 uppercase">Card ID</p>
+                <p className="text-[10px] tracking-wider text-white/70 uppercase">
+                  {t('cardIdLabel')}
+                </p>
                 <p className="font-mono text-sm font-bold tracking-widest text-amber-300">
                   {cardCode}
                 </p>
               </div>
-              <p className="text-[10px] font-medium text-white/75">Single-business pass</p>
+              <p className="text-[10px] font-medium text-white/75">{t('cardPassLabel')}</p>
             </div>
           </div>
         </div>
@@ -192,7 +196,7 @@ export function MasterCardPreview({
                 <p className="mt-0.5 font-mono text-xs font-bold tracking-widest text-amber-300">
                   {cardCode}
                 </p>
-                <p className="mt-1 text-[10px] text-white/65">Scan QR at checkout</p>
+                <p className="mt-1 text-[10px] text-white/65">{t('cardScanHint')}</p>
               </div>
               <div className="rounded-xl bg-white p-1.5 shadow-sm">
                 {qrDataUrl ? (
@@ -214,7 +218,7 @@ export function MasterCardPreview({
           disabled={!qrDataUrl}
           className="inline-flex items-center justify-center rounded-xl border border-brand/15 bg-white px-3 py-2 text-xs font-semibold text-brand transition hover:bg-brand-soft disabled:opacity-50"
         >
-          {printLabel}
+          {printText}
         </button>
       ) : null}
     </div>
@@ -231,7 +235,18 @@ type PrintableCard = {
   backImageUrl?: string | null;
 };
 
-function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string {
+export type CardPrintLabels = {
+  brand: string;
+  cardId: string;
+  pass: string;
+  scanHint: string;
+};
+
+function renderPrintablePairHtml(
+  card: PrintableCard,
+  qrDataUrl: string,
+  labels: CardPrintLabels,
+): string {
   const style = TEMPLATES[card.designTemplate] ?? TEMPLATES['navy-gold'];
   const esc = (v: string) =>
     v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -255,17 +270,17 @@ function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string
     <div class="card" style="${frontBgCss}">
       <div class="top">
         <div>
-          <div class="tag" style="color:${style.accent}">WAFA Member Card</div>
+          <div class="tag" style="color:${style.accent}">${esc(labels.brand)}</div>
           <div class="biz">${esc(card.businessName)}</div>
         </div>
         ${logoHtml}
       </div>
       <div class="bottom">
         <div>
-          <div class="label">Card ID</div>
+          <div class="label">${esc(labels.cardId)}</div>
           <div class="code" style="color:${style.accent}">${esc(card.cardCode)}</div>
         </div>
-        <div class="pass">Single-business pass</div>
+        <div class="pass">${esc(labels.pass)}</div>
       </div>
     </div>
   </div>
@@ -276,7 +291,7 @@ function renderPrintablePairHtml(card: PrintableCard, qrDataUrl: string): string
         <div>
           <div class="label">${esc(card.businessName)}</div>
           <div class="code" style="color:${style.accent}">${esc(card.cardCode)}</div>
-          <div class="pass" style="margin-top:2px;">Scan QR at checkout</div>
+          <div class="pass" style="margin-top:2px;">${esc(labels.scanHint)}</div>
         </div>
         <div class="qr"><img src="${qrDataUrl}" alt="${esc(card.cardCode)}" /></div>
       </div>
@@ -328,11 +343,16 @@ function openPrintDocument(title: string, bodyHtml: string) {
 
 export function openSingleCardPrintWindow(
   card: PrintableCard & { qrDataUrl: string },
+  labels: CardPrintLabels,
 ) {
-  openPrintDocument(card.cardCode, renderPrintablePairHtml(card, card.qrDataUrl));
+  openPrintDocument(card.cardCode, renderPrintablePairHtml(card, card.qrDataUrl, labels));
 }
 
-export async function openAllCardsPrintWindow(cards: PrintableCard[]) {
+export async function openAllCardsPrintWindow(
+  cards: PrintableCard[],
+  title: string,
+  labels: CardPrintLabels,
+) {
   if (cards.length === 0) return;
   const pairs = await Promise.all(
     cards.map(async (card) => {
@@ -341,8 +361,8 @@ export async function openAllCardsPrintWindow(cards: PrintableCard[]) {
         margin: 1,
         color: { dark: '#101C2C', light: '#FFFFFF' },
       });
-      return renderPrintablePairHtml(card, qrDataUrl);
+      return renderPrintablePairHtml(card, qrDataUrl, labels);
     }),
   );
-  openPrintDocument(`Cards (${cards.length})`, pairs.join('\n'));
+  openPrintDocument(title, pairs.join('\n'));
 }

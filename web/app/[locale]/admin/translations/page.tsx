@@ -1,12 +1,10 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, type ChangeEvent } from 'react'
 import { useTranslations } from 'next-intl'
-import { useRouter } from '@/i18n/navigation'
 import { Input, Select, Button, Alert, Spinner } from '@/components/admin/ui'
 import { PaginationBar } from '@/components/admin/pagination-bar'
 import { Toast } from '@/components/admin/toast'
-import { type ReactNode } from 'react'
 
 type TranslationRow = {
   key: string
@@ -31,7 +29,6 @@ type TranslationsPageState = {
 
 export default function TranslationsPage() {
   const t = useTranslations('admin.translations')
-  const router = useRouter()
 
   const [state, setState] = useState<TranslationsPageState>({
     rows: [],
@@ -61,7 +58,7 @@ export default function TranslationsPage() {
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}))
-        throw new Error(errData.detail || `HTTP ${response.status}`)
+        throw new Error(errData.detail || t('httpError', { status: response.status }))
       }
 
       const result = await response.json()
@@ -72,13 +69,17 @@ export default function TranslationsPage() {
         total: result.total,
         busy: false,
       }))
-    } catch (e: any) {
-      setState((s) => ({ ...s, error: e.message || 'Failed to load translations', busy: false }))
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : ''
+      setState((s) => ({ ...s, error: message || t('loadError'), busy: false }))
     }
-  }, [state.page, state.pageSize, state.search, state.missingOnly])
+  }, [state.page, state.pageSize, state.search, state.missingOnly, t])
 
   useEffect(() => {
-    fetchRows()
+    const timer = setTimeout(() => {
+      void fetchRows()
+    }, 0)
+    return () => clearTimeout(timer)
   }, [fetchRows])
 
   const handleSave = useCallback(async (key: string, lang: string, newValue: string) => {
@@ -96,10 +97,10 @@ export default function TranslationsPage() {
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}))
-        throw new Error(errData.detail || `HTTP ${response.status}`)
+        throw new Error(errData.detail || t('httpError', { status: response.status }))
       }
 
-      const result = await response.json()
+      await response.json()
       // Update local state
       setState((s) => {
         const newRows = s.rows.map((r) => r.key === key ? { ...r, [lang]: newValue } : r)
@@ -108,9 +109,10 @@ export default function TranslationsPage() {
 
       // Show toast
       Toast({ message: t('saved', { key }), onClose: () => {} })
-    } catch (e: any) {
-      setState((s) => ({ ...s, error: e.message || 'Save failed', busy: false }))
-      Toast({ message: t('saveError', { key, error: e.message }), onClose: () => {} })
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : ''
+      setState((s) => ({ ...s, error: message || t('saveFailed'), busy: false }))
+      Toast({ message: t('saveError', { key, error: message }), onClose: () => {} })
     }
   }, [t])
 
@@ -119,17 +121,6 @@ export default function TranslationsPage() {
     // Show only rows where at least one non-en language is empty/missing
     return row.am === '' || row.om === '' || row.so === ''
   })
-
-  const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setState((s) => ({ ...s, search: e.target.value, page: 1 }))
-    fetchRows()
-  }, [])
-
-  const handleMissingOnlyChange = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => {
-    const checked = (e.target as HTMLSelectElement).value === '1'
-    setState((s) => ({ ...s, missingOnly: checked, page: 1 }))
-    fetchRows()
-  }, [])
 
   // Pagination state
   const start = (state.page - 1) * state.pageSize
@@ -145,7 +136,7 @@ export default function TranslationsPage() {
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Select
           disabled={state.busy}
-          onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
+          onChange={(e: ChangeEvent<HTMLSelectElement>) => {
             const checked = (e.target as HTMLSelectElement).value === '1'
             setState((s) => ({ ...s, missingOnly: checked, page: 1 }))
             fetchRows()
@@ -159,7 +150,7 @@ export default function TranslationsPage() {
         <Input
           placeholder={t('searchPlaceholder')}
           value={state.search}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+          onChange={(e: ChangeEvent<HTMLInputElement>) => {
             setState((s) => ({ ...s, search: e.target.value, page: 1 }))
             fetchRows()
           }}
@@ -194,34 +185,34 @@ export default function TranslationsPage() {
                 <td>
                   <Input
                     value={row.en}
-                    onChange={(e: any) => handleSave(row.key, 'en', e.target.value)}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => handleSave(row.key, 'en', e.target.value)}
                     disabled={state.busy}
                   />
                 </td>
                 <td>
                   <Input
                     value={row.am}
-                    onChange={(e: any) => handleSave(row.key, 'am', e.target.value)}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => handleSave(row.key, 'am', e.target.value)}
                     disabled={state.busy}
                   />
                 </td>
                 <td>
                   <Input
                     value={row.om}
-                    onChange={(e: any) => handleSave(row.key, 'om', e.target.value)}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => handleSave(row.key, 'om', e.target.value)}
                     disabled={state.busy}
                   />
                 </td>
                 <td>
                   <Input
                     value={row.so}
-                    onChange={(e: any) => handleSave(row.key, 'so', e.target.value)}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => handleSave(row.key, 'so', e.target.value)}
                     disabled={state.busy}
                   />
                 </td>
                 <td>
                   {row.source ? (
-                    `Source: ${row.source}`
+                    t('source', { source: row.source })
                   ) : null}
                   <Button
                     size="sm"

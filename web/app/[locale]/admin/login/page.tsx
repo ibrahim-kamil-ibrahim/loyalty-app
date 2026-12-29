@@ -12,6 +12,7 @@ import { Alert, Button, Field, Input, Spinner } from '@/components/admin/ui';
 /** Super Admin sign-in. Non-admin accounts are rejected and signed out. */
 export default function AdminLoginPage() {
   const t = useTranslations('admin.login');
+  const tNav = useTranslations('admin.nav');
   const router = useRouter();
 
   const [email, setEmail] = useState('');
@@ -55,7 +56,7 @@ export default function AdminLoginPage() {
       if (err instanceof ApiError) {
         setError(t('invalid'));
       } else {
-        setError('Cannot reach the API server. Make sure the backend is running.');
+        setError(t('networkError'));
       }
     } finally {
       setBusy(false);
@@ -77,7 +78,7 @@ export default function AdminLoginPage() {
         <Link href="/" className="flex items-center gap-3">
           <WafaLogo width={72} priority />
           <span className="text-sm font-semibold tracking-[0.18em] text-brand uppercase">
-            WAFA Admin
+            {tNav('brand')}
           </span>
         </Link>
         <LocaleSwitcher />
@@ -89,7 +90,7 @@ export default function AdminLoginPage() {
             <div>
               <WafaLogo width={112} className="mb-6" />
               <p className="text-xs font-semibold tracking-[0.2em] text-accent uppercase">
-                Super Admin
+                {tNav('portal')}
               </p>
               <h1 className="mt-4 text-3xl leading-tight font-semibold text-balance">
                 {t('panelTitle')}
@@ -100,7 +101,7 @@ export default function AdminLoginPage() {
             </div>
             <div className="flex items-center gap-2 text-xs text-white/50">
               <span className="size-1.5 rounded-full bg-accent" />
-              WAFA Platform · Addis Ababa
+              {tNav('footer')}
             </div>
           </section>
 

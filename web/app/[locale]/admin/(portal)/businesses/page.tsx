@@ -185,6 +185,11 @@ function BusinessesPage() {
     setSearch(searchDraft.trim());
   }
 
+  function categoryLabel(raw: string | null | undefined): string {
+    const key = normalizeBusinessCategory(raw);
+    return key ? tCommon(`categories.${key}`) : (raw ?? '—');
+  }
+
   const columns: Column<Business>[] = [
     {
       key: 'name',
@@ -206,7 +211,7 @@ function BusinessesPage() {
     {
       key: 'category',
       header: t('category'),
-      render: (business) => business.category ?? '—',
+      render: (business) => categoryLabel(business.category),
       className: 'hidden md:table-cell',
     },
     {
@@ -302,9 +307,9 @@ function BusinessesPage() {
           className="w-44"
         >
           <option value="">{tCommon('all')}</option>
-          <option value="PENDING">PENDING</option>
-          <option value="ACTIVE">ACTIVE</option>
-          <option value="SUSPENDED">SUSPENDED</option>
+          <option value="PENDING">{tCommon('statuses.PENDING')}</option>
+          <option value="ACTIVE">{tCommon('statuses.ACTIVE')}</option>
+          <option value="SUSPENDED">{tCommon('statuses.SUSPENDED')}</option>
         </Select>
       </div>
 
@@ -369,7 +374,7 @@ function BusinessesPage() {
                 {selected.customerIdPrefix ? `${selected.customerIdPrefix}-AA001` : '—'}
               </code>
             </DetailRow>
-            <DetailRow label={t('category')}>{selected.category ?? '—'}</DetailRow>
+            <DetailRow label={t('category')}>{categoryLabel(selected.category)}</DetailRow>
             <DetailRow label={t('city')}>{selected.city ?? '—'}</DetailRow>
             <DetailRow label={t('address')}>{selected.address ?? '—'}</DetailRow>
             <DetailRow label={t('description')}>{selected.description ?? '—'}</DetailRow>
@@ -442,7 +447,7 @@ function BusinessesPage() {
                 </option>
                 {BUSINESS_CATEGORIES.map((category) => (
                   <option key={category.key} value={category.key}>
-                    {category.label}
+                    {tCommon(`categories.${category.key}`)}
                   </option>
                 ))}
               </Select>
@@ -536,7 +541,7 @@ function BusinessesPage() {
                 </option>
                 {BUSINESS_CATEGORIES.map((category) => (
                   <option key={category.key} value={category.key}>
-                    {category.label}
+                    {tCommon(`categories.${category.key}`)}
                   </option>
                 ))}
               </Select>

@@ -229,7 +229,7 @@ Errors use the standard WAFA envelope (`code`, `message`, `requestId`).
    (generic greetings like Customer/Cashier are ignored), and the server still
    requires an exact match to a registered business name.
 3b. Scan/SMS reconciliation cross-checks provider, reference, amount and
-   transaction time (15-minute tolerance; `SCAN_TIME_MISMATCH`) as well as
+   party evidence with no time limit between SMS and scan as well as
    receiver, customer and staff-earn conflicts. Date-only SMS (for example
    ZamZam) send `transactionDate` + `transactionTimeUnknown=true`; the server
    compares the Addis calendar date only and holds for owner review with

@@ -2314,8 +2314,10 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
         customerId: undefined,
       };
 
-      // Order A: scan first, reference-less SMS second.
-      const txnA = new Date(Date.now() - 12 * 60 * 1000);
+      // Order A: scan first, reference-less SMS second. The SMS/receipt
+      // transaction times differ by hours; confirmation is time-unlimited.
+      const txnA = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+      const smsTxnA = new Date(txnA.getTime() + 5 * 60 * 60 * 1000);
       const scanA = await scan(staffToken, {
         ...scanFields,
         transactionRef: 'FT00000TEST',
@@ -2334,7 +2336,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
 
       const smsA = await ownerSms({
         ...smsFields,
-        transactionAt: txnA.toISOString(),
+        transactionAt: smsTxnA.toISOString(),
         smsFingerprint: 'a'.repeat(64),
       });
       expect(accept(smsA.status, [200, 201])).toBe(true);
@@ -2342,7 +2344,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       expect(smsA.body.payment.id).toBe(scanAId);
       expect(smsA.body.payment.source).toBe('SCAN');
       expect(smsA.body.payment.transactionRef).toBe('FT00000TEST');
-      expect(smsA.body.payment.transactionAt).toBe(txnA.toISOString());
+      expect(smsA.body.payment.transactionAt).toBe(smsTxnA.toISOString());
       expect(smsA.body.payment.smsMatched).toBe(true);
       expect(smsA.body.payment.smsMatchedAt).not.toBeNull();
       expect(smsA.body.payment.receiverName).toBe('TEST OWNER');
@@ -2364,8 +2366,10 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       expect(rowsA).toHaveLength(1);
       expect(rowsA[0].id).toBe(scanAId);
 
-      // Order B: reference-less SMS first, matching scan second.
-      const txnB = new Date(Date.now() - 6 * 60 * 1000);
+      // Order B: reference-less SMS first, matching scan second, again with
+      // transaction times hours apart.
+      const txnB = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+      const scanTxnB = new Date(txnB.getTime() + 5 * 60 * 60 * 1000);
       const smsB = await ownerSms({
         ...smsFields,
         transactionAt: txnB.toISOString(),
@@ -2381,7 +2385,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       const scanB = await scan(staffToken, {
         ...scanFields,
         transactionRef: 'FT00000TESTB',
-        transactionAt: txnB.toISOString(),
+        transactionAt: scanTxnB.toISOString(),
       });
       expect(accept(scanB.status, [200, 201])).toBe(true);
       expect(scanB.body.payment.id).toBe(smsBId);
@@ -2409,9 +2413,9 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     }
   });
 
-  it('holds scan/SMS reconciliation when receiver name or transaction time differs', async () => {
+  it('merges scan/SMS regardless of time apart but still holds receiver name mismatches', async () => {
     const timeRef = 'SCANTIMEMISMATCH1';
-    const scanTime = new Date('2026-12-29T09:00:00.000Z');
+    const scanTime = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const createdTime = await scan(staffToken, {
       transactionRef: timeRef,
       amountEtb: '500.00',
@@ -2428,10 +2432,12 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(lateSms.status, [200, 201])).toBe(true);
-    expect(lateSms.body.rewardCoins).toBeNull();
-    expect(lateSms.body.payment.status).toBe('PENDING');
-    expect(lateSms.body.payment.failureReason).toBe('SCAN_TIME_MISMATCH');
-    expect(await walletBalance(customer1Id)).toBe(balanceBefore);
+    expect(lateSms.body.rewardCoins).toBe(5);
+    expect(lateSms.body.payment.status).toBe('REWARDED');
+    expect(lateSms.body.payment.failureReason).toBeNull();
+    expect(lateSms.body.payment.transactionRef).toBe(timeRef);
+    expect(await walletBalance(customer1Id)).toBe(balanceBefore + 5);
+    const balanceAfterReward = await walletBalance(customer1Id);
 
     const receiverRef = 'SCANRECEIVERNAME1';
     const createdReceiver = await scan(staffToken, {
@@ -2451,6 +2457,6 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(wrongReceiverSms.body.rewardCoins).toBeNull();
     expect(wrongReceiverSms.body.payment.status).toBe('PENDING');
     expect(wrongReceiverSms.body.payment.failureReason).toBe('RECEIVER_NAME_MISMATCH');
-    expect(await walletBalance(customer1Id)).toBe(balanceBefore);
+    expect(await walletBalance(customer1Id)).toBe(balanceAfterReward);
   });
 });

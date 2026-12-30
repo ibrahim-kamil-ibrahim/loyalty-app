@@ -1430,7 +1430,6 @@ export class PaymentsService {
         provider.id,
         input,
         amount.amount,
-        transactionAt,
       );
       if (matchedScan) {
         return this.reconcileScannedWithSms(
@@ -3386,15 +3385,14 @@ export class PaymentsService {
 
   /**
    * Conservative match for an SMS with no reference and a scanned receipt that
-   * carries a reference. Requires the same provider/amount, proximity within
-   * the receipt-time tolerance, compatible party accounts and at least one
-   * exact normalized party-name match. Masked digits alone never qualify.
+   * carries a reference. Requires the same provider/amount, compatible party
+   * accounts and at least one exact normalized party-name match. There is no
+   * SMS↔scan time limit; masked digits alone never qualify.
    */
   private paymentsLookLikeSameReferenceLessTransfer(
     a: {
       providerId: string;
       amountEtb: Prisma.Decimal;
-      effectiveTime: Date;
       payerName: string | null;
       payerAccountMasked: string | null;
       receiverName: string | null;
@@ -3404,7 +3402,6 @@ export class PaymentsService {
     b: {
       providerId: string;
       amountEtb: Prisma.Decimal;
-      effectiveTime: Date;
       payerName: string | null;
       payerAccountMasked: string | null;
       receiverName: string | null;
@@ -3414,12 +3411,6 @@ export class PaymentsService {
   ): boolean {
     if (a.providerId !== b.providerId) return false;
     if (!a.amountEtb.equals(b.amountEtb)) return false;
-    if (
-      Math.abs(a.effectiveTime.getTime() - b.effectiveTime.getTime()) >
-      RECEIPT_TIME_TOLERANCE_MS
-    ) {
-      return false;
-    }
     if (a.customerId && b.customerId && a.customerId !== b.customerId) return false;
 
     const aPayer = normalizeReceiverName(a.payerName);
@@ -3461,21 +3452,18 @@ export class PaymentsService {
     providerId: string,
     input: IngestPaymentInput,
     amountEtb: string,
-    transactionAt: Date,
   ): Promise<PaymentRowWithScanner | null> {
-    const from = new Date(transactionAt.getTime() - RECEIPT_TIME_TOLERANCE_MS);
-    const to = new Date(transactionAt.getTime() + RECEIPT_TIME_TOLERANCE_MS);
     const scans = await db.paymentTransaction.findMany({
       where: {
         businessId,
         providerId,
+        amountEtb: new Prisma.Decimal(amountEtb),
         source: { in: ['SCAN', 'MANUAL'] },
         smsMatchedAt: null,
         transactionRef: { not: null },
         status: 'PENDING',
         verificationStatus: 'UNVERIFIED',
         rewardStatus: 'NOT_AWARDED',
-        OR: [{ transactionAt: { gte: from, lte: to } }, { receivedAt: { gte: from, lte: to } }],
       },
       include: {
         customer: { select: { id: true, fullName: true, phone: true } },
@@ -3485,7 +3473,6 @@ export class PaymentsService {
     const smsComparable = {
       providerId,
       amountEtb: new Prisma.Decimal(amountEtb),
-      effectiveTime: transactionAt,
       payerName: input.customerName?.trim() || null,
       payerAccountMasked: normalizePayerAccountMasked(input.payerAccountMasked),
       receiverName: input.receiverName?.trim() || null,
@@ -3499,7 +3486,6 @@ export class PaymentsService {
           {
             providerId: scan.providerId,
             amountEtb: scan.amountEtb,
-            effectiveTime: this.scanEffectivePaymentTime(scan),
             payerName: scan.customerName,
             payerAccountMasked: scan.payerAccountMasked,
             receiverName: scan.receiverName,
@@ -3517,18 +3503,16 @@ export class PaymentsService {
     ctx: ScanContext,
   ): Promise<PaymentRowWithScanner | null> {
     if (!ctx.ref || ctx.conflicts.length > 0) return null;
-    const from = new Date(ctx.transactionAt.getTime() - RECEIPT_TIME_TOLERANCE_MS);
-    const to = new Date(ctx.transactionAt.getTime() + RECEIPT_TIME_TOLERANCE_MS);
     const rows = await tx.paymentTransaction.findMany({
       where: {
         businessId: ctx.businessId,
         providerId: ctx.providerId,
+        amountEtb: new Prisma.Decimal(ctx.amountEtb),
         source: 'SMS',
         transactionRef: null,
         scannedAt: null,
         status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] },
         rewardStatus: 'NOT_AWARDED',
-        transactionAt: { gte: from, lte: to },
       },
       include: {
         customer: { select: { id: true, fullName: true, phone: true } },
@@ -3538,7 +3522,6 @@ export class PaymentsService {
     const scanComparable = {
       providerId: ctx.providerId,
       amountEtb: new Prisma.Decimal(ctx.amountEtb),
-      effectiveTime: ctx.transactionAt,
       payerName: ctx.payerName,
       payerAccountMasked: ctx.payerAccountMasked,
       receiverName: ctx.receiverName,
@@ -3551,7 +3534,6 @@ export class PaymentsService {
         {
           providerId: row.providerId,
           amountEtb: row.amountEtb,
-          effectiveTime: row.transactionAt,
           payerName: row.customerName,
           payerAccountMasked: row.payerAccountMasked,
           receiverName: row.receiverName,
@@ -4195,11 +4177,9 @@ export class PaymentsService {
         conflicts.add('SCAN_DATE_MISMATCH');
       }
       conflicts.add('TIME_UNKNOWN_OWNER_REVIEW');
-    } else if (
-      Math.abs(scan.transactionAt.getTime() - transactionAt.getTime()) > RECEIPT_TIME_TOLERANCE_MS
-    ) {
-      conflicts.add('SCAN_TIME_MISMATCH');
     }
+    // SMS↔scan confirmation is time-unlimited; only provider, amount,
+    // reference, receiver, customer and payment-date validity decide conflicts.
     const receiverStatus =
       typeof scanMeta.receiverMatchStatus === 'string'
         ? scanMeta.receiverMatchStatus

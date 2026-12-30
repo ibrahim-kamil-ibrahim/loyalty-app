@@ -504,6 +504,11 @@ class OwnerApi {
     String? smsFingerprint,
     bool? smsDistinctive,
     String? parserVersion,
+    String? classification,
+    String? parserTemplate,
+    double? parserConfidence,
+    String? parserReason,
+    String? currency,
     bool autoProcess = false,
   }) async {
     final response = await mapDioErrors(
@@ -532,10 +537,37 @@ class OwnerApi {
           'smsFingerprint': ?smsFingerprint,
           'smsDistinctive': ?smsDistinctive,
           'parserVersion': ?parserVersion,
+          'classification': ?classification,
+          'parserTemplate': ?parserTemplate,
+          'parserConfidence': ?parserConfidence,
+          'parserReason': ?parserReason,
+          'currency': ?currency,
         },
       ),
     );
     return PaymentIngestResult.fromJson(response.data!);
+  }
+
+  /// Uploads an unknown/ambiguous SMS into the owner-scoped review queue.
+  /// This never verifies or rewards a payment.
+  Future<void> createSmsReview(
+    String businessId, {
+    required String senderId,
+    required String rawSms,
+    required DateTime receivedAt,
+    String? providerId,
+  }) async {
+    await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/sms-reviews',
+        data: {
+          'senderId': senderId,
+          'rawSms': rawSms,
+          'receivedAt': receivedAt.toUtc().toIso8601String(),
+          'providerId': ?providerId,
+        },
+      ),
+    );
   }
 
   Future<PaymentNameMatchSettings> paymentNameMatchSettings(String businessId) async {
@@ -751,6 +783,37 @@ class OwnerApi {
         '${_base(businessId)}/payments/receiving-accounts/$accountId',
       ),
     );
+  }
+
+  Future<List<SmsReviewItem>> smsReviews(String businessId, {String? status = 'PENDING'}) async {
+    final data = await mapDioErrors(
+      () => _getMap(
+        '${_base(businessId)}/payments/sms-reviews',
+        query: {'status': ?status},
+      ),
+    );
+    return ((data['data'] as List<dynamic>?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(SmsReviewItem.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<SmsReviewItem> resolveSmsReview(
+    String businessId,
+    String reviewId, {
+    required String status,
+    String? note,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.patch<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/sms-reviews/$reviewId',
+        data: {
+          'status': status,
+          if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+        },
+      ),
+    );
+    return SmsReviewItem.fromJson(response.data!);
   }
 }
 

@@ -17,6 +17,27 @@ enum PaymentParseStatus {
 
 enum PaymentDirection { credit, debit }
 
+/// Message-level classification used by provider parsers and the server's
+/// verification/review workflow.
+enum PaymentSmsClassification {
+  incomingPayment('INCOMING_PAYMENT'),
+  outgoingPayment('OUTGOING_PAYMENT'),
+  paymentReversal('PAYMENT_REVERSAL'),
+  paymentFailed('PAYMENT_FAILED'),
+  unknown('UNKNOWN');
+
+  const PaymentSmsClassification(this.apiValue);
+  final String apiValue;
+
+  static PaymentSmsClassification fromApi(String? value) => switch (value) {
+        'INCOMING_PAYMENT' => incomingPayment,
+        'OUTGOING_PAYMENT' => outgoingPayment,
+        'PAYMENT_REVERSAL' => paymentReversal,
+        'PAYMENT_FAILED' => paymentFailed,
+        _ => unknown,
+      };
+}
+
 class PaymentSms {
   const PaymentSms({
     required this.sender,
@@ -52,6 +73,12 @@ class ParsedPayment {
     this.receiverAccount,
     this.senderName,
     this.receiptUrl,
+    this.classification = PaymentSmsClassification.incomingPayment,
+    this.parserTemplate,
+    this.parserConfidence,
+    this.parserReason,
+    this.currency,
+    this.originalSms,
   });
 
   final String providerId;
@@ -82,27 +109,88 @@ class ParsedPayment {
   /// customer identity; the backend only checks it against business names.
   final String? senderName;
   final String? receiptUrl;
+  final PaymentSmsClassification classification;
+  final String? parserTemplate;
+  final double? parserConfidence;
+  final String? parserReason;
+  final String? currency;
+
+  /// Original SMS text when a parser returns it; never persisted in the
+  /// normal parsed-payment outbox (privacy).
+  final String? originalSms;
 
   bool get eligibleForAutoReward =>
-      direction == PaymentDirection.credit && successful && transactionRef != null;
+      direction == PaymentDirection.credit &&
+      successful &&
+      transactionRef != null &&
+      classification == PaymentSmsClassification.incomingPayment;
 }
 
 class PaymentParseResult {
-  const PaymentParseResult._(this.status, {this.payment, this.reason, this.providerId});
+  const PaymentParseResult._(
+    this.status, {
+    this.payment,
+    this.reason,
+    this.providerId,
+    this.classification = PaymentSmsClassification.unknown,
+    this.parserTemplate,
+    this.parserConfidence,
+    this.originalSms,
+  });
 
   PaymentParseResult.parsed(ParsedPayment payment)
-      : this._(PaymentParseStatus.parsed, payment: payment, providerId: payment.providerId);
+      : this._(
+          PaymentParseStatus.parsed,
+          payment: payment,
+          providerId: payment.providerId,
+          classification: payment.classification,
+          parserTemplate: payment.parserTemplate,
+          parserConfidence: payment.parserConfidence,
+          originalSms: payment.originalSms,
+        );
 
-  const PaymentParseResult.ignored(String reason, {String? providerId})
-      : this._(PaymentParseStatus.ignored, reason: reason, providerId: providerId);
+  const PaymentParseResult.ignored(
+    String reason, {
+    String? providerId,
+    PaymentSmsClassification classification = PaymentSmsClassification.unknown,
+    String? parserTemplate,
+    double? parserConfidence,
+    String? originalSms,
+  }) : this._(
+          PaymentParseStatus.ignored,
+          reason: reason,
+          providerId: providerId,
+          classification: classification,
+          parserTemplate: parserTemplate,
+          parserConfidence: parserConfidence,
+          originalSms: originalSms,
+        );
 
-  const PaymentParseResult.unrecognized({String? reason, String? providerId})
-      : this._(PaymentParseStatus.unrecognized, reason: reason, providerId: providerId);
+  const PaymentParseResult.unrecognized({
+    String? reason,
+    String? providerId,
+    PaymentSmsClassification classification = PaymentSmsClassification.unknown,
+    String? parserTemplate,
+    double? parserConfidence,
+    String? originalSms,
+  }) : this._(
+          PaymentParseStatus.unrecognized,
+          reason: reason,
+          providerId: providerId,
+          classification: classification,
+          parserTemplate: parserTemplate,
+          parserConfidence: parserConfidence,
+          originalSms: originalSms,
+        );
 
   final PaymentParseStatus status;
   final ParsedPayment? payment;
   final String? reason;
   final String? providerId;
+  final PaymentSmsClassification classification;
+  final String? parserTemplate;
+  final double? parserConfidence;
+  final String? originalSms;
 }
 
 class PaymentProviderInfo {
@@ -163,6 +251,11 @@ class PaymentItem {
     this.smsMatchedAt,
     this.smsMatched = true,
     this.receiverMatchStatus,
+    this.classification,
+    this.parserTemplate,
+    this.parserConfidence,
+    this.parserReason,
+    this.currency,
     this.scanStatus = 'NEEDS_OWNER_REVIEW',
     this.similarPayments = const [],
     this.priorRewardedPayments = const [],
@@ -203,6 +296,11 @@ class PaymentItem {
   final DateTime? smsMatchedAt;
   final bool smsMatched;
   final String? receiverMatchStatus;
+  final String? classification;
+  final String? parserTemplate;
+  final double? parserConfidence;
+  final String? parserReason;
+  final String? currency;
   final String scanStatus;
   final List<PaymentCandidate> similarPayments;
   final List<PaymentCandidate> priorRewardedPayments;
@@ -257,6 +355,11 @@ class PaymentItem {
         smsMatched: json['smsMatched'] as bool? ??
             ((json['source'] as String? ?? 'SMS') == 'SMS' || json['smsMatchedAt'] != null),
         receiverMatchStatus: json['receiverMatchStatus'] as String?,
+        classification: json['classification'] as String?,
+        parserTemplate: json['parserTemplate'] as String?,
+        parserConfidence: (json['parserConfidence'] as num?)?.toDouble(),
+        parserReason: json['parserReason'] as String?,
+        currency: json['currency'] as String?,
         scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
         similarPayments: ((json['similarPayments'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
@@ -632,6 +735,57 @@ class PaymentProcessingSettings {
         manualReviewUncertain: manualReviewUncertain ?? this.manualReviewUncertain,
         showNotificationPreview: showNotificationPreview ?? this.showNotificationPreview,
         enabledProviderIds: enabledProviderIds ?? this.enabledProviderIds,
+      );
+}
+
+/// Unknown/ambiguous SMS held in the server-side owner review queue.
+class SmsReviewItem {
+  const SmsReviewItem({
+    required this.id,
+    required this.businessId,
+    required this.senderId,
+    required this.rawSms,
+    required this.receivedAt,
+    required this.classification,
+    required this.status,
+    required this.createdAt,
+    this.providerId,
+    this.reason,
+    this.matchedTemplate,
+    this.parserConfidence,
+    this.resolutionNote,
+  });
+
+  final String id;
+  final String businessId;
+  final String? providerId;
+  final String senderId;
+  final String rawSms;
+  final DateTime receivedAt;
+  final String classification;
+  final String? reason;
+  final String? matchedTemplate;
+  final double? parserConfidence;
+  final String status;
+  final String? resolutionNote;
+  final DateTime createdAt;
+
+  factory SmsReviewItem.fromJson(Map<String, dynamic> json) => SmsReviewItem(
+        id: json['id'] as String,
+        businessId: json['businessId'] as String,
+        providerId: json['providerId'] as String?,
+        senderId: json['senderId'] as String? ?? '',
+        rawSms: json['rawSms'] as String? ?? '',
+        receivedAt: DateTime.tryParse(json['receivedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+        classification: json['classification'] as String? ?? 'UNKNOWN',
+        reason: json['reason'] as String?,
+        matchedTemplate: json['matchedTemplate'] as String?,
+        parserConfidence: (json['parserConfidence'] as num?)?.toDouble(),
+        status: json['status'] as String? ?? 'PENDING',
+        resolutionNote: json['resolutionNote'] as String?,
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
       );
 }
 

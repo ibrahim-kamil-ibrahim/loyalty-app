@@ -6,6 +6,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
@@ -197,6 +198,105 @@ export class IngestPaymentInput {
   @IsString()
   @MaxLength(40)
   parserVersion?: string;
+
+  @ApiPropertyOptional({
+    enum: ['INCOMING_PAYMENT', 'OUTGOING_PAYMENT', 'PAYMENT_REVERSAL', 'PAYMENT_FAILED', 'UNKNOWN'],
+    description: 'Client parser classification; only INCOMING_PAYMENT may enter the reward workflow.',
+  })
+  @IsOptional()
+  @IsIn(['INCOMING_PAYMENT', 'OUTGOING_PAYMENT', 'PAYMENT_REVERSAL', 'PAYMENT_FAILED', 'UNKNOWN'])
+  classification?:
+    | 'INCOMING_PAYMENT'
+    | 'OUTGOING_PAYMENT'
+    | 'PAYMENT_REVERSAL'
+    | 'PAYMENT_FAILED'
+    | 'UNKNOWN';
+
+  @ApiPropertyOptional({ example: 'ebirr-kaafi-ref-confirmed-v1' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  parserTemplate?: string;
+
+  @ApiPropertyOptional({ example: 0.99, minimum: 0, maximum: 1 })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(1)
+  parserConfidence?: number;
+
+  @ApiPropertyOptional({ example: 'MISSING_DATE' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  parserReason?: string;
+
+  @ApiPropertyOptional({ example: 'ETB' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8)
+  currency?: string;
+}
+
+/** POST /businesses/:businessId/payments/sms-reviews */
+export class CreateSmsReviewInput {
+  @ApiProperty({ example: 'EBIRR' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  senderId!: string;
+
+  @ApiProperty({ description: 'Original SMS body held for owner review (max 2000 chars).' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
+  rawSms!: string;
+
+  @ApiPropertyOptional({ example: '2026-12-30T15:14:35.000Z' })
+  @IsOptional()
+  @IsDateString()
+  receivedAt?: string;
+
+  @ApiPropertyOptional({ example: 'ebirr' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  providerId?: string;
+}
+
+export class ResolveSmsReviewInput {
+  @ApiProperty({ enum: ['REVIEWED', 'IGNORED'] })
+  @IsIn(['REVIEWED', 'IGNORED'])
+  status!: 'REVIEWED' | 'IGNORED';
+
+  @ApiPropertyOptional({ example: 'Owner reviewed and logged manually.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
+}
+
+export class SmsReviewResponse {
+  @ApiProperty() id!: string;
+  @ApiProperty() businessId!: string;
+  @ApiPropertyOptional({ nullable: true }) providerId!: string | null;
+  @ApiProperty() senderId!: string;
+  @ApiProperty() rawSms!: string;
+  @ApiProperty() receivedAt!: string;
+  @ApiProperty() classification!: string;
+  @ApiPropertyOptional({ nullable: true }) reason!: string | null;
+  @ApiPropertyOptional({ nullable: true }) matchedTemplate!: string | null;
+  @ApiPropertyOptional({ nullable: true }) parserConfidence!: number | null;
+  @ApiProperty() status!: string;
+  @ApiPropertyOptional({ nullable: true }) resolutionNote!: string | null;
+  @ApiPropertyOptional({ nullable: true }) reviewedById!: string | null;
+  @ApiProperty() createdAt!: string;
+  @ApiProperty() updatedAt!: string;
+}
+
+export class SmsReviewListResponse {
+  @ApiProperty({ type: [SmsReviewResponse] })
+  data!: SmsReviewResponse[];
 }
 
 /** POST /businesses/:businessId/payments/scan */
@@ -570,6 +670,11 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) smsMatchedAt!: string | null;
   @ApiProperty() smsMatched!: boolean;
   @ApiPropertyOptional({ nullable: true }) receiverMatchStatus!: string | null;
+  @ApiPropertyOptional({ nullable: true }) classification!: string | null;
+  @ApiPropertyOptional({ nullable: true }) parserTemplate!: string | null;
+  @ApiPropertyOptional({ nullable: true }) parserConfidence!: number | null;
+  @ApiPropertyOptional({ nullable: true }) parserReason!: string | null;
+  @ApiPropertyOptional({ nullable: true }) currency!: string | null;
   @ApiProperty() scanStatus!: string;
   @ApiPropertyOptional({ type: [PaymentCandidateResponse] })
   similarPayments?: PaymentCandidateResponse[];

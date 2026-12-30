@@ -112,6 +112,11 @@ class PendingPaymentUpload {
     this.receiverAccount,
     this.senderName,
     this.receiptUrl,
+    this.parserTemplate,
+    this.parserConfidence,
+    this.parserReason,
+    this.classification,
+    this.currency,
     this.merchantInfo,
     this.clientKey,
     this.smsFingerprint,
@@ -138,6 +143,11 @@ class PendingPaymentUpload {
   final String? receiverAccount;
   final String? senderName;
   final String? receiptUrl;
+  final String? parserTemplate;
+  final double? parserConfidence;
+  final String? parserReason;
+  final String? classification;
+  final String? currency;
   final String? merchantInfo;
   final String? clientKey;
 
@@ -170,6 +180,11 @@ class PendingPaymentUpload {
         receiverAccount: receiverAccount,
         senderName: senderName,
         receiptUrl: receiptUrl,
+        parserTemplate: parserTemplate,
+        parserConfidence: parserConfidence,
+        parserReason: parserReason,
+        classification: classification,
+        currency: currency,
         merchantInfo: merchantInfo,
         clientKey: clientKey,
         smsFingerprint: smsFingerprint,
@@ -197,6 +212,11 @@ class PendingPaymentUpload {
         'receiverAccount': receiverAccount,
         'senderName': senderName,
         'receiptUrl': receiptUrl,
+        'parserTemplate': parserTemplate,
+        'parserConfidence': parserConfidence,
+        'parserReason': parserReason,
+        'classification': classification,
+        'currency': currency,
         'merchantInfo': merchantInfo,
         'clientKey': clientKey,
         'smsFingerprint': smsFingerprint,
@@ -226,6 +246,11 @@ class PendingPaymentUpload {
         receiverAccount: json['receiverAccount'] as String?,
         senderName: json['senderName'] as String?,
         receiptUrl: json['receiptUrl'] as String?,
+        parserTemplate: json['parserTemplate'] as String?,
+        parserConfidence: (json['parserConfidence'] as num?)?.toDouble(),
+        parserReason: json['parserReason'] as String?,
+        classification: json['classification'] as String?,
+        currency: json['currency'] as String?,
         merchantInfo: json['merchantInfo'] as String?,
         clientKey: json['clientKey'] as String?,
         smsFingerprint: json['smsFingerprint'] as String?,
@@ -628,6 +653,23 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
         }
         if (result.status == PaymentParseStatus.unrecognized) {
           final preview = message.body.trim();
+          final rawSms = message.body.length > 2000
+              ? message.body.substring(0, 2000)
+              : message.body;
+          if (rawSms.trim().isNotEmpty) {
+            try {
+              await ref.read(ownerApiProvider).createSmsReview(
+                    businessId,
+                    senderId: message.sender,
+                    rawSms: rawSms,
+                    receivedAt: message.receivedAt,
+                    providerId: result.providerId,
+                  );
+            } catch (_) {
+              // The local detection event remains visible when the server
+              // review queue is temporarily unreachable.
+            }
+          }
           await _appendEvent(OwnerPaymentEvent(
             at: now,
             kind: 'unrecognized',
@@ -676,6 +718,11 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
           receiverAccount: payment.receiverAccount,
           senderName: payment.senderName,
           receiptUrl: payment.receiptUrl,
+          parserTemplate: payment.parserTemplate,
+          parserConfidence: payment.parserConfidence,
+          parserReason: payment.parserReason,
+          classification: payment.classification.apiValue,
+          currency: payment.currency ?? 'ETB',
           merchantInfo: payment.merchantInfo,
           clientKey: clientKey,
           smsFingerprint: smsFingerprint,
@@ -746,6 +793,11 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
             smsFingerprint: item.smsFingerprint,
             smsDistinctive: item.smsFingerprint != null ? item.smsDistinctive : null,
             parserVersion: item.parserVersion,
+            classification: item.classification,
+            parserTemplate: item.parserTemplate,
+            parserConfidence: item.parserConfidence,
+            parserReason: item.parserReason,
+            currency: item.currency,
             autoProcess: settings.autoProcessTrusted,
           );
           pending.removeAt(index);

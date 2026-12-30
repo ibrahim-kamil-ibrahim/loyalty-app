@@ -294,6 +294,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
           accountLast4: '0000',
           active: true,
         },
+        {
+          businessId,
+          providerId: 'ebirr',
+          receiverName: 'Payment Hotel',
+          accountNormalized: '1000123456789',
+          accountLast4: '6789',
+          active: true,
+        },
       ],
     });
 
@@ -1566,6 +1574,339 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       expect(response.body.payment.failureReason).toBe(item.code);
       expect(response.body.rewardCoins).toBeNull();
     }
+  });
+
+  it('stores EBirr parser classification/template/confidence and keeps missing receiver evidence pending', async () => {
+    const ref = '803054471133';
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: '-EBIRR-KAAFI-',
+          transactionRef: ref,
+          amountEtb: '5',
+          transactionAt: '2026-12-30T15:14:35.000Z',
+          customerPhone: '+251980030903',
+          customerName: 'Ibrahim kamil Ibrahim',
+          receiverName: undefined,
+          receiverAccount: undefined,
+          receiptUrl: undefined,
+          direction: 'CREDIT',
+          statusHint: 'SUCCESS',
+          classification: 'INCOMING_PAYMENT',
+          parserTemplate: 'ebirr-kaafi-ref-confirmed-v1',
+          parserConfidence: 0.99,
+          currency: 'ETB',
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(created.body.payment).toMatchObject({
+      providerId: 'ebirr',
+      transactionRef: ref,
+      customerName: 'Ibrahim kamil Ibrahim',
+      customerPhone: '+251980030903',
+      receiverName: null,
+      receiverAccountMasked: null,
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'RECEIVER_NOT_IDENTIFIED',
+      classification: 'INCOMING_PAYMENT',
+      parserTemplate: 'ebirr-kaafi-ref-confirmed-v1',
+      parserConfidence: 0.99,
+      currency: 'ETB',
+    });
+    expect(created.body.rewardCoins).toBeNull();
+
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: created.body.payment.id },
+    });
+    const meta = row.metadata as Record<string, unknown>;
+    expect(meta.classification).toBe('INCOMING_PAYMENT');
+    expect(meta.parserTemplate).toBe('ebirr-kaafi-ref-confirmed-v1');
+    expect(meta.parserConfidence).toBe(0.99);
+    expect(meta.currency).toBe('ETB');
+
+    // Outgoing/failed/reversal classifications never enter the reward flow.
+    const rejected = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: 'EBIRR',
+          transactionRef: 'EBOUTGOING01',
+          classification: 'OUTGOING_PAYMENT',
+          direction: 'CREDIT',
+          statusHint: 'SUCCESS',
+        }),
+      )
+      .expect(422);
+    expect(rejected.body.code).toBe('SMS_NOT_INCOMING_PAYMENT');
+
+    // Low parser confidence is held for owner review even when reference
+    // and receiver evidence otherwise look valid.
+    const lowConfidence = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: 'EBIRR',
+          transactionRef: 'EBLOWCONF0001',
+          classification: 'INCOMING_PAYMENT',
+          parserTemplate: 'ebirr-generic-incoming-v1',
+          parserConfidence: 0.4,
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(lowConfidence.body.payment.status).toBe('PENDING');
+    expect(lowConfidence.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(lowConfidence.body.payment.failureReason).toBe('LOW_PARSER_CONFIDENCE');
+    expect(lowConfidence.body.rewardCoins).toBeNull();
+  });
+
+  it('verifies EBirr payments only when receiver evidence matches the registered receiving account', async () => {
+    const verified = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: 'EBIRR',
+          transactionRef: '803054471150',
+          amountEtb: '5.00',
+          transactionAt: '2026-12-30T15:14:35.000Z',
+          customerPhone: '+251980030903',
+          customerName: 'Ibrahim Kamil',
+          receiverName: 'Payment Hotel',
+          receiverAccount: '1000123456789',
+          direction: 'CREDIT',
+          statusHint: 'SUCCESS',
+          classification: 'INCOMING_PAYMENT',
+          parserTemplate: 'ebirr-credited-account-v1',
+          parserConfidence: 0.95,
+          currency: 'ETB',
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(verified.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(verified.body.payment.receiverMatchStatus).toBe('VERIFIED');
+    expect(verified.body.payment.failureReason).toBeNull();
+
+    const duplicate = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: 'EBIRR',
+          transactionRef: '803054471150',
+          amountEtb: '5.00',
+          transactionAt: '2026-12-30T15:14:35.000Z',
+          customerPhone: '+251980030903',
+          customerName: 'Ibrahim Kamil',
+          receiverName: 'Payment Hotel',
+          receiverAccount: '1000123456789',
+          direction: 'CREDIT',
+          statusHint: 'SUCCESS',
+          classification: 'INCOMING_PAYMENT',
+          parserTemplate: 'ebirr-credited-account-v1',
+          parserConfidence: 0.95,
+          currency: 'ETB',
+          autoProcess: true,
+        }),
+      );
+    expect([200, 201]).toContain(duplicate.status);
+    expect(duplicate.body.duplicate).toBe(true);
+
+    const mismatched = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          providerId: 'ebirr',
+          senderId: 'EBIRR',
+          transactionRef: '803054471151',
+          amountEtb: '5.00',
+          transactionAt: '2026-12-30T15:14:35.000Z',
+          customerPhone: '+251980030903',
+          customerName: 'Ibrahim Kamil',
+          receiverName: 'Someone Else',
+          receiverAccount: '9999999999999',
+          direction: 'CREDIT',
+          statusHint: 'SUCCESS',
+          classification: 'INCOMING_PAYMENT',
+          parserTemplate: 'ebirr-credited-account-v1',
+          parserConfidence: 0.95,
+          currency: 'ETB',
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(mismatched.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(mismatched.body.payment.failureReason).toBe('RECEIVER_ACCOUNT_MISMATCH');
+    expect(mismatched.body.rewardCoins).toBeNull();
+  });
+
+  it('parses the real EBirr KAAFI SMS through legacy /sms/ingest', async () => {
+    const response = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(ownerToken))
+      .send({
+        businessId,
+        sender: '-EBIRR-KAAFI-',
+        body:
+          '[–EBIRR-KAAFI–] Ref:803054471140\n' +
+          'Confirmed. ETB5 Received from Ibrahim kamil Ibrahim (980030903), Date: 30/12/26 18:14:35',
+        receivedAt: '2026-12-30T15:14:35.000Z',
+      })
+      .expect(200);
+    expect(response.body.payment).toMatchObject({
+      providerId: 'ebirr',
+      transactionRef: '803054471140',
+      customerName: 'Ibrahim kamil Ibrahim',
+      customerPhone: '+251980030903',
+      classification: 'INCOMING_PAYMENT',
+      parserTemplate: 'ebirr-kaafi-ref-confirmed-v1',
+      currency: 'ETB',
+      hasRawSms: true,
+    });
+    expect(new Date(response.body.payment.transactionAt).toISOString()).toBe(
+      '2026-12-30T15:14:35.000Z',
+    );
+    expect(Number(response.body.payment.amountEtb)).toBe(5);
+
+    const withReceiver = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(ownerToken))
+      .send({
+        businessId,
+        sender: 'EBIRR',
+        body:
+          'EBIRR: ETB 12.50 credited to Payment Hotel account 1000123456789 ' +
+          'from Ibrahim Kamil (980030903) on 30/12/26 18:14:35 Ref: 803054471141',
+        receivedAt: '2026-12-30T15:14:35.000Z',
+      })
+      .expect(200);
+    expect(withReceiver.body.payment).toMatchObject({
+      providerId: 'ebirr',
+      transactionRef: '803054471141',
+      receiverName: 'Payment Hotel',
+      receiverAccountMasked: '****6789',
+      receiverMatchStatus: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      classification: 'INCOMING_PAYMENT',
+      parserTemplate: 'ebirr-credited-account-v1',
+      currency: 'ETB',
+    });
+    expect(withReceiver.body.payment.failureReason).toBeNull();
+
+    const missingDate = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(ownerToken))
+      .send({
+        businessId,
+        sender: 'EBIRR',
+        body:
+          'EBIRR: ETB 7.00 credited to Payment Hotel account 1000123456789 ' +
+          'from Ibrahim Kamil (980030903) Ref: 803054471142',
+        receivedAt: '2026-12-30T15:14:35.000Z',
+      })
+      .expect(200);
+    expect(missingDate.body.payment).toMatchObject({
+      providerId: 'ebirr',
+      transactionRef: '803054471142',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'MISSING_DATE',
+      parserReason: 'MISSING_DATE',
+    });
+    expect(missingDate.body.rewardCoins).toBeNull();
+  });
+
+  it('queues unknown EBirr SMS for owner review without creating a payment or reward', async () => {
+    const before = await prisma.paymentTransaction.count({ where: { businessId } });
+    const queued = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/sms-reviews`)
+      .set(as(ownerToken))
+      .send({
+        senderId: 'EBIRR',
+        rawSms: 'EBIRR: Your EBirr balance is ETB 500.00. Visit our app for offers.',
+        receivedAt: '2026-12-30T15:20:00.000Z',
+      });
+    expect([200, 201]).toContain(queued.status);
+    expect(queued.body).toMatchObject({
+      providerId: 'ebirr',
+      classification: 'UNKNOWN',
+      matchedTemplate: 'ebirr-unknown-v1',
+      status: 'PENDING',
+      rawSms: 'EBIRR: Your EBirr balance is ETB 500.00. Visit our app for offers.',
+    });
+    expect(queued.body.parserConfidence).toBe(0);
+
+    const duplicate = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/sms-reviews`)
+      .set(as(ownerToken))
+      .send({
+        senderId: 'EBIRR',
+        rawSms: 'EBIRR: Your EBirr balance is ETB 500.00. Visit our app for offers.',
+        receivedAt: '2026-12-30T15:20:00.000Z',
+      });
+    expect([200, 201]).toContain(duplicate.status);
+    expect(duplicate.body.id).toBe(queued.body.id);
+
+    const list = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/sms-reviews?status=PENDING`)
+      .set(as(ownerToken))
+      .expect(200);
+    expect(list.body.data.some((row: { id: string }) => row.id === queued.body.id)).toBe(true);
+
+    const resolved = await api()
+      .patch(`/api/v1/businesses/${businessId}/payments/sms-reviews/${queued.body.id}`)
+      .set(as(ownerToken))
+      .send({ status: 'REVIEWED', note: 'Checked; not a payment.' })
+      .expect(200);
+    expect(resolved.body).toMatchObject({
+      status: 'REVIEWED',
+      resolutionNote: 'Checked; not a payment.',
+    });
+
+    await api()
+      .get(`/api/v1/businesses/${businessId}/payments/sms-reviews`)
+      .set(as(otherOwnerToken))
+      .expect(403);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.sms_review_resolved', entityId: queued.body.id },
+    });
+    expect(audit).not.toBeNull();
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before);
+
+    // Legacy ingest of an unknown EBirr message queues it and is rejected.
+    const legacyUnknown = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(ownerToken))
+      .send({
+        businessId,
+        sender: 'EBIRR',
+        body: 'EBIRR: Welcome to EBirr. Download our app today.',
+        receivedAt: '2026-12-30T15:21:00.000Z',
+      })
+      .expect(422);
+    expect(legacyUnknown.body.code).toBe('SMS_NOT_INCOMING_PAYMENT');
+    const queuedList = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/sms-reviews`)
+      .set(as(ownerToken))
+      .expect(200);
+    expect(
+      queuedList.body.data.some(
+        (row: { rawSms: string }) => row.rawSms === 'EBIRR: Welcome to EBirr. Download our app today.',
+      ),
+    ).toBe(true);
   });
 
   it('rewards only once when two requests submit the same receipt payment concurrently', async () => {

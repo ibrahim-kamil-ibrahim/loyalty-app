@@ -196,6 +196,8 @@ model User {
   paymentCreator       PaymentTransaction[] @relation("PaymentCreator")
   scannedPayments      PaymentTransaction[] @relation("PaymentScanner")
   paymentPayerAliases  PaymentPayerAlias[]
+  paymentSmsReviewsCreated  PaymentSmsReview[] @relation("PaymentSmsReviewCreator")
+  paymentSmsReviewsReviewed PaymentSmsReview[] @relation("PaymentSmsReviewer")
   incomeExpenseAccounts IncomeExpenseAccount[] @relation("IncomeExpenseOwner")
 
   @@index([status, role])
@@ -247,6 +249,7 @@ model Business {
   paymentSettings PaymentSetting?
   payerAliases  PaymentPayerAlias[]
   paymentReceivingAccounts PaymentReceivingAccount[]
+  paymentSmsReviews PaymentSmsReview[]
   incomeExpenseAccounts IncomeExpenseAccount[]
 
   @@index([ownerId])
@@ -683,6 +686,35 @@ model PaymentReceivingAccount {
 }
 
 // ---------------------------------------------------------------------------
+// Unknown / ambiguous inbound payment SMS held for owner review. Raw SMS is
+// stored only for this explicit review queue (never for normal parsed SMS).
+model PaymentSmsReview {
+  id              String   @id @default(uuid()) @db.Uuid
+  businessId      String   @map("business_id") @db.Uuid
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  providerId      String?  @map("provider_id") @db.VarChar(40)
+  senderId        String   @map("sender_id") @db.VarChar(80)
+  rawSms          String   @map("raw_sms") @db.Text
+  smsHash         String   @map("sms_hash") @db.VarChar(64)
+  receivedAt      DateTime @map("received_at")
+  classification  String   @default("UNKNOWN") @db.VarChar(30)
+  reason          String?  @db.VarChar(120)
+  matchedTemplate String?  @map("matched_template") @db.VarChar(80)
+  parserConfidence Float?  @map("parser_confidence")
+  status          String   @default("PENDING") @db.VarChar(20)
+  resolutionNote  String?  @map("resolution_note") @db.VarChar(300)
+  reviewedById    String?  @map("reviewed_by_id") @db.Uuid
+  reviewedBy      User?    @relation("PaymentSmsReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdById     String?  @map("created_by_id") @db.Uuid
+  createdBy       User?    @relation("PaymentSmsReviewCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@unique([businessId, smsHash], map: "payment_sms_reviews_business_sms_hash_key")
+  @@index([businessId, status, receivedAt], map: "payment_sms_reviews_business_status_received_idx")
+  @@map("payment_sms_reviews")
+}
+
 // Owner-only income/expense manager. Separate from the coin ledger: nothing
 // here writes transactions/coin_wallets or affects coin balances.
 // ---------------------------------------------------------------------------

@@ -304,3 +304,10 @@ final ownerReceivingAccountsProvider = FutureProvider.autoDispose
   ref.watch(ownerRefreshProvider);
   return ref.read(ownerApiProvider).receivingAccounts(businessId);
 });
+
+final ownerSmsReviewsProvider = FutureProvider.autoDispose
+    .family<List<SmsReviewItem>, String>((ref, businessId) async {
+  ref.watch(ownerPaymentsRefreshProvider);
+  ref.watch(ownerRefreshProvider);
+  return ref.read(ownerApiProvider).smsReviews(businessId, status: 'PENDING');
+});

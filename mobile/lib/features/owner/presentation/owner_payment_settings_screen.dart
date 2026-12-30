@@ -439,6 +439,9 @@ class OwnerPaymentSettingsScreen extends ConsumerWidget {
                   OwnerSectionTitle(l10n.ownerReceivingAccounts),
                   _ReceivingAccountsSection(businessId: businessId),
                   const SizedBox(height: 18),
+                  OwnerSectionTitle(l10n.ownerSmsReviewQueue),
+                  _SmsReviewQueueSection(businessId: businessId),
+                  const SizedBox(height: 18),
                   OwnerSectionTitle(l10n.ownerLearnedPayerNames),
                   _NameMatchLimitCard(businessId: businessId),
                   const SizedBox(height: 8),
@@ -521,6 +524,136 @@ class OwnerPaymentSettingsScreen extends ConsumerWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class _SmsReviewQueueSection extends ConsumerWidget {
+  const _SmsReviewQueueSection({required this.businessId});
+
+  final String businessId;
+
+  Future<void> _resolve(
+    BuildContext context,
+    WidgetRef ref,
+    SmsReviewItem item,
+    String status,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      await ref.read(ownerApiProvider).resolveSmsReview(
+            businessId,
+            item.id,
+            status: status,
+          );
+      ref.read(ownerPaymentsRefreshProvider.notifier).state++;
+      ref.invalidate(ownerSmsReviewsProvider(businessId));
+      if (context.mounted) {
+        ownerSnack(
+          context,
+          status == 'IGNORED' ? l10n.ownerSmsReviewIgnored : l10n.ownerSmsReviewReviewed,
+        );
+      }
+    } on ApiException catch (error) {
+      if (context.mounted) ownerSnack(context, error.message, error: true);
+    } catch (_) {
+      if (context.mounted) ownerSnack(context, l10n.errorUnexpected, error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final async = ref.watch(ownerSmsReviewsProvider(businessId));
+
+    return async.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: LinearProgressIndicator(),
+      ),
+      error: (_, _) => OwnerCard(
+        child: Text(
+          l10n.errorUnexpected,
+          style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+        ),
+      ),
+      data: (items) {
+        if (items.isEmpty) {
+          return OwnerCard(
+            child: Text(
+              l10n.ownerSmsReviewEmpty,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+          );
+        }
+        return Column(
+          children: items.map((item) {
+            final detail = [
+              if (item.reason != null) item.reason!,
+              if (item.matchedTemplate != null) item.matchedTemplate!,
+            ].join(' · ');
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: OwnerCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${item.senderId} · ${OwnerFormat.dateTime(item.receivedAt)}',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        OwnerBadge(item.classification, color: AppPalette.warning),
+                      ],
+                    ),
+                    if (detail.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        detail,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Text(
+                      item.rawSms,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => _resolve(context, ref, item, 'IGNORED'),
+                          child: Text(l10n.ownerSmsReviewMarkIgnored),
+                        ),
+                        const SizedBox(width: 6),
+                        FilledButton(
+                          style: FilledButton.styleFrom(minimumSize: const Size(0, 38)),
+                          onPressed: () => _resolve(context, ref, item, 'REVIEWED'),
+                          child: Text(l10n.ownerSmsReviewMarkReviewed),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(growable: false),
+        );
+      },
     );
   }
 }

@@ -1,4 +1,5 @@
 import '../../../core/utils/phone.dart';
+import 'ebirr_sms_parser.dart';
 import 'payment_models.dart';
 
 /// Extensible provider-adapter architecture for Smart Payment Rewards.
@@ -44,6 +45,23 @@ abstract class BasePaymentParser implements PaymentSmsParser {
 
   bool matchesIncomingFormat(String body) => _creditPattern.hasMatch(body);
 
+  PaymentParseResult _ignored(String reason, String providerId, String body) {
+    final classification = switch (reason) {
+      'OUTGOING_PAYMENT' => PaymentSmsClassification.outgoingPayment,
+      'PAYMENT_FAILED' => PaymentSmsClassification.paymentFailed,
+      'PAYMENT_REVERSAL' || 'PAYMENT_REVERSED' => PaymentSmsClassification.paymentReversal,
+      _ => PaymentSmsClassification.unknown,
+    };
+    return PaymentParseResult.ignored(
+      reason,
+      providerId: providerId,
+      classification: classification,
+      parserTemplate: '$providerId-base-v1',
+      parserConfidence: 0.7,
+      originalSms: body,
+    );
+  }
+
   @override
   PaymentParseResult parse(PaymentSms sms) {
     final body = sms.body.trim();
@@ -61,7 +79,7 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       caseSensitive: false,
     ).hasMatch(body);
     if (hasOtpWord && !(otpDisclaimer && hasCreditCue && amount != null)) {
-      return PaymentParseResult.ignored('NOT_A_PAYMENT', providerId: info.id);
+      return _ignored('NOT_A_PAYMENT', info.id, body);
     }
     if (amount == null) {
       return PaymentParseResult.unrecognized(
@@ -76,9 +94,10 @@ abstract class BasePaymentParser implements PaymentSmsParser {
 
     if (failed) {
       final direction = isCredit && !isDebit ? PaymentDirection.credit : PaymentDirection.debit;
-      return PaymentParseResult.ignored(
+      return _ignored(
         direction == PaymentDirection.credit ? 'PAYMENT_FAILED' : 'PAYMENT_REVERSED',
-        providerId: info.id,
+        info.id,
+        body,
       );
     }
     // A message that says "paid to" / "sent to" is outgoing, even if it also
@@ -88,11 +107,11 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       // Conservative: explicit outgoing cues always win unless the credit cue
       // is clearly the main verb.
       if (!isCredit || isDebit) {
-        return PaymentParseResult.ignored('OUTGOING_PAYMENT', providerId: info.id);
+        return _ignored('OUTGOING_PAYMENT', info.id, body);
       }
     }
     if (isDebit && !isCredit) {
-      return PaymentParseResult.ignored('OUTGOING_PAYMENT', providerId: info.id);
+      return _ignored('OUTGOING_PAYMENT', info.id, body);
     }
     if (!isCredit) {
       return PaymentParseResult.unrecognized(
@@ -134,6 +153,11 @@ abstract class BasePaymentParser implements PaymentSmsParser {
         receiptUrl: receiptUrl,
         parserVersion: parserVersion,
         referenceMissing: ref == null,
+        classification: PaymentSmsClassification.incomingPayment,
+        parserTemplate: '${info.id}-base-v1',
+        parserConfidence: 0.82,
+        currency: 'ETB',
+        originalSms: sms.body,
       ),
     );
   }
@@ -699,10 +723,91 @@ class EbirrPaymentParser extends BasePaymentParser {
         id: 'ebirr',
         name: 'Ebirr',
         kind: 'wallet',
-        senderAliases: ['ebirr', 'e-birr'],
-        parserVersion: 'ebirr-1',
+        senderAliases: ['ebirr', 'e-birr', 'kaafi'],
+        parserVersion: ebirrParserVersion,
         supported: true,
       );
+
+  @override
+  PaymentParseResult parse(PaymentSms sms) {
+    final parsed = parseEbirrSms(sender: sms.sender, body: sms.body);
+    switch (parsed.classification) {
+      case PaymentSmsClassification.incomingPayment:
+        if (parsed.amountEtb == null || parsed.reason == 'INVALID_DATE') {
+          return PaymentParseResult.unrecognized(
+            reason: parsed.reason ?? 'NO_AMOUNT',
+            providerId: info.id,
+            classification: PaymentSmsClassification.unknown,
+            parserTemplate: parsed.parserTemplate,
+            parserConfidence: parsed.parserConfidence,
+            originalSms: sms.body,
+          );
+        }
+        return PaymentParseResult.parsed(ParsedPayment(
+          providerId: info.id,
+          providerName: info.name,
+          senderId: sms.sender.trim(),
+          amountEtb: parsed.amountEtb!,
+          direction: PaymentDirection.credit,
+          successful: true,
+          receivedAt: sms.receivedAt,
+          transactionAt: parsed.transactionAt,
+          transactionDate: parsed.transactionDate,
+          transactionTimeUnknown: parsed.transactionTimeUnknown,
+          transactionRef: parsed.transactionRef,
+          customerPhone: parsed.customerPhone,
+          customerName: parsed.customerName,
+          payerAccountMasked: parsed.payerAccountMasked,
+          receiverName: parsed.receiverName,
+          receiverAccount: parsed.receiverAccount,
+          receiptUrl: parsed.receiptUrl,
+          parserVersion: info.parserVersion,
+          referenceMissing: parsed.transactionRef == null,
+          classification: parsed.classification,
+          parserTemplate: parsed.parserTemplate,
+          parserConfidence: parsed.parserConfidence,
+          parserReason: parsed.reason,
+          currency: parsed.currency ?? 'ETB',
+          originalSms: sms.body,
+        ));
+      case PaymentSmsClassification.outgoingPayment:
+        return PaymentParseResult.ignored(
+          'OUTGOING_PAYMENT',
+          providerId: info.id,
+          classification: parsed.classification,
+          parserTemplate: parsed.parserTemplate,
+          parserConfidence: parsed.parserConfidence,
+          originalSms: sms.body,
+        );
+      case PaymentSmsClassification.paymentReversal:
+        return PaymentParseResult.ignored(
+          'PAYMENT_REVERSAL',
+          providerId: info.id,
+          classification: parsed.classification,
+          parserTemplate: parsed.parserTemplate,
+          parserConfidence: parsed.parserConfidence,
+          originalSms: sms.body,
+        );
+      case PaymentSmsClassification.paymentFailed:
+        return PaymentParseResult.ignored(
+          'PAYMENT_FAILED',
+          providerId: info.id,
+          classification: parsed.classification,
+          parserTemplate: parsed.parserTemplate,
+          parserConfidence: parsed.parserConfidence,
+          originalSms: sms.body,
+        );
+      case PaymentSmsClassification.unknown:
+        return PaymentParseResult.unrecognized(
+          reason: parsed.reason ?? 'UNKNOWN_TEMPLATE',
+          providerId: info.id,
+          classification: parsed.classification,
+          parserTemplate: parsed.parserTemplate,
+          parserConfidence: parsed.parserConfidence,
+          originalSms: sms.body,
+        );
+    }
+  }
 }
 
 class CbePaymentParser extends BasePaymentParser {

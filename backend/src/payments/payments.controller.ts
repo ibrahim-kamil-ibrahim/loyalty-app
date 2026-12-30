@@ -16,6 +16,7 @@ import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import {
+  CreateSmsReviewInput,
   IgnorePaymentInput,
   IngestPaymentInput,
   LinkPaymentCandidateInput,
@@ -29,9 +30,12 @@ import {
   ProcessPaymentInput,
   ReceivingAccountInput,
   ReceivingAccountResponse,
+  ResolveSmsReviewInput,
   ReversePaymentInput,
   ScanPaymentInput,
   ScanPaymentResponse,
+  SmsReviewListResponse,
+  SmsReviewResponse,
   UpdatePaymentSettingsInput,
   VerifyPaymentInput,
 } from './dto/payment.dto.js';
@@ -146,6 +150,40 @@ export class PaymentsController {
     @Param('accountId', ParseUUIDPipe) accountId: string,
   ) {
     return this.payments.removeReceivingAccount(requireUser(request), businessId, accountId);
+  }
+
+  @Get('sms-reviews')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: SmsReviewListResponse })
+  smsReviews(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Query('status') status?: string,
+  ) {
+    return this.payments.listSmsReviews(requireUser(request), businessId, status);
+  }
+
+  @Post('sms-reviews')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: SmsReviewResponse })
+  createSmsReview(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: CreateSmsReviewInput,
+  ) {
+    return this.payments.createSmsReview(requireUser(request), businessId, input);
+  }
+
+  @Patch('sms-reviews/:reviewId')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: SmsReviewResponse })
+  resolveSmsReview(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('reviewId', ParseUUIDPipe) reviewId: string,
+    @Body() input: ResolveSmsReviewInput,
+  ) {
+    return this.payments.resolveSmsReview(requireUser(request), businessId, reviewId, input);
   }
 
   @Post('scan')

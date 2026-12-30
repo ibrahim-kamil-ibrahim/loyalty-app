@@ -2277,6 +2277,138 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(shareScan['inputSource']).toBe('SHARE');
   });
 
+  it('merges reference-less CBE SMS with a matching scan in both orders without rewarding a scan alone', async () => {
+    const ownerAccount = await prisma.paymentReceivingAccount.create({
+      data: {
+        businessId,
+        providerId: 'cbe',
+        receiverName: 'TEST OWNER',
+        accountNormalized: '100012341111',
+        accountLast4: '1111',
+        active: true,
+      },
+    });
+    try {
+      const smsFields = {
+        providerId: 'cbe',
+        senderId: 'CBE',
+        transactionRef: undefined,
+        amountEtb: '100.00',
+        customerPhone: undefined,
+        customerName: 'TEST PAYER',
+        payerAccountMasked: '1********0000',
+        receiverName: 'TEST OWNER',
+        receiverAccount: '1********1111',
+        receiptUrl: 'https://mbreciept.cbe.com.et/v2-TESTTOKEN',
+        smsDistinctive: true,
+        autoProcess: true,
+      };
+      const scanFields = {
+        captureType: 'OCR',
+        providerId: 'cbe',
+        amountEtb: '100.00',
+        payerName: 'TEST PAYER',
+        payerAccountMasked: '1********0000',
+        receiverName: 'TEST OWNER',
+        receiverAccount: '1********1111',
+        customerId: undefined,
+      };
+
+      // Order A: scan first, reference-less SMS second.
+      const txnA = new Date(Date.now() - 12 * 60 * 1000);
+      const scanA = await scan(staffToken, {
+        ...scanFields,
+        transactionRef: 'FT00000TEST',
+        transactionAt: txnA.toISOString(),
+      });
+      expect(accept(scanA.status, [200, 201])).toBe(true);
+      const scanAId = scanA.body.payment.id as string;
+      // A scan alone is never verified/rewarded and keeps the receipt time,
+      // not the later scan upload time.
+      expect(scanA.body.scanStatus).toBe('WAITING_FOR_SMS');
+      expect(scanA.body.payment.status).toBe('PENDING');
+      expect(scanA.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(scanA.body.rewardCoins).toBeUndefined();
+      expect(new Date(scanA.body.payment.transactionAt).toISOString()).toBe(txnA.toISOString());
+      expect(new Date(scanA.body.payment.scannedAt).getTime()).toBeGreaterThan(txnA.getTime());
+
+      const smsA = await ownerSms({
+        ...smsFields,
+        transactionAt: txnA.toISOString(),
+        smsFingerprint: 'a'.repeat(64),
+      });
+      expect(accept(smsA.status, [200, 201])).toBe(true);
+      expect(smsA.body.duplicate).toBe(false);
+      expect(smsA.body.payment.id).toBe(scanAId);
+      expect(smsA.body.payment.source).toBe('SCAN');
+      expect(smsA.body.payment.transactionRef).toBe('FT00000TEST');
+      expect(smsA.body.payment.transactionAt).toBe(txnA.toISOString());
+      expect(smsA.body.payment.smsMatched).toBe(true);
+      expect(smsA.body.payment.smsMatchedAt).not.toBeNull();
+      expect(smsA.body.payment.receiverName).toBe('TEST OWNER');
+      expect(smsA.body.payment.receiverAccountMasked).toBe('1********1111');
+      expect(smsA.body.payment.customerName).toBe('TEST PAYER');
+      expect(smsA.body.payment.status).toBe('PENDING');
+      expect(smsA.body.payment.verificationStatus).toBe('UNVERIFIED');
+      // The CBE receipt host is still not fetched/allowlisted; merge does not
+      // auto-award.
+      expect(smsA.body.payment.failureReason).toBe('RECEIPT_HOST_NOT_ALLOWED');
+      expect(smsA.body.rewardCoins).toBeNull();
+      const rowsA = await prisma.paymentTransaction.findMany({
+        where: {
+          businessId,
+          providerId: 'cbe',
+          OR: [{ transactionRef: 'FT00000TEST' }, { smsFingerprint: 'a'.repeat(64) }],
+        },
+      });
+      expect(rowsA).toHaveLength(1);
+      expect(rowsA[0].id).toBe(scanAId);
+
+      // Order B: reference-less SMS first, matching scan second.
+      const txnB = new Date(Date.now() - 6 * 60 * 1000);
+      const smsB = await ownerSms({
+        ...smsFields,
+        transactionAt: txnB.toISOString(),
+        smsFingerprint: 'b'.repeat(64),
+      });
+      expect(accept(smsB.status, [200, 201])).toBe(true);
+      const smsBId = smsB.body.payment.id as string;
+      expect(smsB.body.payment.source).toBe('SMS');
+      expect(smsB.body.payment.status).toBe('PENDING');
+      expect(smsB.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(smsB.body.rewardCoins).toBeNull();
+
+      const scanB = await scan(staffToken, {
+        ...scanFields,
+        transactionRef: 'FT00000TESTB',
+        transactionAt: txnB.toISOString(),
+      });
+      expect(accept(scanB.status, [200, 201])).toBe(true);
+      expect(scanB.body.payment.id).toBe(smsBId);
+      expect(scanB.body.payment.transactionRef).toBe('FT00000TESTB');
+      expect(scanB.body.payment.transactionAt).toBe(txnB.toISOString());
+      expect(scanB.body.payment.scannedAt).not.toBeNull();
+      expect(scanB.body.payment.scannedByName).toBe('Active Staff');
+      expect(scanB.body.payment.receiverName).toBe('TEST OWNER');
+      expect(scanB.body.payment.receiverAccountMasked).toBe('1********1111');
+      expect(scanB.body.payment.smsMatched).toBe(true);
+      expect(scanB.body.payment.status).toBe('PENDING');
+      expect(scanB.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(scanB.body.rewardCoins).toBeUndefined();
+      const rowsB = await prisma.paymentTransaction.findMany({
+        where: {
+          businessId,
+          providerId: 'cbe',
+          OR: [{ transactionRef: 'FT00000TESTB' }, { smsFingerprint: 'b'.repeat(64) }],
+        },
+      });
+      expect(rowsB).toHaveLength(1);
+      expect(rowsB[0].id).toBe(smsBId);
+    } finally {
+      await prisma.paymentReceivingAccount.delete({ where: { id: ownerAccount.id } });
+    }
+  });
+
   it('holds scan/SMS reconciliation when receiver name or transaction time differs', async () => {
     const timeRef = 'SCANTIMEMISMATCH1';
     const scanTime = new Date('2026-12-29T09:00:00.000Z');

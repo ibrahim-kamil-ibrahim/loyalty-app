@@ -411,6 +411,17 @@ abstract class BasePaymentParser implements PaymentSmsParser {
           '',
         );
         name = name.replaceAll(RegExp(r'[.,;:!?]+$'), '').trim();
+      } else {
+        // Same-line CBE-style greetings can run into the sentence:
+        // "Dear TEST OWNER You have received ..." → receiver "TEST OWNER".
+        name = name.replaceFirst(
+          RegExp(
+            r'\s+(?:you\s+(?:have|received|got|sent|transferred)|has\s+been|have\s+been|from\b|to\b|for\b|on\b|at\b|with\b|via\b|account\b|wallet\b|amount\b|transaction\b|ref(?:erence)?\b).*$',
+            caseSensitive: false,
+          ),
+          '',
+        );
+        name = name.replaceAll(RegExp(r'[.,;:!?\-]+$'), '').trim();
       }
       if (name.length < 2) continue;
       final lower = name.toLowerCase();
@@ -471,6 +482,10 @@ abstract class BasePaymentParser implements PaymentSmsParser {
     final patterns = <RegExp>[
       RegExp(
         r'''\b(?:receiver|recipient|beneficiary|merchant)\s+account\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?([0-9*][0-9*Xx]{3,31})["']?''',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'''\b(?:to|into)\s+(?:your\s+|the\s+)?account\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?([0-9*][0-9*Xx]{3,31})["']?''',
         caseSensitive: false,
       ),
       RegExp(
@@ -549,8 +564,32 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       );
     }
 
+    final mdy = RegExp(
+      r'\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:\s*(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (mdy != null) {
+      final month = _monthNumber(mdy.group(1)!).toString().padLeft(2, '0');
+      final dateOnly = _formatDateOnly(mdy.group(3), month, mdy.group(2));
+      if (mdy.group(4) == null) {
+        return (instant: null, dateOnly: dateOnly);
+      }
+      return (
+        instant: _addisToUtc(
+          mdy.group(3),
+          month,
+          mdy.group(2),
+          mdy.group(4),
+          mdy.group(5),
+          mdy.group(6),
+          mdy.group(7),
+        ),
+        dateOnly: null,
+      );
+    }
+
     final dmy = RegExp(
-      r'(\d{1,2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?',
+      r'(\d{1,2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\s+(\d{4})(?:\s*(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
       caseSensitive: false,
     ).firstMatch(body);
     if (dmy != null) {
@@ -567,7 +606,7 @@ abstract class BasePaymentParser implements PaymentSmsParser {
           dmy.group(4),
           dmy.group(5),
           dmy.group(6),
-          null,
+          dmy.group(7),
         ),
         dateOnly: null,
       );

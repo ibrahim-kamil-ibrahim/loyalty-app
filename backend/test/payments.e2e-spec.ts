@@ -410,7 +410,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect(first.body.payment.status).toBe('REWARDED');
     expect(first.body.payment.verificationStatus).toBe('VERIFIED');
     expect(first.body.payment.matchStatus).toBe('MATCHED');
-    expect(first.body.payment.rewardStatus).toBe('AWARDED');
+    expect(first.body.payment.rewardStatus).toBe('REWARDED');
     expect(first.body.payment.coinsAwarded).toBe(5);
     expect(first.body.payment.customerId).toBe(customerId);
 
@@ -464,7 +464,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .send(payload({ transactionRef: undefined, clientKey: 'sms-no-ref-1', autoProcess: true }))
       .expect(201);
     expect(noRef.body.payment.verificationStatus).toBe('UNVERIFIED');
-    expect(noRef.body.payment.rewardStatus).toBe('NOT_AWARDED');
+    expect(noRef.body.payment.rewardStatus).toBe('NOT_PROCESSED');
 
     await api()
       .post(`/api/v1/businesses/${businessId}/payments/${noRef.body.payment.id}/process`)
@@ -482,7 +482,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(created.body.payment.matchStatus).toBe('UNMATCHED');
     expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
-    expect(created.body.payment.rewardStatus).toBe('NOT_AWARDED');
+    expect(created.body.payment.rewardStatus).toBe('NOT_PROCESSED');
 
     // Add the customer using the existing customer API, then match and reward.
     const added = await api()
@@ -574,7 +574,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .send({ customerId: added.body.customer.id, autoProcess: true })
       .expect(201);
     expect(matched.body.status).toBe('REWARDED');
-    expect(matched.body.rewardStatus).toBe('AWARDED');
+    expect(matched.body.rewardStatus).toBe('REWARDED');
     expect(matched.body.coinsAwarded).toBe(5);
 
     // Manual verification with autoProcess rewards an already-matched payment.
@@ -641,8 +641,11 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       const failed = await prisma.paymentTransaction.findUnique({
         where: { id: created.body.payment.id as string },
       });
-      expect(failed?.status).toBe('FAILED');
-      expect(failed?.failureReason).toBe('BUSINESS_NOT_ACTIVE');
+      expect(failed?.status).toBe('VERIFIED');
+      expect(failed?.verificationStatus).toBe('VERIFIED');
+      expect(failed?.rewardStatus).toBe('REWARD_FAILED');
+      expect(failed?.rewardReason).toBe('BUSINESS_NOT_ACTIVE');
+      expect(failed?.failureReason).toBeNull();
     } finally {
       await prisma.business.update({ where: { id: businessId }, data: { status: 'ACTIVE' } });
     }
@@ -670,7 +673,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     });
     expect(ledger).toHaveLength(1);
     const payment = await prisma.paymentTransaction.findUnique({ where: { id } });
-    expect(payment?.rewardStatus).toBe('AWARDED');
+    expect(payment?.rewardStatus).toBe('REWARDED');
     expect(payment?.coinsAwarded).toBe(5);
   });
 
@@ -982,7 +985,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       autoOff,
     ]) {
       expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
-      expect(response.body.payment.rewardStatus).toBe('NOT_AWARDED');
+      expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
       expect(response.body.payment.coinsAwarded).toBe(0);
       expect(response.body.rewardCoins).toBeNull();
     }
@@ -1321,7 +1324,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     const row = await prisma.paymentTransaction.findUniqueOrThrow({
       where: { id: created.body.payment.id },
     });
-    expect(row.rewardStatus).toBe('NOT_AWARDED');
+    expect(row.rewardStatus).toBe('NOT_PROCESSED');
     expect((row.metadata as Record<string, unknown>).legacyPayload).toBe(true);
     expect(
       await prisma.transaction.count({
@@ -1945,7 +1948,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       }),
     ).toBe(1);
     const fresh = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: payment!.id } });
-    expect(fresh.rewardStatus).toBe('AWARDED');
+    expect(fresh.rewardStatus).toBe('REWARDED');
     expect(fresh.coinsAwarded).toBe(5);
   });
 });

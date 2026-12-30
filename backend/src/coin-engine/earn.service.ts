@@ -248,7 +248,7 @@ export class EarnService {
                 ['IGNORED', 'REVERSED', 'DUPLICATE', 'REWARDED', 'FAILED'].includes(
                   payment.status,
                 ) ||
-                payment.rewardStatus === 'AWARDED' ||
+                payment.rewardStatus === 'REWARDED' ||
                 payment.rewardStatus === 'REVERSED'
               ) {
                 throw apiError(
@@ -318,7 +318,7 @@ export class EarnService {
                 const approved = candidates.find(
                   (payment) =>
                     payment.status !== 'REWARDED' &&
-                    payment.rewardStatus !== 'AWARDED' &&
+                    payment.rewardStatus !== 'REWARDED' &&
                     this.hasOwnerStaffEarnApproval(payment.metadata),
                 );
                 if (!approved) {

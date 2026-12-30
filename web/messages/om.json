@@ -452,8 +452,13 @@
         "UNMATCHED": "Maamila wal hin fidne",
         "DUPLICATE": "Irra deebiin",
         "FAILED": "Kufe",
-        "REVERSED": "Deebi'e"
-      }
+        "REVERSED": "Deebi'e",
+        "NO_REWARD": "Badhaasa hin jiru",
+        "REWARD_FAILED": "Badhaasni hin milkin"
+      },
+      "reward": "Badhaasa",
+      "noReward": "Badhaasa hin jiru",
+      "rewardFailed": "Badhaasni hin milkin"
     }
   },
   "common": {
@@ -527,7 +532,11 @@
       "UNMATCHED": "Wal hin fidne",
       "AWARDED": "Kenneeffame",
       "NOT_AWARDED": "Hin kenneffamne",
-      "REJECTED": "Didame"
+      "REJECTED": "Didame",
+      "NOT_PROCESSED": "Hin hojjetamne",
+      "PROCESSING": "Hojjetamaa jira",
+      "NO_REWARD": "Badhaasa hin jiru",
+      "REWARD_FAILED": "Badhaasni hin milkin"
     },
     "optional": "Filannoo",
     "categories": {

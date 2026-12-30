@@ -178,7 +178,7 @@ class _FakeOwnerApi extends OwnerApi {
       status: autoProcess ? 'REWARDED' : 'VERIFIED',
       verificationStatus: 'VERIFIED',
       matchStatus: 'MATCHED',
-      rewardStatus: autoProcess ? 'AWARDED' : 'NOT_AWARDED',
+      rewardStatus: autoProcess ? 'REWARDED' : 'NOT_PROCESSED',
       coinsAwarded: autoProcess ? 5 : 0,
       createdAt: DateTime.now().toUtc(),
       updatedAt: DateTime.now().toUtc(),

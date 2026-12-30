@@ -125,7 +125,7 @@ void main() {
         'status': 'REWARDED',
         'verificationStatus': 'VERIFIED',
         'matchStatus': 'MATCHED',
-        'rewardStatus': 'AWARDED',
+        'rewardStatus': 'REWARDED',
         'customerId': 'c1',
         'coinsAwarded': 5,
         'createdAt': '2026-12-28T10:00:05.000Z',

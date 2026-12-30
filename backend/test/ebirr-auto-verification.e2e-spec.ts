@@ -177,7 +177,7 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       status: 'REWARDED',
       verificationStatus: 'VERIFIED',
       matchStatus: 'MATCHED',
-      rewardStatus: 'AWARDED',
+      rewardStatus: 'REWARDED',
       coinsAwarded: 5,
       customerId: clientId,
     });
@@ -412,6 +412,189 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     ).toBe(5);
   });
 
+  it('keeps a verified EBirr payment VERIFIED with NO_REWARD when calculated coins are zero', async () => {
+    const ruleBefore = await prisma.coinRule.findUniqueOrThrow({ where: { businessId: businessA } });
+    const walletBefore = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    await prisma.coinRule.update({
+      where: { businessId: businessA },
+      data: { bonusMultiplier: '0.05' },
+    });
+    try {
+      const res = await ingest({ transactionRef: '803054471230' }).expect(201);
+      expect(res.body.payment).toMatchObject({
+        status: 'VERIFIED',
+        verificationStatus: 'VERIFIED',
+        matchStatus: 'MATCHED',
+        rewardStatus: 'NO_REWARD',
+        rewardReason: 'AMOUNT_TOO_SMALL',
+        coinsAwarded: 0,
+        failureReason: null,
+        transactionId: null,
+      });
+      expect(res.body.rewardCoins).toBe(0);
+      expect(res.body.rewardError).toBeNull();
+
+      const row = await prisma.paymentTransaction.findUniqueOrThrow({
+        where: { id: res.body.payment.id },
+      });
+      expect(row.status).toBe('VERIFIED');
+      expect(row.rewardStatus).toBe('NO_REWARD');
+      expect(row.rewardReason).toBe('AMOUNT_TOO_SMALL');
+      expect(row.failureReason).toBeNull();
+      expect(row.coinsAwarded).toBe(0);
+      expect(row.transactionId).toBeNull();
+      const metadata = row.metadata as Record<string, Record<string, unknown>>;
+      expect(metadata.ebirr).toMatchObject({
+        workflowStage: 'NO_REWARD',
+        autoVerified: true,
+        autoRewarded: false,
+        verificationReason: 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT',
+      });
+      expect(
+        await prisma.transaction.count({
+          where: { businessId: businessA, referenceId: `payment:${row.id}`, type: 'EARN' },
+        }),
+      ).toBe(0);
+      expect(
+        (await prisma.coinWallet.findUniqueOrThrow({
+          where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+        })).balance,
+      ).toBe(walletBefore.balance);
+
+      // NO_REWARD is not a payment failure and is not endlessly retried.
+      await api()
+        .post(`/api/v1/businesses/${businessA}/payments/${row.id}/process`)
+        .set(as(owner1Token))
+        .send({})
+        .expect(409)
+        .expect((processRes) => expect(processRes.body.code).toBe('REWARD_NOT_ELIGIBLE'));
+
+      // Duplicate SMS delivery never changes the verified payment or rewards it.
+      const replay = await ingest({ transactionRef: '803054471230' }).expect(201);
+      expect(replay.body).toMatchObject({ duplicate: true, rewardCoins: null });
+      expect(replay.body.payment).toMatchObject({
+        status: 'VERIFIED',
+        verificationStatus: 'VERIFIED',
+        matchStatus: 'MATCHED',
+        rewardStatus: 'NO_REWARD',
+        rewardReason: 'AMOUNT_TOO_SMALL',
+        coinsAwarded: 0,
+      });
+      expect(
+        await prisma.transaction.count({
+          where: { businessId: businessA, referenceId: `payment:${row.id}`, type: 'EARN' },
+        }),
+      ).toBe(0);
+    } finally {
+      await prisma.coinRule.update({
+        where: { businessId: businessA },
+        data: {
+          bonusMultiplier: ruleBefore.bonusMultiplier,
+          active: ruleBefore.active,
+        },
+      });
+    }
+  });
+
+  it('keeps a technical reward failure VERIFIED + REWARD_FAILED and retries once with idempotency', async () => {
+    const ruleBefore = await prisma.coinRule.findUniqueOrThrow({ where: { businessId: businessA } });
+    const walletBefore = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    await prisma.coinRule.update({
+      where: { businessId: businessA },
+      data: { active: false },
+    });
+    let paymentId = '';
+    try {
+      const res = await ingest({ transactionRef: '803054471231' }).expect(201);
+      paymentId = res.body.payment.id as string;
+      expect(res.body.payment).toMatchObject({
+        status: 'VERIFIED',
+        verificationStatus: 'VERIFIED',
+        matchStatus: 'MATCHED',
+        rewardStatus: 'REWARD_FAILED',
+        rewardReason: 'COIN_RULE_NOT_CONFIGURED',
+        coinsAwarded: 0,
+        failureReason: null,
+      });
+      expect(res.body.rewardCoins).toBeNull();
+      expect(res.body.rewardError).toContain('no active coin rule');
+
+      const failedRow = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
+      expect(failedRow.status).toBe('VERIFIED');
+      expect(failedRow.verificationStatus).toBe('VERIFIED');
+      expect(failedRow.matchStatus).toBe('MATCHED');
+      expect(failedRow.rewardStatus).toBe('REWARD_FAILED');
+      expect(failedRow.rewardReason).toBe('COIN_RULE_NOT_CONFIGURED');
+      expect(failedRow.failureReason).toBeNull();
+      expect(
+        await prisma.transaction.count({
+          where: { businessId: businessA, referenceId: `payment:${paymentId}`, type: 'EARN' },
+        }),
+      ).toBe(0);
+
+      // Recoverable failure may be retried, but still stays verified on failure.
+      await api()
+        .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/process`)
+        .set(as(owner1Token))
+        .send({})
+        .expect(422)
+        .expect((retryRes) => expect(retryRes.body.code).toBe('COIN_RULE_NOT_CONFIGURED'));
+      expect((await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } })).status)
+        .toBe('VERIFIED');
+
+      await prisma.coinRule.update({
+        where: { businessId: businessA },
+        data: { active: true },
+      });
+      const retried = await api()
+        .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/process`)
+        .set(as(owner1Token))
+        .send({});
+      expect([200, 201]).toContain(retried.status);
+      expect(retried.body).toMatchObject({
+        coinsAwarded: 5,
+        alreadyRewarded: false,
+      });
+      expect(retried.body.payment).toMatchObject({
+        status: 'REWARDED',
+        verificationStatus: 'VERIFIED',
+        matchStatus: 'MATCHED',
+        rewardStatus: 'REWARDED',
+        rewardReason: null,
+        coinsAwarded: 5,
+      });
+
+      const secondRetry = await api()
+        .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/process`)
+        .set(as(owner1Token))
+        .send({});
+      expect([200, 201]).toContain(secondRetry.status);
+      expect(secondRetry.body).toMatchObject({ coinsAwarded: 5, alreadyRewarded: true });
+      expect(
+        await prisma.transaction.count({
+          where: { businessId: businessA, referenceId: `payment:${paymentId}`, type: 'EARN' },
+        }),
+      ).toBe(1);
+      expect(
+        (await prisma.coinWallet.findUniqueOrThrow({
+          where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+        })).balance,
+      ).toBe(walletBefore.balance + 5);
+    } finally {
+      await prisma.coinRule.update({
+        where: { businessId: businessA },
+        data: {
+          bonusMultiplier: ruleBefore.bonusMultiplier,
+          active: ruleBefore.active,
+        },
+      });
+    }
+  });
+
   it('rejects outgoing/failed/reversed cues, missing references and supports reversal', async () => {
     await ingest({ transactionRef: '803054471217', direction: 'DEBIT' }).expect(422);
     await ingest({ transactionRef: '803054471218', statusHint: 'FAILED' }).expect(422);
@@ -461,10 +644,25 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       unmatchedCustomers: expect.any(Number),
       duplicates: expect.any(Number),
       failed: expect.any(Number),
+      noReward: expect.any(Number),
+      rewardFailed: expect.any(Number),
       totalCoinsDistributed: expect.any(Number),
     });
     expect(summary.body.autoVerified).toBeGreaterThanOrEqual(3);
     expect(summary.body.autoRewarded).toBeGreaterThanOrEqual(2);
+    expect(summary.body.noReward).toBeGreaterThanOrEqual(1);
+
+    const noRewardList = await api()
+      .get('/api/v1/admin/ebirr-payments?tab=NO_REWARD&limit=20')
+      .set(as(superAdminToken))
+      .expect(200);
+    expect(noRewardList.body.data).toHaveLength(1);
+    expect(noRewardList.body.data[0]).toMatchObject({
+      status: 'VERIFIED',
+      rewardStatus: 'NO_REWARD',
+      rewardReason: 'AMOUNT_TOO_SMALL',
+      coinsAwarded: 0,
+    });
 
     const list = await api()
       .get('/api/v1/admin/ebirr-payments?tab=AUTO_VERIFIED&limit=20')

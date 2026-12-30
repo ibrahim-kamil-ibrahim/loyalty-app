@@ -92,7 +92,11 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
       if (mounted) {
         ownerSnack(
           context,
-          '${l10n.ownerPaymentRewardSuccess} (+${updated.coinsAwarded})',
+          updated.isNoReward
+              ? l10n.ownerPaymentNoRewardMessage
+              : updated.isRewardFailed
+                  ? l10n.ownerRewardTechnicalFailure
+                  : '${l10n.ownerPaymentRewardSuccess} (+${updated.coinsAwarded})',
         );
       }
     });
@@ -415,7 +419,11 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
       if (mounted) {
         ownerSnack(
           context,
-          '${l10n.ownerPaymentRewardSuccess} (+${updated.coinsAwarded})',
+          updated.isNoReward
+              ? l10n.ownerPaymentNoRewardMessage
+              : updated.isRewardFailed
+                  ? l10n.ownerRewardTechnicalFailure
+                  : '${l10n.ownerPaymentRewardSuccess} (+${updated.coinsAwarded})',
         );
       }
     });
@@ -707,10 +715,22 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        OwnerBadge(item.status),
-                        OwnerBadge('V: ${item.verificationStatus}'),
-                        OwnerBadge('M: ${item.matchStatus}'),
-                        OwnerBadge('R: ${item.rewardStatus}'),
+                        OwnerBadge(
+                          '${l10n.ownerPaymentStatus}: ${paymentStatusLabel(l10n, item.status)}',
+                          color: item.isRewarded
+                              ? AppPalette.success
+                              : OwnerBadge.colorFor(item.status),
+                        ),
+                        OwnerBadge(
+                          '${l10n.ownerVerificationStatus}: ${item.verificationStatus}',
+                        ),
+                        OwnerBadge(
+                          '${l10n.ownerMatchStatus}: ${item.matchStatus}',
+                        ),
+                        OwnerBadge(
+                          '${l10n.ownerRewardStatus}: ${rewardStatusLabel(l10n, item.rewardStatus)}',
+                          color: OwnerBadge.colorFor(item.rewardStatus),
+                        ),
                         if (item.autoMatchedByName)
                           OwnerBadge(l10n.ownerAutoMatchedByName, color: AppPalette.info),
                         if (item.source != 'SMS' || item.scannedAt != null) ...[
@@ -788,13 +808,24 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                         label: l10n.ownerBalanceCoins,
                         value: OwnerFormat.coins(item.walletBalance!),
                       ),
-                    if (item.coinsAwarded > 0)
+                    if (item.isRewarded ||
+                        item.isNoReward ||
+                        item.isRewardFailed ||
+                        item.isReversed) ...[
                       _Row(
                         label: l10n.ownerRewardStatus,
-                        value: item.isReversed
-                            ? l10n.ownerPaymentReversed
-                            : '+${item.coinsAwarded} ${l10n.commonCoins}',
+                        value: item.rewardStatus,
                       ),
+                      _Row(
+                        label: l10n.ownerCoinsAwardedLabel,
+                        value: OwnerFormat.coins(item.coinsAwarded),
+                      ),
+                      if (item.rewardReason != null)
+                        _Row(
+                          label: l10n.ownerRewardReason,
+                          value: scanConflictLabel(l10n, item.rewardReason!),
+                        ),
+                    ],
                     if (item.autoMatchedByName)
                       _Row(
                         label: l10n.ownerPaymentMatchedBy,
@@ -967,7 +998,8 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   children: [
                     _HistoryLine(
                       time: item.createdAt,
-                      text: '${l10n.ownerPaymentDetails} · ${item.status}',
+                      text:
+                          '${l10n.ownerPaymentDetails} · ${paymentStatusLabel(l10n, item.status)}',
                     ),
                     if (item.autoMatchedByName)
                       _HistoryLine(
@@ -980,6 +1012,16 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                         time: item.updatedAt,
                         text: scanConflictLabel(l10n, item.failureReason!),
                         color: AppPalette.danger,
+                      ),
+                    if (item.rewardReason != null &&
+                        item.rewardReason != item.failureReason)
+                      _HistoryLine(
+                        time: item.updatedAt,
+                        text:
+                            '${rewardStatusLabel(l10n, item.rewardStatus)} · ${scanConflictLabel(l10n, item.rewardReason!)}',
+                        color: item.isRewardFailed
+                            ? AppPalette.danger
+                            : AppPalette.warning,
                       ),
                     if (item.resolutionNote != null)
                       _HistoryLine(time: item.updatedAt, text: item.resolutionNote!),
@@ -1024,6 +1066,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                     ),
                   ],
                   if (!item.isRewarded &&
+                      !item.isNoReward &&
                       item.isVerified &&
                       item.isMatched &&
                       !(item.failureReason == 'SIMILAR_SCAN_PAYMENT_FOUND' &&
@@ -1033,7 +1076,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       onPressed: _busy ? null : () => _process(item),
                       icon: const Icon(Icons.auto_awesome_rounded),
                       label: Text(
-                        item.status == 'FAILED'
+                        item.isRewardFailed
                             ? l10n.ownerRetryProcessing
                             : l10n.ownerProcessReward,
                       ),
@@ -1058,7 +1101,9 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       label: Text(l10n.ownerViewWallet),
                     ),
                   ],
-                  if (!item.isRewarded && item.status != 'FAILED') ...[
+                  if (!item.isRewarded &&
+                      !item.isNoReward &&
+                      item.status != 'FAILED') ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: _busy ? null : () => _approveStaffEarn(item),
@@ -1066,7 +1111,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       label: Text(l10n.scanApprovedStaffEarn),
                     ),
                   ],
-                  if (!item.isRewarded) ...[
+                  if (!item.isRewarded && !item.isNoReward) ...[
                     const SizedBox(height: 10),
                     TextButton.icon(
                       onPressed: _busy ? null : () => _ignore(item),

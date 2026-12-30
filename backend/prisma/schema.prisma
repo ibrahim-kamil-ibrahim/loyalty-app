@@ -134,10 +134,12 @@ enum PaymentMatchStatus {
 }
 
 enum PaymentRewardStatus {
-  NOT_AWARDED
-  AWARDED
+  NOT_PROCESSED
+  PROCESSING
+  REWARDED
+  NO_REWARD
+  REWARD_FAILED
   REVERSED
-  FAILED
 }
 
 enum PaymentPayerAliasStatus {
@@ -606,7 +608,8 @@ model PaymentTransaction {
   status             PaymentStatus             @default(PENDING)
   verificationStatus PaymentVerificationStatus @default(UNVERIFIED) @map("verification_status")
   matchStatus        PaymentMatchStatus        @default(UNMATCHED) @map("match_status")
-  rewardStatus       PaymentRewardStatus       @default(NOT_AWARDED) @map("reward_status")
+  rewardStatus       PaymentRewardStatus       @default(NOT_PROCESSED) @map("reward_status")
+  rewardReason       String?                   @map("reward_reason") @db.VarChar(300)
   customerId         String?                   @map("customer_id") @db.Uuid
   customer           User?                     @relation("PaymentCustomer", fields: [customerId], references: [id], onDelete: SetNull)
   createdById        String?                   @map("created_by_id") @db.Uuid

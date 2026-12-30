@@ -20,7 +20,7 @@ void main() {
       'status': 'PENDING',
       'verificationStatus': 'VERIFIED',
       'matchStatus': 'MATCHED',
-      'rewardStatus': 'NOT_AWARDED',
+      'rewardStatus': 'NOT_PROCESSED',
       'customerId': 'c1',
       'customerName': 'Held SMS Customer',
       'failureReason': 'SIMILAR_SCAN_PAYMENT_FOUND',

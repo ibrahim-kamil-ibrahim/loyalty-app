@@ -1180,7 +1180,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(accept(verified.status, [200, 201])).toBe(true);
     expect(verified.body.status).toBe('PENDING');
     expect(verified.body.verificationStatus).toBe('VERIFIED');
-    expect(verified.body.rewardStatus).toBe('NOT_AWARDED');
+    expect(verified.body.rewardStatus).toBe('NOT_PROCESSED');
     expect(verified.body.failureReason).toBe('SIMILAR_SCAN_PAYMENT_FOUND');
     expect(await walletBalance(customer3Id)).toBe(balanceBefore + 5);
     expect(
@@ -1297,7 +1297,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(accept(linked.status, [200, 201])).toBe(true);
     expect(linked.body.id).toBe(scanId);
     expect(linked.body.status).toBe('REWARDED');
-    expect(linked.body.rewardStatus).toBe('AWARDED');
+    expect(linked.body.rewardStatus).toBe('REWARDED');
     expect(linked.body.coinsAwarded).toBe(5);
     expect(linked.body.smsMatched).toBe(true);
 
@@ -1305,10 +1305,10 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(smsRow?.status).toBe('DUPLICATE');
     expect(smsRow?.duplicateOfId).toBe(scanId);
     expect(smsRow?.failureReason).toBe('LINKED_TO_PAYMENT');
-    expect(smsRow?.rewardStatus).toBe('NOT_AWARDED');
+    expect(smsRow?.rewardStatus).toBe('NOT_PROCESSED');
     const scanAfter = await prisma.paymentTransaction.findUnique({ where: { id: scanId } });
     expect(scanAfter?.status).toBe('REWARDED');
-    expect(scanAfter?.rewardStatus).toBe('AWARDED');
+    expect(scanAfter?.rewardStatus).toBe('REWARDED');
     expect(scanAfter?.coinsAwarded).toBe(5);
     expect(scanAfter?.transactionId).toBe(scanBefore?.transactionId);
     expect(scanAfter?.smsMatchedAt).not.toBeNull();
@@ -1996,7 +1996,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     ).toBe(earnCountBefore);
     const row = await prisma.paymentTransaction.findUnique({ where: { id: scanId } });
     expect(row?.status).toBe('PENDING');
-    expect(row?.rewardStatus).toBe('NOT_AWARDED');
+    expect(row?.rewardStatus).toBe('NOT_PROCESSED');
   });
 
   it('shows same-customer rewarded payments within 30 days and requires explicit confirmation', async () => {
@@ -2247,7 +2247,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       where: { id: paste.body.payment.id as string },
     });
     expect(pasteRow?.smsMatchedAt).toBeNull();
-    expect(pasteRow?.rewardStatus).toBe('NOT_AWARDED');
+    expect(pasteRow?.rewardStatus).toBe('NOT_PROCESSED');
     const pasteMeta = pasteRow?.metadata as Record<string, unknown> | null;
     const pasteScan = (pasteMeta?.['scan'] ?? {}) as Record<string, unknown>;
     expect(pasteScan['inputSource']).toBe('PASTE');
@@ -2271,7 +2271,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(shareRow?.smsMatchedAt).toBeNull();
     expect(shareRow?.status).toBe('PENDING');
-    expect(shareRow?.rewardStatus).toBe('NOT_AWARDED');
+    expect(shareRow?.rewardStatus).toBe('NOT_PROCESSED');
     const shareMeta = shareRow?.metadata as Record<string, unknown> | null;
     const shareScan = (shareMeta?.['scan'] ?? {}) as Record<string, unknown>;
     expect(shareScan['inputSource']).toBe('SHARE');

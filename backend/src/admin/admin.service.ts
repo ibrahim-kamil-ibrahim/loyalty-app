@@ -469,6 +469,8 @@ export class AdminService {
     unmatchedCustomers: number;
     duplicates: number;
     failed: number;
+    noReward: number;
+    rewardFailed: number;
     totalRevenueEtb: string;
     totalCoinsDistributed: number;
   }> {
@@ -488,6 +490,8 @@ export class AdminService {
       unmatchedCustomers,
       duplicates,
       failed,
+      noReward,
+      rewardFailed,
       revenue,
       coins,
     ] = await Promise.all([
@@ -505,12 +509,16 @@ export class AdminService {
       }),
       this.prisma.paymentTransaction.count({ where: { ...base, status: 'DUPLICATE' } }),
       this.prisma.paymentTransaction.count({ where: { ...base, status: 'FAILED' } }),
+      this.prisma.paymentTransaction.count({ where: { ...base, rewardStatus: 'NO_REWARD' } }),
+      this.prisma.paymentTransaction.count({
+        where: { ...base, rewardStatus: 'REWARD_FAILED' },
+      }),
       this.prisma.paymentTransaction.aggregate({
-        where: { ...base, rewardStatus: 'AWARDED' },
+        where: { ...base, rewardStatus: 'REWARDED' },
         _sum: { amountEtb: true },
       }),
       this.prisma.paymentTransaction.aggregate({
-        where: { ...base, rewardStatus: 'AWARDED' },
+        where: { ...base, rewardStatus: 'REWARDED' },
         _sum: { coinsAwarded: true },
       }),
     ]);
@@ -521,6 +529,8 @@ export class AdminService {
       unmatchedCustomers,
       duplicates,
       failed,
+      noReward,
+      rewardFailed,
       totalRevenueEtb: revenue._sum.amountEtb?.toFixed(2) ?? '0.00',
       totalCoinsDistributed: coins._sum.coinsAwarded ?? 0,
     };
@@ -570,9 +580,13 @@ export class AdminService {
                 ? { status: 'DUPLICATE' }
                 : tab === 'FAILED'
                   ? { status: 'FAILED' }
-                  : tab === 'REVERSED'
-                    ? { status: 'REVERSED' }
-                    : {};
+                  : tab === 'NO_REWARD'
+                    ? { rewardStatus: 'NO_REWARD' }
+                    : tab === 'REWARD_FAILED'
+                      ? { rewardStatus: 'REWARD_FAILED' }
+                      : tab === 'REVERSED'
+                        ? { OR: [{ status: 'REVERSED' }, { rewardStatus: 'REVERSED' }] }
+                        : {};
     const rows = await this.prisma.paymentTransaction.findMany({
       where: {
         providerId: 'ebirr',
@@ -618,6 +632,8 @@ export class AdminService {
         verificationStatus: row.verificationStatus,
         matchStatus: row.matchStatus,
         rewardStatus: row.rewardStatus,
+        rewardReason: row.rewardReason,
+        failureReason: row.failureReason,
         coinsAwarded: row.coinsAwarded,
         customerName: row.customer?.fullName ?? row.customerName,
         customerPhone: row.customer?.phone ?? row.customerPhone,

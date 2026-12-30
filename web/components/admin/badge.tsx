@@ -28,22 +28,26 @@ export function statusTone(status: string): Tone {
     case 'PENDING':
     case 'PENDING_CUSTOMER_MATCH':
     case 'UNVERIFIED':
+    case 'NO_REWARD':
     case 'DRAFT':
     case 'LOCKED':
       return 'warning';
     case 'GENERATED':
+    case 'PROCESSING':
       return 'info';
     case 'SUSPENDED':
     case 'CANCELLED':
     case 'EXPIRED':
     case 'DISABLED':
     case 'FAILED':
+    case 'REWARD_FAILED':
     case 'REVERSED':
     case 'REJECTED':
     case 'DUPLICATE':
       return 'danger';
     case 'ENDED':
     case 'IGNORED':
+    case 'NOT_PROCESSED':
       return 'neutral';
     case 'FREE':
       return 'neutral';

@@ -227,6 +227,7 @@ class PaymentItem {
     required this.matchStatus,
     required this.rewardStatus,
     required this.coinsAwarded,
+    this.rewardReason,
     required this.createdAt,
     required this.updatedAt,
     this.transactionRef,
@@ -277,6 +278,7 @@ class PaymentItem {
   final String verificationStatus;
   final String matchStatus;
   final String rewardStatus;
+  final String? rewardReason;
   final String? customerId;
   final String? customerCode;
   final int? walletBalance;
@@ -307,13 +309,21 @@ class PaymentItem {
   final DateTime createdAt;
   final DateTime updatedAt;
 
-  bool get isRewarded => rewardStatus == 'AWARDED' || status == 'REWARDED';
+  bool get isRewarded => rewardStatus == 'REWARDED' || status == 'REWARDED';
+  bool get isNoReward => rewardStatus == 'NO_REWARD';
+  bool get isRewardFailed => rewardStatus == 'REWARD_FAILED';
   bool get isReversed => status == 'REVERSED' || rewardStatus == 'REVERSED';
   bool get isVerified => verificationStatus == 'VERIFIED';
+  bool get isPaymentFailed => status == 'FAILED';
   bool get isMatched => matchStatus != 'UNMATCHED' && customerId != null;
   bool get needsCustomer => !isMatched && status != 'IGNORED' && status != 'DUPLICATE';
   bool get isIgnored => status == 'IGNORED';
   bool get isDuplicate => status == 'DUPLICATE';
+
+  /// A reward retry is only valid for a verified payment whose reward hit a
+  /// genuine recoverable processing failure. NO_REWARD is terminal/no-retry.
+  bool get canRetryReward =>
+      isVerified && isMatched && isRewardFailed && !isReversed && !isIgnored && !isDuplicate;
 
   factory PaymentItem.fromJson(Map<String, dynamic> json) => PaymentItem(
         id: json['id'] as String,
@@ -333,7 +343,8 @@ class PaymentItem {
         status: json['status'] as String? ?? 'PENDING',
         verificationStatus: json['verificationStatus'] as String? ?? 'UNVERIFIED',
         matchStatus: json['matchStatus'] as String? ?? 'UNMATCHED',
-        rewardStatus: json['rewardStatus'] as String? ?? 'NOT_AWARDED',
+        rewardStatus: json['rewardStatus'] as String? ?? 'NOT_PROCESSED',
+        rewardReason: json['rewardReason'] as String?,
         customerId: json['customerId'] as String?,
         customerCode: json['customerCode'] as String?,
         walletBalance: (json['walletBalance'] as num?)?.toInt(),

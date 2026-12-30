@@ -24,6 +24,8 @@ const TABS = [
   'PENDING',
   'UNMATCHED',
   'DUPLICATE',
+  'NO_REWARD',
+  'REWARD_FAILED',
   'FAILED',
   'REVERSED',
 ];
@@ -84,14 +86,21 @@ function EbirrPaymentsPage() {
     {
       key: 'status',
       header: t('status'),
-      render: (row) => <StatusBadge status={row.status} />,
+      render: (row) => (
+        <StatusBadge status={row.status === 'REWARDED' ? 'VERIFIED' : row.status} />
+      ),
+    },
+    {
+      key: 'reward',
+      header: t('reward'),
+      render: (row) => <StatusBadge status={row.rewardStatus} />,
     },
     {
       key: 'reason',
       header: t('reason'),
       render: (row) => (
         <div className="max-w-56 text-xs">
-          <div>{row.verificationReason ?? '—'}</div>
+          <div>{row.rewardReason ?? row.failureReason ?? row.verificationReason ?? '—'}</div>
           {row.autoRewarded ? (
             <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
               {t('autoRewarded')}
@@ -125,6 +134,8 @@ function EbirrPaymentsPage() {
         <StatCard label={t('unmatched')} value={data?.unmatchedCustomers ?? 0} tone="rose" />
         <StatCard label={t('duplicates')} value={data?.duplicates ?? 0} />
         <StatCard label={t('failed')} value={data?.failed ?? 0} tone="rose" />
+        <StatCard label={t('noReward')} value={data?.noReward ?? 0} tone="accent" />
+        <StatCard label={t('rewardFailed')} value={data?.rewardFailed ?? 0} tone="rose" />
         <StatCard
           label={t('revenue')}
           value={`ETB ${formatNumber(Number(data?.totalRevenueEtb ?? 0))}`}

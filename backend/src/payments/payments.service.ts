@@ -123,17 +123,51 @@ type ProcessOutcome = {
   balanceAfter: number;
   alreadyRewarded: boolean;
   rejection?: string;
+  noReward?: boolean;
 };
 
 const REJECTION_MESSAGES: Record<string, string> = {
   BUSINESS_NOT_ACTIVE: 'This business is not active.',
   CLIENT_NOT_ACTIVE: 'This customer account is not active.',
   COIN_RULE_NOT_CONFIGURED: 'This business has no active coin rule.',
+  CUSTOMER_NOT_IN_BUSINESS: 'Customer has no wallet at this business.',
   EARN_BELOW_MIN_PURCHASE: 'This payment is below the minimum purchase for earning coins.',
   AMOUNT_TOO_SMALL: 'The payment amount is too small to earn a coin.',
   EARN_WALLET_FULL: 'The customer wallet reached its maximum balance.',
   DAILY_LIMIT_REACHED: 'The customer reached the daily coin limit.',
 };
+
+/** Valid verified payments that earn zero coins are NO_REWARD, never payment failures. */
+const NO_REWARD_CODES = new Set([
+  'AMOUNT_TOO_SMALL',
+  'EARN_BELOW_MIN_PURCHASE',
+  'EARN_WALLET_FULL',
+  'DAILY_LIMIT_REACHED',
+]);
+
+/** Recoverable reward-processing failures that leave the verified payment intact. */
+const REWARD_FAILURE_CODES = new Set([
+  'BUSINESS_NOT_ACTIVE',
+  'CLIENT_NOT_ACTIVE',
+  'COIN_RULE_NOT_CONFIGURED',
+  'CUSTOMER_NOT_IN_BUSINESS',
+]);
+
+/**
+ * Caller/precondition errors for which reward processing never started. These
+ * must not overwrite the payment's rewardStatus with REWARD_FAILED.
+ */
+const REWARD_PRECONDITION_CODES = new Set([
+  'PAYMENT_NOT_FOUND',
+  'PAYMENT_DUPLICATE',
+  'PAYMENT_IGNORED',
+  'PAYMENT_REVERSED',
+  'PAYMENT_AWARDED_BY_STAFF',
+  'PAYMENT_NOT_VERIFIED',
+  'CUSTOMER_NOT_MATCHED',
+  'SEPARATE_PAYMENT_CONFIRMATION_REQUIRED',
+  'REWARD_NOT_ELIGIBLE',
+]);
 
 type PaymentRow = Prisma.PaymentTransactionGetPayload<{
   include: { customer: { select: { id: true; fullName: true; phone: true } } };
@@ -1103,7 +1137,7 @@ export class PaymentsService {
             'This payment cannot be linked.',
           );
         }
-        if (source.rewardStatus === 'AWARDED') {
+        if (source.rewardStatus === 'REWARDED') {
           throw apiError(
             HttpStatus.CONFLICT,
             'PAYMENT_ALREADY_REWARDED',
@@ -1114,7 +1148,7 @@ export class PaymentsService {
         const targetMeta = this.metadataObject(target.metadata);
         const now = new Date();
         const targetIsRewarded =
-          target.status === 'REWARDED' || target.rewardStatus === 'AWARDED';
+          target.status === 'REWARDED' || target.rewardStatus === 'REWARDED';
         const targetIsTerminal = ['IGNORED', 'REVERSED', 'DUPLICATE', 'FAILED'].includes(
           target.status,
         );
@@ -1282,7 +1316,7 @@ export class PaymentsService {
         });
         return updatedSource;
       }
-      if (source.status === 'REWARDED' || source.rewardStatus === 'AWARDED') {
+      if (source.status === 'REWARDED' || source.rewardStatus === 'REWARDED') {
         // A rewarded scan/manual payment must not be relinked as a duplicate
         // from this side; link the held SMS side instead so no reward moves
         // or duplicates.
@@ -1461,7 +1495,7 @@ export class PaymentsService {
         where: { businessId, matchStatus: 'UNMATCHED', status: { notIn: ['IGNORED', 'DUPLICATE', 'REWARDED'] } },
       }),
       this.prisma.paymentTransaction.aggregate({
-        where: { businessId, rewardStatus: 'AWARDED', receivedAt: { gte: today } },
+        where: { businessId, rewardStatus: 'REWARDED', receivedAt: { gte: today } },
         _sum: { coinsAwarded: true },
       }),
       this.prisma.paymentTransaction.findFirst({
@@ -1746,7 +1780,7 @@ export class PaymentsService {
       return {
         payment: this.toResponse(existing, extras.get(existing.customerId ?? '')),
         duplicate: true,
-        rewardCoins: existing.rewardStatus === 'AWARDED' ? existing.coinsAwarded : null,
+        rewardCoins: existing.rewardStatus === 'REWARDED' ? existing.coinsAwarded : null,
         rewardError: null,
       };
     }
@@ -1768,7 +1802,7 @@ export class PaymentsService {
           payment: this.toResponse(sameFingerprint, extras.get(sameFingerprint.customerId ?? '')),
           duplicate: true,
           rewardCoins:
-            sameFingerprint.rewardStatus === 'AWARDED' ? sameFingerprint.coinsAwarded : null,
+            sameFingerprint.rewardStatus === 'REWARDED' ? sameFingerprint.coinsAwarded : null,
           rewardError: null,
         };
       }
@@ -1839,7 +1873,7 @@ export class PaymentsService {
             status: 'DUPLICATE',
             verificationStatus: 'VERIFIED',
             matchStatus: sameRef.matchStatus,
-            rewardStatus: 'NOT_AWARDED',
+            rewardStatus: 'NOT_PROCESSED',
             customerId: sameRef.customerId,
             duplicateOfId: sameRef.id,
             failureReason: 'DUPLICATE_REFERENCE',
@@ -2118,7 +2152,7 @@ export class PaymentsService {
           status,
           verificationStatus: verification,
           matchStatus,
-          rewardStatus: 'NOT_AWARDED',
+          rewardStatus: 'NOT_PROCESSED',
           customerId,
           idempotencyKey,
           createdById: actor.sub,
@@ -2163,7 +2197,7 @@ export class PaymentsService {
             payment: this.toResponse(existing, extras.get(existing.customerId ?? '')),
             duplicate: true,
             rewardCoins:
-              existing.rewardStatus === 'AWARDED' ? existing.coinsAwarded : null,
+              existing.rewardStatus === 'REWARDED' ? existing.coinsAwarded : null,
             rewardError: null,
           };
         }
@@ -2784,7 +2818,7 @@ export class PaymentsService {
             return payment;
           }
           if (
-            payment.rewardStatus !== 'AWARDED' ||
+            payment.rewardStatus !== 'REWARDED' ||
             payment.status !== 'REWARDED' ||
             !payment.customerId ||
             payment.coinsAwarded <= 0
@@ -2961,7 +2995,7 @@ export class PaymentsService {
           paymentId,
           input.confirmSeparatePayment === true,
         );
-        if (outcome.rejection) {
+        if (outcome.rejection && !outcome.noReward) {
           this.logger.warn(
             `payment.reward_rejected payment=${paymentId} businessId=${businessId} reason=${outcome.rejection}`,
           );
@@ -2970,6 +3004,19 @@ export class PaymentsService {
             outcome.rejection,
             REJECTION_MESSAGES[outcome.rejection] ?? 'The reward could not be processed.',
           );
+        }
+        if (outcome.noReward) {
+          this.logger.log(
+            `payment.reward_no_reward payment=${paymentId} businessId=${businessId} ` +
+              `reason=${outcome.rejection ?? 'ZERO_COINS'} status=VERIFIED rewardStatus=NO_REWARD`,
+          );
+          const extras = await this.loadWalletExtras(businessId, [outcome.payment]);
+          return {
+            payment: this.toResponse(outcome.payment, extras.get(outcome.payment.customerId ?? '')),
+            coinsAwarded: 0,
+            balanceAfter: String(outcome.balanceAfter),
+            alreadyRewarded: false,
+          };
         }
         this.logger.log(
           `payment.rewarded payment=${paymentId} businessId=${businessId} ` +
@@ -2998,9 +3045,10 @@ export class PaymentsService {
         };
       } catch (error) {
         if (isSerializationFailure(error) && attempt < MAX_SERIALIZABLE_ATTEMPTS) continue;
+        let code: string | undefined;
         if (error instanceof HttpException) {
           const response = error.getResponse();
-          const code =
+          code =
             typeof response === 'object' && response !== null && 'code' in response
               ? (response as { code?: string }).code
               : undefined;
@@ -3013,6 +3061,12 @@ export class PaymentsService {
               metadata: { businessId, paymentId },
             });
           }
+        }
+        const rewardOutcomeHandled =
+          code != null && (NO_REWARD_CODES.has(code) || REWARD_FAILURE_CODES.has(code));
+        const preconditionError = code != null && REWARD_PRECONDITION_CODES.has(code);
+        if (!rewardOutcomeHandled && !preconditionError) {
+          await this.markUnexpectedRewardFailure(businessId, paymentId, actor.sub, error);
         }
         this.logger.warn(
           `payment.process.failed payment=${paymentId} businessId=${businessId} ` +
@@ -3047,6 +3101,13 @@ export class PaymentsService {
         if (payment.status === 'REVERSED' || payment.rewardStatus === 'REVERSED') {
           throw apiError(HttpStatus.CONFLICT, 'PAYMENT_REVERSED', 'This reward was reversed.');
         }
+        if (payment.rewardStatus === 'NO_REWARD') {
+          throw apiError(
+            HttpStatus.CONFLICT,
+            'REWARD_NOT_ELIGIBLE',
+            'This payment was verified, but its calculated reward is zero under the configured rule and is not retryable.',
+          );
+        }
         const linkedStaffEarn = await tx.transaction.findFirst({
           where: { businessId, linkedPaymentId: payment.id, type: 'EARN' },
           select: { id: true },
@@ -3058,7 +3119,7 @@ export class PaymentsService {
             'This purchase has already been awarded by a staff member.',
           );
         }
-        if (payment.rewardStatus === 'AWARDED') {
+        if (payment.rewardStatus === 'REWARDED') {
           const wallet = await tx.coinWallet.findUnique({
             where: {
               customerId_businessId: { customerId: payment.customerId!, businessId },
@@ -3096,12 +3157,22 @@ export class PaymentsService {
         }
 
         const now = new Date();
+        await tx.paymentTransaction.update({
+          where: { id: payment.id },
+          data: { rewardStatus: 'PROCESSING', rewardReason: null },
+        });
         const business = await tx.business.findUnique({
           where: { id: businessId },
           select: { status: true },
         });
         if (!business || business.status !== 'ACTIVE') {
-          await this.markFailed(tx, payment.id, 'BUSINESS_NOT_ACTIVE', actor.sub);
+          await this.markRewardOutcome(
+            tx,
+            payment.id,
+            'REWARD_FAILED',
+            'BUSINESS_NOT_ACTIVE',
+            actor.sub,
+          );
           return {
             payment: await this.reload(tx, payment.id),
             coinsAwarded: 0,
@@ -3115,7 +3186,13 @@ export class PaymentsService {
           select: { role: true, status: true },
         });
         if (!customer || customer.role !== Role.CLIENT || customer.status !== 'ACTIVE') {
-          await this.markFailed(tx, payment.id, 'CLIENT_NOT_ACTIVE', actor.sub);
+          await this.markRewardOutcome(
+            tx,
+            payment.id,
+            'REWARD_FAILED',
+            'CLIENT_NOT_ACTIVE',
+            actor.sub,
+          );
           return {
             payment: await this.reload(tx, payment.id),
             coinsAwarded: 0,
@@ -3126,7 +3203,13 @@ export class PaymentsService {
         }
         const rule = await tx.coinRule.findUnique({ where: { businessId } });
         if (!rule || !rule.active) {
-          await this.markFailed(tx, payment.id, 'COIN_RULE_NOT_CONFIGURED', actor.sub);
+          await this.markRewardOutcome(
+            tx,
+            payment.id,
+            'REWARD_FAILED',
+            'COIN_RULE_NOT_CONFIGURED',
+            actor.sub,
+          );
           return {
             payment: await this.reload(tx, payment.id),
             coinsAwarded: 0,
@@ -3156,11 +3239,20 @@ export class PaymentsService {
           select: { balance: true, activatedAt: true },
         });
         if (!existingWallet) {
-          throw apiError(
-            HttpStatus.UNPROCESSABLE_ENTITY,
+          await this.markRewardOutcome(
+            tx,
+            payment.id,
+            'REWARD_FAILED',
             'CUSTOMER_NOT_IN_BUSINESS',
-            'Customer has no wallet at this business.',
+            actor.sub,
           );
+          return {
+            payment: await this.reload(tx, payment.id),
+            coinsAwarded: 0,
+            balanceAfter: 0,
+            alreadyRewarded: false,
+            rejection: 'CUSTOMER_NOT_IN_BUSINESS',
+          };
         }
         const walletBalance =
           rule.maxWalletBalance != null ? existingWallet.balance : null;
@@ -3194,7 +3286,14 @@ export class PaymentsService {
         });
 
         if (!evaluation.ok) {
-          await this.markFailed(tx, payment.id, evaluation.code, actor.sub);
+          const noReward = NO_REWARD_CODES.has(evaluation.code);
+          await this.markRewardOutcome(
+            tx,
+            payment.id,
+            noReward ? 'NO_REWARD' : 'REWARD_FAILED',
+            evaluation.code,
+            actor.sub,
+          );
           const fresh = await this.reload(tx, payment.id);
           return {
             payment: fresh,
@@ -3202,6 +3301,7 @@ export class PaymentsService {
             balanceAfter: existingWallet.balance,
             alreadyRewarded: false,
             rejection: evaluation.code,
+            noReward,
           };
         }
 
@@ -3246,7 +3346,8 @@ export class PaymentsService {
           where: { id: payment.id },
           data: {
             status: 'REWARDED',
-            rewardStatus: 'AWARDED',
+            rewardStatus: 'REWARDED',
+            rewardReason: null,
             coinsAwarded: coins,
             transactionId: ledger.id,
             processedAt: now,
@@ -3351,7 +3452,7 @@ export class PaymentsService {
     } catch (error) {
       if (isUniqueViolation(error)) {
         const existing = await this.prisma.paymentTransaction.findFirst({
-          where: { id: paymentId, businessId, rewardStatus: 'AWARDED' },
+          where: { id: paymentId, businessId, rewardStatus: 'REWARDED' },
           include: { customer: { select: { id: true, fullName: true, phone: true } } },
         });
         if (existing) {
@@ -3373,13 +3474,21 @@ export class PaymentsService {
     }
   }
 
-  private async markFailed(
+  /**
+   * Record a reward outcome without touching the verified payment status.
+   * NO_REWARD is a valid verified payment that earned zero coins.
+   * REWARD_FAILED is recoverable and may be retried with idempotency.
+   */
+  private async markRewardOutcome(
     tx: Prisma.TransactionClient,
     paymentId: string,
+    rewardStatus: 'NO_REWARD' | 'REWARD_FAILED',
     reason: string,
     actorId: string,
   ): Promise<void> {
-    this.logger.warn(`payment.reward_failed payment=${paymentId} reason=${reason}`);
+    const logPrefix =
+      rewardStatus === 'NO_REWARD' ? 'payment.reward_no_reward' : 'payment.reward_failed';
+    this.logger.warn(`${logPrefix} payment=${paymentId} reason=${reason}`);
     const now = new Date();
     const existing = await tx.paymentTransaction.findUnique({
       where: { id: paymentId },
@@ -3393,9 +3502,9 @@ export class PaymentsService {
     await tx.paymentTransaction.update({
       where: { id: paymentId },
       data: {
-        status: 'FAILED',
-        rewardStatus: 'FAILED',
-        failureReason: reason,
+        rewardStatus,
+        rewardReason: reason,
+        coinsAwarded: 0,
         processedAt: now,
         ...(existing?.providerId === 'ebirr'
           ? {
@@ -3403,9 +3512,8 @@ export class PaymentsService {
                 ...existingMeta,
                 ebirr: {
                   ...existingEbirr,
-                  workflowStage: 'FAILED',
-                  workflowStages: [...new Set([...existingStages, 'FAILED'])],
-                  verificationReason: reason,
+                  workflowStage: rewardStatus,
+                  workflowStages: [...new Set([...existingStages, rewardStatus])],
                 },
               } as Prisma.InputJsonValue,
             }
@@ -3415,12 +3523,53 @@ export class PaymentsService {
     await tx.auditLog.create({
       data: auditData({
         actorId,
-        action: 'payment.reward_failed',
+        action: rewardStatus === 'NO_REWARD' ? 'payment.reward_no_reward' : 'payment.reward_failed',
         entity: 'payment',
         entityId: paymentId,
-        metadata: { reason },
+        metadata: { reason, rewardStatus, paymentStatusPreserved: 'VERIFIED' },
       }),
     });
+  }
+
+  /**
+   * Last-resort safety net for unexpected reward exceptions. It records
+   * REWARD_FAILED only; it never changes the payment verification status.
+   */
+  private async markUnexpectedRewardFailure(
+    businessId: string,
+    paymentId: string,
+    actorId: string,
+    error: unknown,
+  ): Promise<void> {
+    let reason = 'REWARD_PROCESSING_ERROR';
+    if (error instanceof HttpException) {
+      const response = error.getResponse();
+      if (typeof response === 'object' && response !== null && 'code' in response) {
+        const code = (response as { code?: unknown }).code;
+        if (typeof code === 'string' && code.length > 0) reason = code;
+      }
+    }
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const payment = await tx.paymentTransaction.findFirst({
+          where: { id: paymentId, businessId },
+          select: { status: true, rewardStatus: true },
+        });
+        if (!payment) return;
+        if (
+          ['IGNORED', 'REVERSED', 'DUPLICATE'].includes(payment.status) ||
+          ['REWARDED', 'REVERSED'].includes(payment.rewardStatus)
+        ) {
+          return;
+        }
+        await this.markRewardOutcome(tx, paymentId, 'REWARD_FAILED', reason, actorId);
+      });
+    } catch (markError) {
+      this.logger.error(
+        `payment.reward_failure_record_failed payment=${paymentId} ` +
+          `error=${markError instanceof Error ? markError.message : String(markError)}`,
+      );
+    }
   }
 
   /**
@@ -3721,7 +3870,7 @@ export class PaymentsService {
     ) {
       return 'REJECTED';
     }
-    if (row.status === 'REWARDED' || row.rewardStatus === 'AWARDED') {
+    if (row.status === 'REWARDED' || row.rewardStatus === 'REWARDED') {
       return opts.alreadyRewarded ? 'ALREADY_REWARDED' : 'REWARDED';
     }
     const conflicts = conflictsOverride ?? this.scanConflicts(row);
@@ -3941,7 +4090,7 @@ export class PaymentsService {
     const sameCustomer =
       input.customerId != null && row.customerId === input.customerId;
     const smsCustomerUnidentified = input.customerId == null;
-    const rewarded = row.rewardStatus === 'AWARDED' || row.status === 'REWARDED';
+    const rewarded = row.rewardStatus === 'REWARDED' || row.status === 'REWARDED';
 
     // a) near-identical reference (O/0, I/1), within 30 days.
     if (
@@ -4053,7 +4202,7 @@ export class PaymentsService {
         transactionRef: { not: null },
         status: 'PENDING',
         verificationStatus: 'UNVERIFIED',
-        rewardStatus: 'NOT_AWARDED',
+        rewardStatus: 'NOT_PROCESSED',
       },
       include: {
         customer: { select: { id: true, fullName: true, phone: true } },
@@ -4102,7 +4251,7 @@ export class PaymentsService {
         transactionRef: null,
         scannedAt: null,
         status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] },
-        rewardStatus: 'NOT_AWARDED',
+        rewardStatus: 'NOT_PROCESSED',
       },
       include: {
         customer: { select: { id: true, fullName: true, phone: true } },
@@ -4194,7 +4343,7 @@ export class PaymentsService {
         customerId,
         id: { not: excludePaymentId },
         status: 'REWARDED',
-        rewardStatus: 'AWARDED',
+        rewardStatus: 'REWARDED',
         transactionAt: { gte: from, lte: to },
       },
       orderBy: [{ transactionAt: 'desc' }, { createdAt: 'desc' }],
@@ -4387,7 +4536,7 @@ export class PaymentsService {
         return {
           payment: this.toResponse(existing),
           scanStatus:
-            existing.status === 'REWARDED' || existing.rewardStatus === 'AWARDED'
+            existing.status === 'REWARDED' || existing.rewardStatus === 'REWARDED'
               ? 'ALREADY_REWARDED'
               : this.computeScanStatus(existing, baseConflicts),
           duplicate: true,
@@ -4416,7 +4565,7 @@ export class PaymentsService {
         if (code.startsWith('RECEIVER_ACCOUNT_')) conflicts.add(code);
       }
       const conflictList = [...conflicts];
-      const willBeRewarded = existing.status === 'REWARDED' || existing.rewardStatus === 'AWARDED';
+      const willBeRewarded = existing.status === 'REWARDED' || existing.rewardStatus === 'REWARDED';
       const update: Prisma.PaymentTransactionUpdateInput = {
         scannedBy: { connect: { id: ctx.actor.sub } },
         scannedAt: now,
@@ -4571,7 +4720,7 @@ export class PaymentsService {
         status: 'PENDING',
         verificationStatus: 'UNVERIFIED',
         matchStatus: ctx.selectedCustomerId ? 'MANUAL' : 'UNMATCHED',
-        rewardStatus: 'NOT_AWARDED',
+        rewardStatus: 'NOT_PROCESSED',
         customerId: ctx.selectedCustomerId,
         idempotencyKey: ctx.idempotencyKey,
         createdById: ctx.actor.sub,
@@ -4693,7 +4842,7 @@ export class PaymentsService {
             rewardError = error instanceof Error ? error.message : 'Reward failed';
             fresh = await this.findPayment(businessId, result.payment.id);
           }
-        } else if (result.duplicate && fresh.rewardStatus === 'AWARDED') {
+        } else if (result.duplicate && fresh.rewardStatus === 'REWARDED') {
           rewardCoins = fresh.coinsAwarded;
         }
         const extras = await this.loadWalletExtras(businessId, [fresh]);
@@ -4744,7 +4893,7 @@ export class PaymentsService {
     ) {
       return { payment: scan, shouldAutoProcess: false, duplicate: true };
     }
-    if (scan.rewardStatus === 'AWARDED' || scan.status === 'REWARDED' || scan.smsMatchedAt != null) {
+    if (scan.rewardStatus === 'REWARDED' || scan.status === 'REWARDED' || scan.smsMatchedAt != null) {
       return { payment: scan, shouldAutoProcess: false, duplicate: true };
     }
 
@@ -5242,6 +5391,7 @@ export class PaymentsService {
       verificationStatus: row.verificationStatus,
       matchStatus: row.matchStatus,
       rewardStatus: row.rewardStatus,
+      rewardReason: row.rewardReason,
       customerId: row.customerId,
       customerCode: extras?.customerCode ?? null,
       walletBalance: extras?.walletBalance ?? null,

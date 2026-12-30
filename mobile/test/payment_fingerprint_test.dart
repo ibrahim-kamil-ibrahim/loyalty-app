@@ -93,7 +93,7 @@ void main() {
           'status': 'REWARDED',
           'verificationStatus': 'VERIFIED',
           'matchStatus': 'LEARNED_NAME',
-          'rewardStatus': 'AWARDED',
+          'rewardStatus': 'REWARDED',
           'coinsAwarded': 5,
           'createdAt': '2026-12-29T07:31:00.000Z',
           'updatedAt': '2026-12-29T07:31:00.000Z',

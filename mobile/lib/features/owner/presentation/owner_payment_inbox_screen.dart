@@ -489,7 +489,15 @@ class PaymentCard extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    OwnerBadge(item.status, color: statusColor),
+                    OwnerBadge(
+                      '${l10n.ownerPaymentStatus}: ${paymentStatusLabel(l10n, item.status)}',
+                      color: item.isRewarded ? AppPalette.success : statusColor,
+                    ),
+                    if (item.isRewarded || item.isNoReward || item.isRewardFailed)
+                      OwnerBadge(
+                        '${l10n.ownerRewardStatus}: ${rewardStatusLabel(l10n, item.rewardStatus)}',
+                        color: OwnerBadge.colorFor(item.rewardStatus),
+                      ),
                     if (!item.isVerified) OwnerBadge(item.verificationStatus),
                     if (item.autoMatchedByName)
                       OwnerBadge(l10n.ownerAutoMatchedByName, color: AppPalette.info),

@@ -347,6 +347,8 @@ export type EbirrPaymentSummary = {
   unmatchedCustomers: number;
   duplicates: number;
   failed: number;
+  noReward: number;
+  rewardFailed: number;
   totalRevenueEtb: string;
   totalCoinsDistributed: number;
 };
@@ -363,6 +365,8 @@ export type EbirrPaymentRow = {
   verificationStatus: string;
   matchStatus: string;
   rewardStatus: string;
+  rewardReason: string | null;
+  failureReason: string | null;
   coinsAwarded: number;
   customerName: string | null;
   customerPhone: string | null;

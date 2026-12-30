@@ -44,7 +44,39 @@ String scanConflictLabel(AppLocalizations l10n, String code) =>
       'SCAN_DATE_MISSING' => l10n.scanConflictDateMissing,
       'SCAN_DATE_IN_FUTURE' => l10n.scanConflictDateInFuture,
       'SCAN_DATE_TOO_OLD' => l10n.scanConflictDateTooOld,
+      'AMOUNT_TOO_SMALL' ||
+      'EARN_BELOW_MIN_PURCHASE' =>
+        l10n.ownerRewardBelowMinimum,
+      'EARN_WALLET_FULL' => l10n.ownerRewardWalletFull,
+      'DAILY_LIMIT_REACHED' => l10n.ownerRewardDailyLimit,
+      'COIN_RULE_NOT_CONFIGURED' => l10n.ownerRewardRuleMissing,
+      'BUSINESS_NOT_ACTIVE' => l10n.ownerRewardBusinessInactive,
+      'CLIENT_NOT_ACTIVE' => l10n.ownerRewardCustomerInactive,
+      'CUSTOMER_NOT_IN_BUSINESS' => l10n.ownerRewardNoWallet,
+      'REWARD_PROCESSING_ERROR' => l10n.ownerRewardTechnicalFailure,
       _ => l10n.scanConflictGeneric,
+    };
+
+String paymentStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status.toUpperCase()) {
+      'VERIFIED' => l10n.ownerPaymentVerified,
+      'REWARDED' => l10n.ownerPaymentVerified,
+      'FAILED' => l10n.ownerTabFailed,
+      'REVERSED' => l10n.ownerPaymentReversedStatus,
+      'IGNORED' => l10n.scanConflictIgnored,
+      'DUPLICATE' => l10n.scanConflictDuplicate,
+      _ => status,
+    };
+
+String rewardStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status.toUpperCase()) {
+      'REWARDED' => l10n.ownerRewardRewarded,
+      'NO_REWARD' => l10n.ownerRewardNoReward,
+      'REWARD_FAILED' => l10n.ownerRewardFailed,
+      'PROCESSING' => l10n.ownerRewardProcessing,
+      'REVERSED' => l10n.ownerRewardReversed,
+      'NOT_PROCESSED' => l10n.ownerRewardNotProcessed,
+      _ => status,
     };
 
 String paymentSourceLabel(AppLocalizations l10n, String source) =>

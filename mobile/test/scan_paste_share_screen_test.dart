@@ -46,7 +46,7 @@ class _FakeOwnerApi extends OwnerApi {
         'status': 'PENDING',
         'verificationStatus': 'UNVERIFIED',
         'matchStatus': 'UNMATCHED',
-        'rewardStatus': 'NOT_AWARDED',
+        'rewardStatus': 'NOT_PROCESSED',
         'source': 'MANUAL',
         'smsMatched': false,
         'coinsAwarded': 0,

@@ -452,8 +452,13 @@
         "UNMATCHED": "Macmiil aan la waafajin",
         "DUPLICATE": "Nuqul",
         "FAILED": "Guul daray",
-        "REVERSED": "La celiyay"
-      }
+        "REVERSED": "La celiyay",
+        "NO_REWARD": "Abaalmarin ma jiro",
+        "REWARD_FAILED": "Abaalmarinta wuu guul darreystay"
+      },
+      "reward": "Abaalmarin",
+      "noReward": "Abaalmarin ma jiro",
+      "rewardFailed": "Abaalmarinta wuu guul darreystay"
     }
   },
   "common": {
@@ -527,7 +532,11 @@
       "UNMATCHED": "Aan la waafajin",
       "AWARDED": "La bixiyay",
       "NOT_AWARDED": "Aan la bixin",
-      "REJECTED": "La diiday"
+      "REJECTED": "La diiday",
+      "NOT_PROCESSED": "Lama hawlgelin",
+      "PROCESSING": "Waa socota",
+      "NO_REWARD": "Abaalmarin ma jiro",
+      "REWARD_FAILED": "Abaalmarinta wuu guul darreystay"
     },
     "optional": "Ikhtiyaari",
     "categories": {

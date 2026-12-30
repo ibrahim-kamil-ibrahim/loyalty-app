@@ -139,10 +139,19 @@ class OwnerBadge extends StatelessWidget {
   final Color? color;
 
   static Color colorFor(String status) => switch (status.toUpperCase()) {
-        'ACTIVE' || 'VERIFIED' || 'REWARDED' || 'AWARDED' || 'MATCHED' || 'PARSED' => AppPalette.success,
-        'PENDING' || 'PENDING_CUSTOMER_MATCH' || 'UNVERIFIED' || 'DRAFT' || 'GENERATED' => AppPalette.warning,
-        'FAILED' || 'REJECTED' || 'SUSPENDED' || 'DISABLED' || 'CANCELLED' => AppPalette.danger,
-        'IGNORED' || 'DUPLICATE' || 'EXPIRED' || 'ENDED' => AppPalette.info,
+        'ACTIVE' || 'VERIFIED' || 'REWARDED' || 'AWARDED' || 'MATCHED' || 'PARSED' =>
+          AppPalette.success,
+        'PENDING' ||
+        'PENDING_CUSTOMER_MATCH' ||
+        'UNVERIFIED' ||
+        'NO_REWARD' ||
+        'DRAFT' ||
+        'GENERATED' =>
+          AppPalette.warning,
+        'FAILED' || 'REWARD_FAILED' || 'REJECTED' || 'SUSPENDED' || 'DISABLED' || 'CANCELLED' =>
+          AppPalette.danger,
+        'IGNORED' || 'DUPLICATE' || 'EXPIRED' || 'ENDED' || 'NOT_PROCESSED' || 'PROCESSING' =>
+          AppPalette.info,
         _ => AppPalette.primary,
       };
 

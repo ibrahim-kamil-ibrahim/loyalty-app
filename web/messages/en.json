@@ -452,8 +452,13 @@
         "UNMATCHED": "Unmatched customer",
         "DUPLICATE": "Duplicate",
         "FAILED": "Failed",
-        "REVERSED": "Reversed"
-      }
+        "REVERSED": "Reversed",
+        "NO_REWARD": "No reward",
+        "REWARD_FAILED": "Reward failed"
+      },
+      "reward": "Reward",
+      "noReward": "No reward",
+      "rewardFailed": "Reward failed"
     }
   },
   "common": {
@@ -527,7 +532,11 @@
       "UNMATCHED": "Unmatched",
       "AWARDED": "Awarded",
       "NOT_AWARDED": "Not awarded",
-      "REJECTED": "Rejected"
+      "REJECTED": "Rejected",
+      "NOT_PROCESSED": "Not processed",
+      "PROCESSING": "Processing",
+      "NO_REWARD": "No reward",
+      "REWARD_FAILED": "Reward failed"
     },
     "optional": "Optional",
     "categories": {

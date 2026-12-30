@@ -504,6 +504,7 @@ class OwnerApi {
     String? smsFingerprint,
     bool? smsDistinctive,
     String? parserVersion,
+    String? deviceId,
     bool autoProcess = false,
   }) async {
     final response = await mapDioErrors(
@@ -532,6 +533,7 @@ class OwnerApi {
           'smsFingerprint': ?smsFingerprint,
           'smsDistinctive': ?smsDistinctive,
           'parserVersion': ?parserVersion,
+          'deviceId': ?deviceId,
         },
       ),
     );
@@ -683,6 +685,19 @@ class OwnerApi {
         .whereType<Map<String, dynamic>>()
         .map(PaymentItem.fromJson)
         .toList(growable: false);
+  }
+
+  Future<void> registerPaymentDevice(
+    String businessId, {
+    required String providerId,
+    required String deviceId,
+  }) async {
+    await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/devices',
+        data: {'providerId': providerId, 'deviceId': deviceId},
+      ),
+    );
   }
 
   Future<PaymentItem> scanPaymentDetail(String businessId, String paymentId) async {

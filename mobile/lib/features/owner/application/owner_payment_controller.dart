@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -275,6 +276,16 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
   static const _maxEvents = 25;
   static const _settingsVersion = 2;
   Timer? _retryTimer;
+  final Set<String> _registeredPaymentDevices = {};
+
+  String _paymentDeviceId(SharedPreferences prefs) {
+    final existing = prefs.getString(PrefKeys.ownerPaymentDeviceId);
+    if (existing != null && existing.length >= 16) return existing;
+    final random = Random.secure();
+    final id = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    unawaited(prefs.setString(PrefKeys.ownerPaymentDeviceId, id));
+    return id;
+  }
 
   @override
   Future<OwnerPaymentState> build() async {
@@ -725,6 +736,19 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
         final settings = state.value?.settings ?? current.settings;
         final now = DateTime.now().toUtc();
         try {
+          String? deviceId;
+          if (item.providerId == 'ebirr') {
+            deviceId = _paymentDeviceId(prefs);
+            final registrationKey = '${item.businessId}:ebirr:$deviceId';
+            if (!_registeredPaymentDevices.contains(registrationKey)) {
+              await api.registerPaymentDevice(
+                item.businessId,
+                providerId: 'ebirr',
+                deviceId: deviceId,
+              );
+              _registeredPaymentDevices.add(registrationKey);
+            }
+          }
           final ingested = await api.ingestPayment(
             item.businessId,
             providerId: item.providerId,
@@ -746,6 +770,7 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
             smsFingerprint: item.smsFingerprint,
             smsDistinctive: item.smsFingerprint != null ? item.smsDistinctive : null,
             parserVersion: item.parserVersion,
+            deviceId: deviceId,
             autoProcess: settings.autoProcessTrusted,
           );
           pending.removeAt(index);

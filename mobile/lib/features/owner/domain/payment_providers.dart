@@ -652,6 +652,10 @@ class TelebirrPaymentParser extends BasePaymentParser {
       );
 }
 
+/// EBirr-specific parser with independent templates for the common official
+/// confirmation SMS shapes. Parsing is only a detection signal; the backend
+/// decides verification/reward using trusted-device + receiving-account
+/// evidence and the business coin rule.
 class EbirrPaymentParser extends BasePaymentParser {
   const EbirrPaymentParser();
 
@@ -661,9 +665,289 @@ class EbirrPaymentParser extends BasePaymentParser {
         name: 'Ebirr',
         kind: 'wallet',
         senderAliases: ['ebirr', 'e-birr'],
-        parserVersion: 'ebirr-1',
+        parserVersion: 'ebirr-2',
         supported: true,
       );
+
+  static final _headerPattern = RegExp(
+    r'\[\s*[-–—]?\s*e-?birr(?:\s*[-–—][^\]]+)?\s*[-–—]?\s*\]',
+    caseSensitive: false,
+  );
+  static final _otpPattern = RegExp(
+    r'\b(otp|one[\s-]?time|verification\s*code|password|passcode|pin)\b',
+    caseSensitive: false,
+  );
+  static final _otpDisclaimer = RegExp(
+    r"(?:do\s+not|don'?t|never)\s+share.{0,40}\b(?:otp|pin|password)\b",
+    caseSensitive: false,
+  );
+  static final _failurePattern = RegExp(
+    r'\b(failed|unsuccessful|declined|rejected|cancell?ed|reversed|reversal|refund(?:ed)?|returned)\b',
+    caseSensitive: false,
+  );
+  static final _outgoingPattern = RegExp(
+    r'\b(debited|withdrawn|withdrawal|you\s+have\s+sent|you\s+sent|sent\s+to|transferred\s+to|you\s+have\s+transferred|paid\s+to|you\s+have\s+paid|you\s+paid|payment\s+of|charged|airtime|purchase(?:d)?)\b',
+    caseSensitive: false,
+  );
+  static final _incomingPattern = RegExp(
+    r'\b(you\s+have\s+received|you\s+received|received\s+from|credited|deposited|deposit|payment\s+received|transferred\s+to\s+you|sent\s+you|added\s+to\s+(?:your\s+|the\s+)?account)\b',
+    caseSensitive: false,
+  );
+
+  /// Template 1: "[–EBIRR-KAAFI–] Ref:... Confirmed. ETB5 Received from Name (phone), Date: dd/MM/yy HH:mm:ss"
+  bool _matchesConfirmationTemplate(String body, String lower) {
+    return _headerPattern.hasMatch(body) &&
+        RegExp(r'\bconfirmed\b', caseSensitive: false).hasMatch(lower) &&
+        RegExp(r'\breceived\s+from\b', caseSensitive: false).hasMatch(lower);
+  }
+
+  /// Template 2: header/free-form EBirr credit alert ("You have received ETB ...
+  /// from Name (phone)" / "Credited with ETB ..."). Outgoing and failed cues
+  /// are rejected before template selection.
+  bool _matchesCreditTemplate(String lower) {
+    return RegExp(r'\b(you\s+have\s+received|you\s+received|credited|deposited|payment\s+received)\b',
+            caseSensitive: false)
+        .hasMatch(lower) &&
+        RegExp(r'\b(etb|birr)\b', caseSensitive: false).hasMatch(lower);
+  }
+
+  static String? _normalizeAmount(String? raw) {
+    if (raw == null) return null;
+    var value = raw.trim().replaceAll(',', '');
+    if (value.contains(',') && value.contains('.')) {
+      value = value.replaceAll(',', '');
+    }
+    if (!RegExp(r'^\d{1,10}(\.\d{1,2})?$').hasMatch(value)) return null;
+    final whole = value.split('.').first.replaceFirst(RegExp(r'^0+'), '');
+    if ((whole.isEmpty ? '0' : whole) == '0') return null;
+    return value;
+  }
+
+  static String? _extractAmount(String body) {
+    // Never pick the post-transaction balance as the payment amount.
+    final paymentPart = body
+        .split(RegExp(r'\b(?:your\s+|new\s+)?(?:a/c\s+)?balance\s*(?:is)?\b', caseSensitive: false))
+        .first;
+    final patterns = <RegExp>[
+      RegExp(r'(?:ETB|Birr)\s*[:#]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false),
+      RegExp(r'([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr)', caseSensitive: false),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(paymentPart);
+      if (match == null) continue;
+      final normalized = _normalizeAmount(match.group(1));
+      if (normalized != null) return normalized;
+    }
+    return null;
+  }
+
+  static String? _extractReference(String body) {
+    final patterns = <RegExp>[
+      RegExp(
+        r'\b(?:ref(?:erence)?|txn(?:\s*ref)?|trx|transaction(?:\s*(?:id|no\.?|number))?)\s*(?:no\.?|number|id|code)?\s*(?:is|[:#\-=])?\s*([A-Za-z0-9][A-Za-z0-9_\-]{3,39})',
+        caseSensitive: false,
+      ),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(body);
+      if (match == null) continue;
+      final ref = match.group(1)!.toUpperCase();
+      if (!RegExp(r'\d').hasMatch(ref)) continue;
+      if (const {'SUCCESS', 'FAILED', 'COMPLETED', 'PAYMENT', 'CONFIRMED'}.contains(ref)) continue;
+      return ref;
+    }
+    return null;
+  }
+
+  static String? _extractCustomerName(String body) {
+    final patterns = <RegExp>[
+      RegExp(
+        r"\b(?:received\s+from|from)\s+([A-Za-z][A-Za-z.'’\-]*(?:\s+[A-Za-z][A-Za-z.'’\-]*){0,6}?)\s*(?=\(|,|\s+on\b|\s+at\b|\s+with\b|$)",
+        caseSensitive: false,
+      ),
+      RegExp(
+        r"\b(?:payer|customer|sender)\s*[:\-]\s*([A-Za-z][A-Za-z.'’\-]*(?:\s+[A-Za-z][A-Za-z.'’\-]*){0,6})",
+        caseSensitive: false,
+      ),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(body);
+      if (match == null) continue;
+      final name = match.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (name.length < 2) continue;
+      final lower = name.toLowerCase();
+      if (const {'account', 'your account', 'customer', 'client', 'ebirr', 'wallet'}.contains(lower)) {
+        continue;
+      }
+      if (RegExp(r'^\d').hasMatch(name)) continue;
+      return name;
+    }
+    return null;
+  }
+
+  static String? _extractCustomerPhone(String body) {
+    // Prefer the explicit parenthesised phone next to the sender name.
+    final paren = RegExp(r'\(\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8})\s*\)').firstMatch(body);
+    if (paren != null) {
+      final normalized = normalizePhone(paren.group(1)!);
+      if (RegExp(r'^\+251[79]\d{8}$').hasMatch(normalized)) return normalized;
+    }
+    final pattern = RegExp(r'(?<![\d])(?:\+?251|0)?[79]\d{8}(?![\d])');
+    for (final match in pattern.allMatches(body)) {
+      final normalized = normalizePhone(match.group(0)!);
+      if (RegExp(r'^\+251[79]\d{8}$').hasMatch(normalized)) return normalized;
+    }
+    return null;
+  }
+
+  static ({DateTime? instant, String? dateOnly}) _extractDateInfo(String body) {
+    // ISO date-time first.
+    final iso = RegExp(
+      r'(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (iso != null) {
+      final date = _formatDateOnly(iso.group(1)!, iso.group(2)!, iso.group(3)!);
+      if (iso.group(4) == null) return (instant: null, dateOnly: date);
+      return (
+        instant: _addisToUtc(
+          iso.group(1)!,
+          iso.group(2)!,
+          iso.group(3)!,
+          iso.group(4)!,
+          iso.group(5)!,
+          iso.group(6),
+          iso.group(7),
+        ),
+        dateOnly: null,
+      );
+    }
+    // EBirr uses DD/MM/YY or DD/MM/YYYY (and hyphen variants), optionally with time.
+    final dmy = RegExp(
+      r'(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:[,\s]+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (dmy != null) {
+      var yearRaw = dmy.group(3)!;
+      if (yearRaw.length == 2) yearRaw = '20$yearRaw';
+      final date = _formatDateOnly(yearRaw, dmy.group(2)!, dmy.group(1)!);
+      if (dmy.group(4) == null) return (instant: null, dateOnly: date);
+      return (
+        instant: _addisToUtc(
+          yearRaw,
+          dmy.group(2)!,
+          dmy.group(1)!,
+          dmy.group(4)!,
+          dmy.group(5)!,
+          dmy.group(6),
+          dmy.group(7),
+        ),
+        dateOnly: null,
+      );
+    }
+    return (instant: null, dateOnly: null);
+  }
+
+  static String? _formatDateOnly(String yearRaw, String monthRaw, String dayRaw) {
+    final year = int.tryParse(yearRaw);
+    final month = int.tryParse(monthRaw);
+    final day = int.tryParse(dayRaw);
+    if (year == null || month == null || day == null) return null;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    final check = DateTime.utc(year, month, day);
+    if (check.year != year || check.month != month || check.day != day) return null;
+    return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+  }
+
+  static DateTime? _addisToUtc(
+    String yearRaw,
+    String monthRaw,
+    String dayRaw,
+    String hourRaw,
+    String minuteRaw,
+    String? secondRaw,
+    String? ampm,
+  ) {
+    final year = int.tryParse(yearRaw);
+    final month = int.tryParse(monthRaw);
+    final day = int.tryParse(dayRaw);
+    if (year == null || month == null || day == null) return null;
+    var hour = int.tryParse(hourRaw) ?? 0;
+    final minute = int.tryParse(minuteRaw) ?? 0;
+    final second = int.tryParse(secondRaw ?? '') ?? 0;
+    if (ampm != null) {
+      final marker = ampm.toUpperCase();
+      if (marker == 'PM' && hour < 12) hour += 12;
+      if (marker == 'AM' && hour == 12) hour = 0;
+    }
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+      return null;
+    }
+    final local = DateTime.utc(year, month, day, hour, minute, second);
+    if (local.year != year || local.month != month || local.day != day) return null;
+    return local.subtract(const Duration(hours: 3));
+  }
+
+  @override
+  PaymentParseResult parse(PaymentSms sms) {
+    final body = sms.body.trim();
+    if (body.isEmpty) {
+      return PaymentParseResult.unrecognized(reason: 'EMPTY_MESSAGE', providerId: info.id);
+    }
+    final lower = body.toLowerCase();
+    final amount = _extractAmount(body);
+    if (amount == null) {
+      return PaymentParseResult.unrecognized(reason: 'NO_AMOUNT', providerId: info.id);
+    }
+    final hasCredit = _incomingPattern.hasMatch(lower);
+    final otp = _otpPattern.hasMatch(lower);
+    if (otp && !(_otpDisclaimer.hasMatch(lower) && hasCredit && amount.isNotEmpty)) {
+      return PaymentParseResult.ignored('NOT_A_PAYMENT', providerId: info.id);
+    }
+    if (_failurePattern.hasMatch(lower)) {
+      return PaymentParseResult.ignored(
+        hasCredit ? 'PAYMENT_FAILED' : 'PAYMENT_REVERSED',
+        providerId: info.id,
+      );
+    }
+    if (_outgoingPattern.hasMatch(lower)) {
+      return PaymentParseResult.ignored('OUTGOING_PAYMENT', providerId: info.id);
+    }
+    // Independently testable templates.
+    final templateMatched = _matchesConfirmationTemplate(body, lower) ||
+        _matchesCreditTemplate(lower);
+    if (!templateMatched || !hasCredit) {
+      return PaymentParseResult.unrecognized(reason: 'NO_CREDIT_INDICATOR', providerId: info.id);
+    }
+
+    final ref = _extractReference(body);
+    final dateInfo = _extractDateInfo(body);
+    return PaymentParseResult.parsed(
+      ParsedPayment(
+        providerId: info.id,
+        providerName: info.name,
+        senderId: sms.sender.trim(),
+        amountEtb: amount,
+        direction: PaymentDirection.credit,
+        successful: true,
+        receivedAt: sms.receivedAt,
+        transactionAt: dateInfo.instant,
+        transactionDate: dateInfo.dateOnly,
+        transactionTimeUnknown: dateInfo.dateOnly != null,
+        transactionRef: ref,
+        customerPhone: _extractCustomerPhone(body),
+        customerName: _extractCustomerName(body),
+        payerAccountMasked: BasePaymentParser.extractPayerAccountMasked(body),
+        receiverName: BasePaymentParser.extractReceiverName(body),
+        receiverAccount: BasePaymentParser.extractReceiverAccount(body),
+        senderName: BasePaymentParser.extractBySenderName(body),
+        receiptUrl: BasePaymentParser.extractReceiptUrl(body),
+        parserVersion: parserVersion,
+        referenceMissing: ref == null,
+      ),
+    );
+  }
 }
 
 class CbePaymentParser extends BasePaymentParser {

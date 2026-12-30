@@ -763,3 +763,21 @@ model IncomeExpenseEntryHistory {
   @@index([entryId, createdAt])
   @@map("income_expense_entry_history")
 }
+
+// Registered owner app installations trusted to submit payment SMS for a
+// business. Used for EBirr receiver evidence together with a single registered
+// EBirr receiving account; raw device ids are never stored.
+model OwnerPaymentDevice {
+  id           String   @id @default(uuid()) @db.Uuid
+  businessId   String   @map("business_id") @db.Uuid
+  ownerUserId  String   @map("owner_user_id") @db.Uuid
+  providerId   String   @default("ebirr") @map("provider_id") @db.VarChar(40)
+  deviceIdHash String   @map("device_id_hash") @db.VarChar(64)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+  lastSeenAt   DateTime @default(now()) @map("last_seen_at")
+
+  @@unique([businessId, ownerUserId, providerId, deviceIdHash], map: "owner_payment_devices_business_owner_provider_device_key")
+  @@index([businessId, providerId, active], map: "owner_payment_devices_business_provider_active_idx")
+  @@map("owner_payment_devices")
+}

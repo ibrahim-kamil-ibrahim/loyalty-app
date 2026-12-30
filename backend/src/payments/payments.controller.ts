@@ -22,12 +22,14 @@ import {
   MatchPaymentInput,
   PaymentIngestResponse,
   PaymentPayerAliasResponse,
+  PaymentDeviceResponse,
   PaymentQuery,
   PaymentResponse,
   PaymentRewardResponse,
   PaymentSettingsResponse,
   ProcessPaymentInput,
   ReceivingAccountInput,
+  RegisterPaymentDeviceInput,
   ReceivingAccountResponse,
   ReversePaymentInput,
   ScanPaymentInput,
@@ -51,6 +53,17 @@ export class PaymentsController {
   @Roles(Role.OWNER)
   providers() {
     return this.payments.providers();
+  }
+
+  @Post('devices')
+  @Roles(Role.OWNER)
+  @ApiOkResponse({ type: PaymentDeviceResponse })
+  registerDevice(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Body() input: RegisterPaymentDeviceInput,
+  ): Promise<PaymentDeviceResponse> {
+    return this.payments.registerOwnerDevice(requireUser(request), businessId, input);
   }
 
   @Get('summary')

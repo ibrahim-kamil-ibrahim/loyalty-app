@@ -50,7 +50,8 @@
       "closeMenu": "Baalcha cufi",
       "signedInAs": "Akka seene",
       "owners": "Abbootii daldalaa",
-      "cards": "Kaardii Fiizikaalaa"
+      "cards": "Kaardii Fiizikaalaa",
+      "ebirrPayments": "Kaffaltii EBirr"
     },
     "login": {
       "title": "Seensa Super Admin",
@@ -419,6 +420,40 @@
       "saveFailed": "Olkaa'uun hin milkoofne.",
       "source": "Madda: {source}",
       "httpError": "Gaaffiin hin milkoofne (HTTP {status})."
+    },
+    "ebirrPayments": {
+      "title": "Kaffaltii EBirr",
+      "subtitle": "Mirkaneessa ofumaan, walitti fiduu maamiltootaa fi hordoffii badhaasa saantimaa.",
+      "autoVerified": "Ofumaan mirkanaa'e",
+      "autoRewarded": "Ofumaan badhaafame",
+      "pendingReview": "Gamaggama irratti",
+      "unmatched": "Maamiltoota wal hin fidne",
+      "duplicates": "Irra deebiin",
+      "failed": "Kufe",
+      "revenue": "Galii EBirr",
+      "coinsDistributed": "Saantimoota raabsaman",
+      "view": "Ilaalcha",
+      "search": "Barbaadi",
+      "searchPlaceholder": "Wabii, maamila, bilbila yookaan daldala",
+      "apply": "Hojiirra oolchi",
+      "empty": "Kaffaltiin EBirr hin argamne.",
+      "reference": "Wabii",
+      "amount": "Hamma",
+      "customer": "Maamila",
+      "business": "Daldala",
+      "date": "Guyyaa",
+      "status": "Haala",
+      "reason": "Sababa mirkaneessaa",
+      "tabs": {
+        "ALL": "Hunda",
+        "AUTO_VERIFIED": "Ofumaan mirkanaa'e",
+        "AUTO_REWARDED": "Ofumaan badhaafame",
+        "PENDING": "Gamaggama irratti",
+        "UNMATCHED": "Maamila wal hin fidne",
+        "DUPLICATE": "Irra deebiin",
+        "FAILED": "Kufe",
+        "REVERSED": "Deebi'e"
+      }
     }
   },
   "common": {
@@ -479,7 +514,20 @@
       "OM": "Afaan Oromoo",
       "GENERATED": "Uumameera",
       "DISABLED": "Cufameera",
-      "SO": "Somali"
+      "SO": "Somali",
+      "VERIFIED": "Mirkanaa'e",
+      "PENDING_CUSTOMER_MATCH": "Walitti fiduu maamilaa barbaachisa",
+      "REWARDED": "Badhaafame",
+      "DUPLICATE": "Irra deebiin",
+      "FAILED": "Kufe",
+      "REVERSED": "Deebi'e",
+      "IGNORED": "Tuffatame",
+      "UNVERIFIED": "Hin mirkanaa'ne",
+      "MATCHED": "Waliin fudhatame",
+      "UNMATCHED": "Wal hin fidne",
+      "AWARDED": "Kenneeffame",
+      "NOT_AWARDED": "Hin kenneffamne",
+      "REJECTED": "Didame"
     },
     "optional": "Filannoo",
     "categories": {

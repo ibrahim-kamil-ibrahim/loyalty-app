@@ -1,4 +1,11 @@
-import { backend, unwrap, withReauth } from './client';
+import {
+  API_URL,
+  backend,
+  errorFromResponse,
+  getAccessToken,
+  unwrap,
+  withReauth,
+} from './client';
 import type {
   AdminCustomer,
   AdminStats,
@@ -328,5 +335,73 @@ export async function getReportCsv(query: {
     });
     if (!response.ok) throw new Error(`Report export failed (${response.status}).`);
     return (data as unknown as string) ?? '';
+  });
+}
+
+// --- EBirr automatic payment monitoring ------------------------------------
+
+export type EbirrPaymentSummary = {
+  autoVerified: number;
+  autoRewarded: number;
+  pendingReview: number;
+  unmatchedCustomers: number;
+  duplicates: number;
+  failed: number;
+  totalRevenueEtb: string;
+  totalCoinsDistributed: number;
+};
+
+export type EbirrPaymentRow = {
+  id: string;
+  businessId: string;
+  businessName: string;
+  transactionRef: string | null;
+  amountEtb: string;
+  transactionAt: string;
+  createdAt: string;
+  status: string;
+  verificationStatus: string;
+  matchStatus: string;
+  rewardStatus: string;
+  coinsAwarded: number;
+  customerName: string | null;
+  customerPhone: string | null;
+  workflowStage: string | null;
+  autoVerified: boolean;
+  autoRewarded: boolean;
+  verificationReason: string | null;
+};
+
+export function getEbirrSummary(): Promise<EbirrPaymentSummary> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/ebirr-payments/summary`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as EbirrPaymentSummary;
+  });
+}
+
+export function listEbirrPayments(query: {
+  tab?: string;
+  status?: string;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+} = {}): Promise<Page<EbirrPaymentRow>> {
+  return withReauth(async () => {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    }
+    const qs = params.toString();
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/admin/ebirr-payments${qs ? `?${qs}` : ''}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as Page<EbirrPaymentRow>;
   });
 }

@@ -197,6 +197,43 @@ export class IngestPaymentInput {
   @IsString()
   @MaxLength(40)
   parserVersion?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Registered owner-app device id. Required for automatic EBirr receiver/device evidence.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  deviceId?: string;
+}
+
+/** POST /businesses/:businessId/payments/devices */
+export class RegisterPaymentDeviceInput {
+  @ApiProperty({ example: 'ebirr', enum: ['ebirr'] })
+  @IsIn(['ebirr'])
+  providerId!: 'ebirr';
+
+  @ApiProperty({ example: 'device-uuid-or-random-hex' })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  deviceId!: string;
+}
+
+export class PaymentDeviceResponse {
+  @ApiProperty()
+  id!: string;
+
+  @ApiProperty()
+  providerId!: string;
+
+  @ApiProperty()
+  active!: boolean;
+
+  @ApiProperty()
+  registeredAt!: string;
 }
 
 /** POST /businesses/:businessId/payments/scan */

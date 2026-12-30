@@ -1,0 +1,476 @@
+import 'dotenv/config';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { hash } from '@node-rs/argon2';
+import type { ConfigService } from '@nestjs/config';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { AppModule } from '../src/app.module.js';
+import { SMS_PROVIDER, type SmsProvider } from '../src/auth/sms/sms.provider.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+
+const TEST_URL = process.env.TEST_DATABASE_URL;
+const describeWithDb = TEST_URL ? describe : describe.skip;
+
+class NoopSms implements SmsProvider {
+  async send(): Promise<void> {}
+}
+
+const PASSWORD = 'EbirrPass1!';
+const OWNER1_PHONE = '+251911500001';
+const OWNER2_PHONE = '+251911500002';
+const CLIENT_PHONE = '+251980030903';
+const NO_WALLET_PHONE = '+251911500004';
+const UNKNOWN_PHONE = '+251911999999';
+const DEVICE_A = 'device-owner1-ebirr-0001';
+const DEVICE_B = 'device-owner2-ebirr-0002';
+
+describeWithDb('EBirr automatic verification and reward (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let businessA: string;
+  let businessB: string;
+  let owner1Token: string;
+  let owner2Token: string;
+  let superAdminToken: string;
+  let clientId: string;
+  let noWalletClientId: string;
+
+  const api = () => request(app.getHttpServer());
+  const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  const payload = (overrides: Record<string, unknown> = {}) => ({
+    providerId: 'ebirr',
+    senderId: 'EBIRR',
+    transactionRef: '803054471133',
+    amountEtb: '5.00',
+    transactionAt: '2026-12-30T15:14:35.000Z',
+    customerPhone: '+251980030903',
+    customerName: 'Ibrahim kamil Ibrahim',
+    direction: 'CREDIT',
+    statusHint: 'SUCCESS',
+    parserVersion: 'ebirr-2',
+    deviceId: DEVICE_A,
+    autoProcess: false,
+    ...overrides,
+  });
+
+  const ingest = (overrides: Record<string, unknown> = {}, token = owner1Token, business = businessA) =>
+    api()
+      .post(`/api/v1/businesses/${business}/payments`)
+      .set(as(token))
+      .send(payload(overrides));
+
+  beforeAll(async () => {
+    prisma = new PrismaService({ getOrThrow: () => TEST_URL } as unknown as ConfigService);
+    await prisma.$connect();
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE TABLE "owner_payment_devices", "income_expense_entry_history",
+         "income_expense_entries", "income_expense_accounts", "payment_receiving_accounts",
+         "payment_payer_aliases", "payment_settings", "payment_transactions", "audit_logs",
+         "fraud_flags", "transactions", "redemptions", "coin_wallets", "services", "staff",
+         "coin_rules", "campaigns", "subscriptions", "notifications", "refresh_tokens",
+         "device_tokens", "businesses", "users", "otp_codes", "physical_cards" CASCADE`,
+    );
+    const passwordHash = await hash(PASSWORD);
+    const makeUser = (
+      phone: string,
+      email: string,
+      role: 'OWNER' | 'CLIENT' | 'SUPER_ADMIN',
+      fullName: string,
+    ) =>
+      prisma.user.create({
+        data: { phone, email, fullName, passwordHash, role, status: 'ACTIVE' },
+      });
+
+    const owner1 = await makeUser(OWNER1_PHONE, 'ebirr-owner1@e2e.et', 'OWNER', 'Owner One');
+    const owner2 = await makeUser(OWNER2_PHONE, 'ebirr-owner2@e2e.et', 'OWNER', 'Owner Two');
+    await makeUser('+251911500003', 'ebirr-admin@e2e.et', 'SUPER_ADMIN', 'Admin User');
+    const client = await makeUser(CLIENT_PHONE, 'ebirr-client@e2e.et', 'CLIENT', 'Ibrahim kamil Ibrahim');
+    const noWallet = await makeUser(
+      NO_WALLET_PHONE,
+      'ebirr-nowallet@e2e.et',
+      'CLIENT',
+      'No Wallet Client',
+    );
+    clientId = client.id;
+    noWalletClientId = noWallet.id;
+
+    const bizA = await prisma.business.create({
+      data: { ownerId: owner1.id, name: 'EBirr Business A', status: 'ACTIVE' },
+    });
+    businessA = bizA.id;
+    const bizB = await prisma.business.create({
+      data: { ownerId: owner2.id, name: 'EBirr Business B', status: 'ACTIVE' },
+    });
+    businessB = bizB.id;
+
+    for (const businessId of [businessA, businessB]) {
+      await prisma.coinRule.create({
+        data: { businessId, etbPerCoin: '1.00', bonusMultiplier: '1.00', active: true },
+      });
+      await prisma.paymentReceivingAccount.create({
+        data: {
+          businessId,
+          providerId: 'ebirr',
+          receiverName: 'KAAFI',
+          accountNormalized: '1000123456789',
+          accountLast4: '6789',
+          active: true,
+        },
+      });
+    }
+    // Client has wallets at both businesses to verify cross-business isolation.
+    await prisma.coinWallet.createMany({
+      data: [
+        { customerId: clientId, businessId: businessA, balance: 0, activatedAt: new Date() },
+        { customerId: clientId, businessId: businessB, balance: 0, activatedAt: new Date() },
+      ],
+    });
+
+    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(SMS_PROVIDER)
+      .useValue(new NoopSms())
+      .compile();
+    app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    await app.init();
+
+    const login = async (email: string) =>
+      (await api().post('/api/v1/auth/login').send({ email, password: PASSWORD }).expect(200)).body
+        .accessToken as string;
+    owner1Token = await login('ebirr-owner1@e2e.et');
+    owner2Token = await login('ebirr-owner2@e2e.et');
+    superAdminToken = await login('ebirr-admin@e2e.et');
+
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/devices`)
+      .set(as(owner1Token))
+      .send({ providerId: 'ebirr', deviceId: DEVICE_A })
+      .expect(201);
+    await api()
+      .post(`/api/v1/businesses/${businessB}/payments/devices`)
+      .set(as(owner2Token))
+      .send({ providerId: 'ebirr', deviceId: DEVICE_B })
+      .expect(201);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await prisma?.$disconnect();
+  });
+
+  it('automatically verifies, matches and rewards the supplied EBirr SMS transaction', async () => {
+    const res = await ingest({
+      receiptUrl: 'https://receipt.ebirr.com/KAAFI/803054471133',
+    }).expect(201);
+
+    expect(res.body.payment).toMatchObject({
+      providerId: 'ebirr',
+      transactionRef: '803054471133',
+      amountEtb: '5',
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'AWARDED',
+      coinsAwarded: 5,
+      customerId: clientId,
+    });
+    expect(res.body.rewardCoins).toBe(5);
+    expect(res.body.rewardError).toBeNull();
+
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: res.body.payment.id },
+    });
+    const metadata = row.metadata as Record<string, Record<string, unknown>>;
+    expect(metadata.ebirr).toMatchObject({
+      workflowStage: 'REWARDED',
+      autoVerified: true,
+      autoRewarded: true,
+      deviceTrusted: true,
+      receiverEvidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT',
+      verificationReason: 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT',
+    });
+    expect(metadata.ebirr.workflowStages).toEqual([
+      'RECEIVED',
+      'PARSED',
+      'VALIDATED',
+      'CUSTOMER_MATCHED',
+      'VERIFIED',
+      'REWARDED',
+    ]);
+    expect(row.transactionId).toBeTruthy();
+
+    const ledger = await prisma.transaction.findMany({
+      where: { businessId: businessA, referenceId: `payment:${row.id}` },
+    });
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]).toMatchObject({ type: 'EARN', coins: 5, customerId: clientId });
+
+    const walletA = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    expect(walletA.balance).toBe(5);
+    // Cross-business wallet is untouched.
+    const walletB = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessB } },
+    });
+    expect(walletB.balance).toBe(0);
+  });
+
+  it('never double-rewards duplicate or concurrently delivered SMS', async () => {
+    const replay = await ingest({}).expect(201);
+    expect(replay.body.duplicate).toBe(true);
+    expect(replay.body.rewardCoins).toBe(5);
+
+    const ref = '803054471199';
+    const body = payload({ transactionRef: ref });
+    const responses = await Promise.all([
+      api().post(`/api/v1/businesses/${businessA}/payments`).set(as(owner1Token)).send(body),
+      api().post(`/api/v1/businesses/${businessA}/payments`).set(as(owner1Token)).send(body),
+    ]);
+    for (const response of responses) expect([200, 201]).toContain(response.status);
+
+    const rows = await prisma.paymentTransaction.findMany({
+      where: { businessId: businessA, providerId: 'ebirr', transactionRef: ref },
+    });
+    const primary = rows.find((row) => row.status !== 'DUPLICATE');
+    expect(primary).toBeTruthy();
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment:${primary!.id}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    const wallet = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    expect(wallet.balance).toBe(10);
+  });
+
+  it('holds for review when receiver evidence or trusted device is missing', async () => {
+    const noDevice = await ingest({
+      transactionRef: '803054471211',
+      deviceId: undefined,
+    }).expect(201);
+    expect(noDevice.body.payment).toMatchObject({
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'EBIRR_DEVICE_NOT_TRUSTED',
+    });
+    expect(noDevice.body.rewardCoins).toBeNull();
+
+    const wrongReceiver = await ingest({
+      transactionRef: '803054471212',
+      receiverAccount: '9999999999999',
+    }).expect(201);
+    expect(wrongReceiver.body.payment).toMatchObject({
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'RECEIVER_ACCOUNT_MISMATCH',
+    });
+    expect(wrongReceiver.body.rewardCoins).toBeNull();
+
+    // A second active EBirr receiving account makes the account ambiguous.
+    await prisma.paymentReceivingAccount.create({
+      data: {
+        businessId: businessB,
+        providerId: 'ebirr',
+        receiverName: 'KAAFI 2',
+        accountNormalized: '100099996789',
+        accountLast4: '6789',
+        active: true,
+      },
+    });
+    const ambiguous = await api()
+      .post(`/api/v1/businesses/${businessB}/payments`)
+      .set(as(owner2Token))
+      .send(payload({ transactionRef: '803054471213', deviceId: DEVICE_B }))
+      .expect(201);
+    expect(ambiguous.body.payment).toMatchObject({
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'EBIRR_RECEIVER_ACCOUNT_AMBIGUOUS',
+    });
+    expect(
+      (
+        await prisma.paymentReceivingAccount.findFirstOrThrow({
+          where: { businessId: businessB, accountNormalized: '100099996789' },
+        })
+      ).id,
+    ).toBeTruthy();
+    await prisma.paymentReceivingAccount.deleteMany({
+      where: { businessId: businessB, accountNormalized: '100099996789' },
+    });
+
+    // No registered receiving account is missing receiver evidence, not ambiguity.
+    const configuredB = await prisma.paymentReceivingAccount.findFirstOrThrow({
+      where: { businessId: businessB, providerId: 'ebirr' },
+    });
+    await prisma.paymentReceivingAccount.delete({ where: { id: configuredB.id } });
+    const noAccount = await api()
+      .post(`/api/v1/businesses/${businessB}/payments`)
+      .set(as(owner2Token))
+      .send(payload({ transactionRef: '803054471220', deviceId: DEVICE_B }))
+      .expect(201);
+    expect(noAccount.body.payment).toMatchObject({
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+      failureReason: 'EBIRR_RECEIVER_ACCOUNT_NOT_CONFIGURED',
+    });
+    expect(noAccount.body.rewardCoins).toBeNull();
+    await prisma.paymentReceivingAccount.create({
+      data: {
+        businessId: businessB,
+        providerId: 'ebirr',
+        receiverName: configuredB.receiverName,
+        accountNormalized: configuredB.accountNormalized,
+        accountLast4: configuredB.accountLast4,
+        active: true,
+      },
+    });
+  });
+
+  it('rejects cross-tenant device/business access and keeps wallets isolated', async () => {
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/devices`)
+      .set(as(owner2Token))
+      .send({ providerId: 'ebirr', deviceId: DEVICE_B })
+      .expect(403);
+    await api()
+      .post(`/api/v1/businesses/${businessB}/payments`)
+      .set(as(owner1Token))
+      .send(payload({ transactionRef: '803054471214', deviceId: DEVICE_A }))
+      .expect(403);
+    // Same client's wallet at business B stays untouched by business A rewards.
+    const walletB = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessB } },
+    });
+    expect(walletB.balance).toBe(0);
+  });
+
+  it('holds unknown customers for review instead of attaching the wrong customer', async () => {
+    const res = await ingest({
+      transactionRef: '803054471215',
+      customerPhone: UNKNOWN_PHONE,
+      customerName: 'Unknown Person',
+    }).expect(201);
+    expect(res.body.payment).toMatchObject({
+      status: 'PENDING_CUSTOMER_MATCH',
+      verificationStatus: 'VERIFIED',
+      matchStatus: 'UNMATCHED',
+    });
+    expect(res.body.rewardCoins).toBeNull();
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: res.body.payment.id },
+    });
+    const meta = row.metadata as Record<string, Record<string, unknown>>;
+    expect(meta.ebirr.workflowStage).toBe('CUSTOMER_MATCH_REQUIRED');
+  });
+
+  it('auto-joins an existing client without a business wallet once', async () => {
+    const res = await ingest({
+      transactionRef: '803054471216',
+      customerPhone: NO_WALLET_PHONE,
+      customerName: 'No Wallet Client',
+    }).expect(201);
+    expect(res.body.payment).toMatchObject({
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      matchStatus: 'MATCHED',
+      customerId: noWalletClientId,
+    });
+    expect(res.body.rewardCoins).toBe(5);
+    const wallet = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: noWalletClientId, businessId: businessA } },
+    });
+    expect(wallet.balance).toBe(5);
+    expect(wallet.customerCode).toBeTruthy();
+    expect(
+      await prisma.coinWallet.count({ where: { customerId: noWalletClientId, businessId: businessA } }),
+    ).toBe(1);
+
+    const replay = await ingest({
+      transactionRef: '803054471216',
+      customerPhone: NO_WALLET_PHONE,
+      customerName: 'No Wallet Client',
+    }).expect(201);
+    expect(replay.body.duplicate).toBe(true);
+    expect(
+      (await prisma.coinWallet.findUniqueOrThrow({
+        where: { customerId_businessId: { customerId: noWalletClientId, businessId: businessA } },
+      })).balance,
+    ).toBe(5);
+  });
+
+  it('rejects outgoing/failed/reversed cues, missing references and supports reversal', async () => {
+    await ingest({ transactionRef: '803054471217', direction: 'DEBIT' }).expect(422);
+    await ingest({ transactionRef: '803054471218', statusHint: 'FAILED' }).expect(422);
+    await ingest({ transactionRef: '803054471219', statusHint: 'REVERSED' }).expect(422);
+
+    const missingRef = await ingest({ transactionRef: undefined }).expect(201);
+    expect(missingRef.body.payment).toMatchObject({
+      status: 'PENDING',
+      verificationStatus: 'UNVERIFIED',
+    });
+    expect(missingRef.body.rewardCoins).toBeNull();
+
+    // Reversal of the first rewarded EBirr payment creates a negative ADJUST.
+    const first = await prisma.paymentTransaction.findFirstOrThrow({
+      where: { businessId: businessA, transactionRef: '803054471133', status: { not: 'DUPLICATE' } },
+    });
+    const reversed = await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${first.id}/reverse`)
+      .set(as(owner1Token))
+      .send({ reason: 'Test EBirr reversal' })
+      .expect(201);
+    expect(reversed.body.status).toBe('REVERSED');
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment-reversal:${first.id}`, type: 'ADJUST' },
+      }),
+    ).toBe(1);
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: first.id } });
+    const meta = row.metadata as Record<string, Record<string, unknown>>;
+    expect(meta.ebirr.workflowStage).toBe('REVERSED');
+
+    // Replayed SMS after reversal never rewards again.
+    const replay = await ingest({}).expect(201);
+    expect(replay.body.duplicate).toBe(true);
+    expect(replay.body.payment.status).toBe('REVERSED');
+  });
+
+  it('provides the admin EBirr monitoring summary and transaction list', async () => {
+    const summary = await api()
+      .get('/api/v1/admin/ebirr-payments/summary')
+      .set(as(superAdminToken))
+      .expect(200);
+    expect(summary.body).toMatchObject({
+      autoVerified: expect.any(Number),
+      autoRewarded: expect.any(Number),
+      pendingReview: expect.any(Number),
+      unmatchedCustomers: expect.any(Number),
+      duplicates: expect.any(Number),
+      failed: expect.any(Number),
+      totalCoinsDistributed: expect.any(Number),
+    });
+    expect(summary.body.autoVerified).toBeGreaterThanOrEqual(3);
+    expect(summary.body.autoRewarded).toBeGreaterThanOrEqual(2);
+
+    const list = await api()
+      .get('/api/v1/admin/ebirr-payments?tab=AUTO_VERIFIED&limit=20')
+      .set(as(superAdminToken))
+      .expect(200);
+    expect(list.body.data.length).toBeGreaterThanOrEqual(1);
+    expect(list.body.data[0]).toMatchObject({
+      transactionRef: expect.any(String),
+      amountEtb: expect.any(String),
+    });
+    const refs = list.body.data.map((row: { transactionRef: string }) => row.transactionRef);
+    expect(refs).toContain('803054471133');
+  });
+});

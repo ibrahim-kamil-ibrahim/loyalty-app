@@ -172,4 +172,30 @@ export class AdminController {
   ): Promise<BroadcastResponse> {
     return this.admin.broadcast(requireUser(request), input);
   }
+
+  @Get('ebirr-payments/summary')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'EBirr automatic verification and reward monitoring summary.' })
+  ebirrSummary() {
+    return this.admin.ebirrSummary();
+  }
+
+  @Get('ebirr-payments')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Cursor-paginated EBirr payment monitoring list.' })
+  ebirrPayments(
+    @Query('tab') tab?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.ebirrPayments({
+      tab,
+      status,
+      search,
+      cursor,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
 }

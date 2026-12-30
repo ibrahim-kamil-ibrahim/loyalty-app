@@ -50,7 +50,8 @@
       "closeMenu": "Close menu",
       "signedInAs": "Signed in as",
       "owners": "Owners",
-      "cards": "Physical Cards"
+      "cards": "Physical Cards",
+      "ebirrPayments": "EBirr Payments"
     },
     "login": {
       "title": "Super Admin sign in",
@@ -419,6 +420,40 @@
       "saveFailed": "Save failed.",
       "source": "Source: {source}",
       "httpError": "Request failed (HTTP {status})."
+    },
+    "ebirrPayments": {
+      "title": "EBirr Payments",
+      "subtitle": "Automatic verification, customer matching and coin reward monitoring.",
+      "autoVerified": "Auto verified",
+      "autoRewarded": "Auto rewarded",
+      "pendingReview": "Pending review",
+      "unmatched": "Unmatched customers",
+      "duplicates": "Duplicates",
+      "failed": "Failed",
+      "revenue": "EBirr revenue",
+      "coinsDistributed": "Coins distributed",
+      "view": "View",
+      "search": "Search",
+      "searchPlaceholder": "Reference, customer, phone or business",
+      "apply": "Apply",
+      "empty": "No EBirr payments found.",
+      "reference": "Reference",
+      "amount": "Amount",
+      "customer": "Customer",
+      "business": "Business",
+      "date": "Date",
+      "status": "Status",
+      "reason": "Verification reason",
+      "tabs": {
+        "ALL": "All",
+        "AUTO_VERIFIED": "Auto verified",
+        "AUTO_REWARDED": "Auto rewarded",
+        "PENDING": "Pending review",
+        "UNMATCHED": "Unmatched customer",
+        "DUPLICATE": "Duplicate",
+        "FAILED": "Failed",
+        "REVERSED": "Reversed"
+      }
     }
   },
   "common": {
@@ -479,7 +514,20 @@
       "OM": "Afaan Oromoo",
       "GENERATED": "Generated",
       "DISABLED": "Disabled",
-      "SO": "Somali"
+      "SO": "Somali",
+      "VERIFIED": "Verified",
+      "PENDING_CUSTOMER_MATCH": "Customer match required",
+      "REWARDED": "Rewarded",
+      "DUPLICATE": "Duplicate",
+      "FAILED": "Failed",
+      "REVERSED": "Reversed",
+      "IGNORED": "Ignored",
+      "UNVERIFIED": "Unverified",
+      "MATCHED": "Matched",
+      "UNMATCHED": "Unmatched",
+      "AWARDED": "Awarded",
+      "NOT_AWARDED": "Not awarded",
+      "REJECTED": "Rejected"
     },
     "optional": "Optional",
     "categories": {

@@ -69,7 +69,21 @@ class _FakeOwnerApi extends OwnerApi {
   int failuresRemaining = 0;
   String failCode = 'CONNECTION_ERROR';
   final List<Map<String, dynamic>> calls = [];
+  final List<Map<String, dynamic>> deviceRegistrations = [];
   int sequence = 0;
+
+  @override
+  Future<void> registerPaymentDevice(
+    String businessId, {
+    required String providerId,
+    required String deviceId,
+  }) async {
+    deviceRegistrations.add({
+      'businessId': businessId,
+      'providerId': providerId,
+      'deviceId': deviceId,
+    });
+  }
 
   @override
   Future<PaymentIngestResult> ingestPayment(
@@ -93,6 +107,7 @@ class _FakeOwnerApi extends OwnerApi {
     String? smsFingerprint,
     bool? smsDistinctive,
     String? parserVersion,
+    String? deviceId,
     bool autoProcess = false,
   }) async {
     calls.add({
@@ -101,6 +116,7 @@ class _FakeOwnerApi extends OwnerApi {
       'senderId': senderId,
       'amountEtb': amountEtb,
       'transactionRef': transactionRef,
+      'customerPhone': customerPhone,
       'customerName': customerName,
       'payerAccountMasked': payerAccountMasked,
       'transactionDate': transactionDate,
@@ -112,6 +128,7 @@ class _FakeOwnerApi extends OwnerApi {
       'clientKey': clientKey,
       'smsFingerprint': smsFingerprint,
       'smsDistinctive': smsDistinctive,
+      'deviceId': deviceId,
       'autoProcess': autoProcess,
     });
     if (failuresRemaining > 0) {
@@ -317,6 +334,47 @@ void main() {
       expect(prefs.getString(PrefKeys.ownerPaymentSettings), contains('"autoProcessTrusted":true'));
     });
 
+    test('EBirr registers the owner device once and sends its id for automatic verification', () async {
+      final prefs = await enabledPrefs(providers: ['ebirr']);
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(
+          PaymentSms(
+            sender: 'EBIRR',
+            body:
+                '[–EBIRR-KAAFI–] Ref:803054471133\nConfirmed. ETB5 Received from Ibrahim kamil Ibrahim (980030903), Date: 30/12/26 18:14:35',
+            receivedAt: DateTime.utc(2026, 12, 30, 15, 20),
+          ),
+        );
+      final api = _FakeOwnerApi();
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+      final deviceId = prefs.getString(PrefKeys.ownerPaymentDeviceId);
+      expect(deviceId, isNotNull);
+      expect(api.deviceRegistrations, [
+        {'businessId': 'biz-1', 'providerId': 'ebirr', 'deviceId': deviceId},
+      ]);
+      expect(api.calls.single['providerId'], 'ebirr');
+      expect(api.calls.single['transactionRef'], '803054471133');
+      expect(api.calls.single['deviceId'], deviceId);
+      expect(api.calls.single['customerPhone'], '+251980030903');
+      expect(api.calls.single['autoProcess'], isTrue);
+
+      sms.pending.add(
+        PaymentSms(
+          sender: 'EBIRR',
+          body:
+              '[–EBIRR-KAAFI–] Ref:803054471134\nConfirmed. ETB7 Received from Ibrahim kamil Ibrahim (980030903), Date: 30/12/26 18:15:35',
+          receivedAt: DateTime.utc(2026, 12, 30, 15, 21),
+        ),
+      );
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+      expect(api.deviceRegistrations, hasLength(1));
+      expect(api.calls.last['deviceId'], deviceId);
+    });
+
     test('network failure persists parsed payment, survives restart and retries idempotently', () async {
       final prefs = await enabledPrefs();
       final sms = _FakeSmsService()
@@ -492,6 +550,7 @@ class _RejectingOwnerApi extends OwnerApi {
     String? smsFingerprint,
     bool? smsDistinctive,
     String? parserVersion,
+    String? deviceId,
     bool autoProcess = false,
   }) async {
     throw ApiException(

@@ -50,7 +50,8 @@
       "closeMenu": "Close menu",
       "signedInAs": "Signed in as",
       "owners": "Owners",
-      "cards": "Physical Cards"
+      "cards": "Physical Cards",
+      "ebirrPayments": "Lacag-bixinta EBirr"
     },
     "login": {
       "title": "Super Admin sign in",
@@ -419,6 +420,40 @@
       "saveFailed": "Kaydintu way guuldarraatay.",
       "source": "Isha: {source}",
       "httpError": "Codsi uu guuldarraaday (HTTP {status})."
+    },
+    "ebirrPayments": {
+      "title": "Lacag-bixinta EBirr",
+      "subtitle": "Xaqiijin otomaatig ah, isbarbardhigga macaamiisha iyo la-socodka abaalmarinta qadaadiicda.",
+      "autoVerified": "Si otomaatig ah loo xaqiijiyay",
+      "autoRewarded": "Si otomaatig ah loo abaalmaray",
+      "pendingReview": "Dib u eegis sugaya",
+      "unmatched": "Macaamiisha aan la waafajin",
+      "duplicates": "Nuqulada",
+      "failed": "Guul daray",
+      "revenue": "Dakhliga EBirr",
+      "coinsDistributed": "Qadaadiicda la qaybiyay",
+      "view": "Muuqaal",
+      "search": "Raadi",
+      "searchPlaceholder": "Tixraac, macmiil, telefoon ama ganacsi",
+      "apply": "Codso",
+      "empty": "Lama helin lacag-bixin EBirr.",
+      "reference": "Tixraac",
+      "amount": "Qadar",
+      "customer": "Macmiil",
+      "business": "Ganacsi",
+      "date": "Taariikh",
+      "status": "Xaalad",
+      "reason": "Sababta xaqiijinta",
+      "tabs": {
+        "ALL": "Dhammaan",
+        "AUTO_VERIFIED": "Si otomaatig ah loo xaqiijiyay",
+        "AUTO_REWARDED": "Si otomaatig ah loo abaalmaray",
+        "PENDING": "Dib u eegis sugaya",
+        "UNMATCHED": "Macmiil aan la waafajin",
+        "DUPLICATE": "Nuqul",
+        "FAILED": "Guul daray",
+        "REVERSED": "La celiyay"
+      }
     }
   },
   "common": {
@@ -479,7 +514,20 @@
       "OM": "Afaan Oromoo",
       "GENERATED": "Generated",
       "DISABLED": "Disabled",
-      "SO": "Somali"
+      "SO": "Somali",
+      "VERIFIED": "La xaqiijiyay",
+      "PENDING_CUSTOMER_MATCH": "Waxaa loo baahan yahay waafajinta macmiilka",
+      "REWARDED": "La abaalmaray",
+      "DUPLICATE": "Nuqul",
+      "FAILED": "Guul daray",
+      "REVERSED": "La celiyay",
+      "IGNORED": "La iska indhatiray",
+      "UNVERIFIED": "Aan la xaqiijin",
+      "MATCHED": "La waafajiyay",
+      "UNMATCHED": "Aan la waafajin",
+      "AWARDED": "La bixiyay",
+      "NOT_AWARDED": "Aan la bixin",
+      "REJECTED": "La diiday"
     },
     "optional": "Ikhtiyaari",
     "categories": {

@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { auditData, AuditService } from '../audit/audit.service.js';
 import { apiError } from '../common/api-error.js';
 import type { AuthUser } from '../common/auth.types.js';
@@ -14,6 +14,7 @@ import {
 import { formatAddisDate, startOfDayAddis } from '../coin-engine/addis-time.js';
 import { decimalToScaled, evaluateEarn } from '../coin-engine/coin-math.js';
 import { requireStaffBinding } from '../coin-engine/staff-binding.js';
+import { allocateCustomerCode } from '../common/customer-code.js';
 import {
   isSerializationFailure,
   isUniqueViolation,
@@ -59,9 +60,11 @@ import type {
   LinkPaymentCandidateInput,
   MatchPaymentInput,
   PaymentCandidateResponse,
+  PaymentDeviceResponse,
   PaymentIngestResponse,
   PaymentPayerAliasResponse,
   PaymentQuery,
+  RegisterPaymentDeviceInput,
   PaymentResponse,
   PaymentRewardResponse,
   PaymentSettingsResponse,
@@ -212,6 +215,145 @@ export class PaymentsService {
     return {
       data: PAYMENT_PROVIDERS.map((provider) => ({ ...provider, supported: true })),
     };
+  }
+
+  private hashDeviceId(deviceId: string): string {
+    return createHash('sha256').update(deviceId.trim()).digest('hex');
+  }
+
+  /** Register the authenticated owner's app installation as a trusted EBirr SMS source. */
+  async registerOwnerDevice(
+    actor: AuthUser,
+    businessId: string,
+    input: RegisterPaymentDeviceInput,
+  ): Promise<PaymentDeviceResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    if (input.providerId !== 'ebirr') {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'EBIRR_ONLY_DEVICE',
+        'Automatic payment device registration is currently EBirr only.',
+      );
+    }
+    const now = new Date();
+    const deviceIdHash = this.hashDeviceId(input.deviceId);
+    const device = await this.prisma.ownerPaymentDevice.upsert({
+      where: {
+        businessId_ownerUserId_providerId_deviceIdHash: {
+          businessId,
+          ownerUserId: actor.sub,
+          providerId: 'ebirr',
+          deviceIdHash,
+        },
+      },
+      update: { active: true, lastSeenAt: now },
+      create: {
+        businessId,
+        ownerUserId: actor.sub,
+        providerId: 'ebirr',
+        deviceIdHash,
+        active: true,
+        lastSeenAt: now,
+      },
+    });
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'payment.device_registered',
+      entity: 'business',
+      entityId: businessId,
+      metadata: { providerId: 'ebirr', deviceIdHash: deviceIdHash.slice(0, 12) },
+    });
+    return {
+      id: device.id,
+      providerId: device.providerId,
+      active: device.active,
+      registeredAt: device.createdAt.toISOString(),
+    };
+  }
+
+  private async isTrustedEbirrDevice(
+    businessId: string,
+    ownerUserId: string,
+    deviceId: string | undefined,
+  ): Promise<boolean> {
+    if (!deviceId || deviceId.trim().length < 8) return false;
+    const row = await this.prisma.ownerPaymentDevice.findUnique({
+      where: {
+        businessId_ownerUserId_providerId_deviceIdHash: {
+          businessId,
+          ownerUserId,
+          providerId: 'ebirr',
+          deviceIdHash: this.hashDeviceId(deviceId),
+        },
+      },
+      select: { active: true },
+    });
+    return row?.active === true;
+  }
+
+  /**
+   * Deterministic auto-join for an existing CLIENT matched by exact EBirr sender
+   * phone. Uses the same unique wallet key and join-bonus ledger rule as the
+   * normal client join workflow, so concurrent/duplicate SMS cannot create
+   * duplicate wallets or bonuses.
+   */
+  private async ensureEbirrCustomerWallet(customerId: string, businessId: string): Promise<boolean> {
+    const existing = await this.prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId, businessId } },
+      select: { customerId: true },
+    });
+    if (existing) return false;
+    const business = await this.prisma.business.findUnique({
+      where: { id: businessId },
+      select: { status: true },
+    });
+    if (!business || business.status !== 'ACTIVE') return false;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const again = await tx.coinWallet.findUnique({
+          where: { customerId_businessId: { customerId, businessId } },
+          select: { customerId: true },
+        });
+        if (again) return;
+        const rule = await tx.coinRule.findUnique({
+          where: { businessId },
+          select: { active: true, joinBonusCoins: true, redeemActivationCoins: true },
+        });
+        const bonus = rule?.active && rule.joinBonusCoins > 0 ? rule.joinBonusCoins : 0;
+        const now = new Date();
+        const activatedAt =
+          rule?.redeemActivationCoins != null && bonus >= rule.redeemActivationCoins ? now : null;
+        const customerCode = await allocateCustomerCode(tx, businessId);
+        await tx.coinWallet.create({
+          data: { customerId, businessId, balance: bonus, customerCode, activatedAt },
+        });
+        if (bonus > 0) {
+          await tx.transaction.create({
+            data: {
+              type: 'ADJUST',
+              customerId,
+              businessId,
+              coins: bonus,
+              referenceId: 'JOIN_BONUS',
+              idempotencyKey: `JOIN_BONUS:${customerId}`,
+            },
+          });
+        }
+        await tx.auditLog.create({
+          data: auditData({
+            actorId: customerId,
+            action: 'client.auto_joined_via_ebirr_payment',
+            entity: 'business',
+            entityId: businessId,
+            metadata: { customerId, joinBonusCoins: bonus },
+          }),
+        });
+      });
+      return true;
+    } catch (error) {
+      if (isUniqueViolation(error)) return false;
+      throw error;
+    }
   }
 
   async getSettings(
@@ -1327,8 +1469,24 @@ export class PaymentsService {
       receiverAccount: input.receiverAccount,
       configured: configuredAccounts,
     });
-    const receiverConflicts =
-      receiverMatch.status === 'MISSING'
+    const isEbirr = provider.id === 'ebirr';
+    const ebirrDeviceTrusted = isEbirr
+      ? await this.isTrustedEbirrDevice(businessId, actor.sub, input.deviceId)
+      : false;
+    const ebirrSingleReceivingAccount = isEbirr && configuredAccounts.length === 1;
+    const ebirrAutoEligible =
+      isEbirr &&
+      ebirrDeviceTrusted &&
+      ebirrSingleReceivingAccount &&
+      !legacyPayload &&
+      decision.verification === 'VERIFIED' &&
+      ref != null;
+    const ebirrDeviceReceiverEvidence =
+      ebirrAutoEligible &&
+      receiverMatch.status !== 'MISMATCH';
+    const receiverConflicts = ebirrDeviceReceiverEvidence
+      ? []
+      : receiverMatch.status === 'MISSING'
         ? ['RECEIVER_NOT_IDENTIFIED']
         : receiverMatch.conflicts;
     const senderName = input.senderName?.trim() || null;
@@ -1458,7 +1616,18 @@ export class PaymentsService {
             failureReason: 'DUPLICATE_REFERENCE',
             idempotencyKey: `pay:dup:${randomUUID()}`,
             createdById: actor.sub,
-            metadata: { parserVersion: input.parserVersion ?? null },
+            metadata: {
+              parserVersion: input.parserVersion ?? null,
+              ...(isEbirr
+                ? {
+                    ebirr: {
+                      workflowStage: 'DUPLICATE',
+                      workflowStages: ['RECEIVED', 'PARSED', 'VALIDATED', 'DUPLICATE'],
+                      verificationReason: 'DUPLICATE_REFERENCE',
+                    },
+                  }
+                : {}),
+            },
           },
           include: { customer: { select: { id: true, fullName: true, phone: true } } },
         });
@@ -1486,16 +1655,24 @@ export class PaymentsService {
     // payments may additionally auto-match through a learned full payer name.
     let customerId: string | null = null;
     let matchStatus: 'UNMATCHED' | 'MATCHED' | 'LEARNED_NAME' = 'UNMATCHED';
+    let autoJoined = false;
     if (phone) {
       const customer = await this.prisma.user.findUnique({
         where: { phone },
         select: { id: true, role: true, status: true },
       });
       if (customer && customer.role === Role.CLIENT && customer.status === 'ACTIVE') {
-        const wallet = await this.prisma.coinWallet.findUnique({
+        let wallet = await this.prisma.coinWallet.findUnique({
           where: { customerId_businessId: { customerId: customer.id, businessId } },
           select: { customerId: true },
         });
+        if (!wallet && ebirrAutoEligible) {
+          autoJoined = await this.ensureEbirrCustomerWallet(customer.id, businessId);
+          wallet = await this.prisma.coinWallet.findUnique({
+            where: { customerId_businessId: { customerId: customer.id, businessId } },
+            select: { customerId: true },
+          });
+        }
         if (wallet) {
           customerId = customer.id;
           matchStatus = 'MATCHED';
@@ -1550,18 +1727,46 @@ export class PaymentsService {
     }
 
     const receipt = await getReceiptAssessment();
+    // Receipt fetching is optional for EBirr when trusted device + registered
+    // receiving-account evidence is already sufficient. Never auto-add the
+    // receipt host to the allowlist.
+    const receiptConflicts = ebirrAutoEligible
+      ? receipt.conflicts.filter(
+          (code) =>
+            ![
+              'RECEIPT_HOST_NOT_ALLOWED',
+              'RECEIPT_SOURCE_DISABLED',
+              'RECEIPT_PAGE_PARSER_NOT_CONFIGURED',
+            ].includes(code),
+        )
+      : receipt.conflicts;
+    const ebirrEvidenceConflicts = isEbirr
+      ? [
+          ...(!ebirrDeviceTrusted ? ['EBIRR_DEVICE_NOT_TRUSTED'] : []),
+          ...(ebirrDeviceTrusted && configuredAccounts.length === 0
+            ? ['EBIRR_RECEIVER_ACCOUNT_NOT_CONFIGURED']
+            : []),
+          ...(ebirrDeviceTrusted && configuredAccounts.length > 1
+            ? ['EBIRR_RECEIVER_ACCOUNT_AMBIGUOUS']
+            : []),
+        ]
+      : [];
     const hardConflicts = [
       ...new Set([
         ...(legacyPayload ? ['LEGACY_PAYLOAD_OWNER_REVIEW'] : []),
+        ...ebirrEvidenceConflicts,
         ...(senderIsBusiness ? ['BUSINESS_NAME_PAYER_NOT_CUSTOMER'] : []),
         ...(transactionTimeUnknown ? ['TIME_UNKNOWN_OWNER_REVIEW'] : []),
         ...receiverConflicts,
-        ...receipt.conflicts,
+        ...receiptConflicts,
       ]),
     ];
     metadata.receiver = {
-      status: receiverMatch.status,
+      status: ebirrDeviceReceiverEvidence ? 'VERIFIED' : receiverMatch.status,
       conflicts: receiverConflicts,
+      ...(ebirrDeviceReceiverEvidence
+        ? { evidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' }
+        : {}),
     };
     if (senderIsBusiness) metadata.businessNamePayer = true;
     if (receipt.metadata) metadata.receipt = receipt.metadata;
@@ -1614,6 +1819,31 @@ export class PaymentsService {
           : matchStatus !== 'UNMATCHED'
             ? 'VERIFIED'
             : 'PENDING_CUSTOMER_MATCH';
+    if (isEbirr) {
+      const reviewRequired = hardConflicts.length > 0 || reviewReasons.length > 0 || !verified;
+      const workflowStage = reviewRequired
+        ? 'PENDING_REVIEW'
+        : matchStatus === 'UNMATCHED'
+          ? 'CUSTOMER_MATCH_REQUIRED'
+          : 'VERIFIED';
+      const workflowStages = ['RECEIVED', 'PARSED', 'VALIDATED'];
+      if (matchStatus !== 'UNMATCHED') workflowStages.push('CUSTOMER_MATCHED');
+      if (workflowStage === 'VERIFIED') workflowStages.push('VERIFIED');
+      metadata.ebirr = {
+        workflowStage,
+        workflowStages,
+        autoVerified: ebirrAutoEligible && workflowStage === 'VERIFIED',
+        autoRewarded: false,
+        deviceTrusted: ebirrDeviceTrusted,
+        receiverEvidence: ebirrDeviceReceiverEvidence
+          ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
+          : null,
+        customerAutoJoined: autoJoined,
+        verificationReason: ebirrAutoEligible
+          ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
+          : failureReason,
+      };
+    }
 
     let created: PaymentRow;
     try {
@@ -1724,9 +1954,9 @@ export class PaymentsService {
     let rewardCoins: number | null = null;
     let rewardError: string | null = null;
     if (
-      input.autoProcess &&
       status === 'VERIFIED' &&
-      (matchStatus === 'MATCHED' || matchStatus === 'LEARNED_NAME')
+      (matchStatus === 'MATCHED' || matchStatus === 'LEARNED_NAME') &&
+      (input.autoProcess || ebirrAutoEligible)
     ) {
       try {
         const rewarded = await this.process(actor, businessId, created.id);
@@ -1811,12 +2041,37 @@ export class PaymentsService {
           ? 'PENDING'
           : payment.status;
 
+    const matchMeta = this.metadataObject(payment.metadata);
+    const matchEbirr = this.objectValue(matchMeta.ebirr);
+    const matchStages = Array.isArray(matchEbirr.workflowStages)
+      ? matchEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
+      : [];
+    const matchStage = nextStatus === 'VERIFIED' ? 'VERIFIED' : 'CUSTOMER_MATCH_REQUIRED';
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
       data: {
         customerId: customer.id,
         matchStatus: 'MANUAL',
         status: nextStatus,
+        ...(payment.providerId === 'ebirr'
+          ? {
+              metadata: {
+                ...matchMeta,
+                ebirr: {
+                  ...matchEbirr,
+                  workflowStage: matchStage,
+                  workflowStages: [
+                    ...new Set([
+                      ...matchStages,
+                      'CUSTOMER_MATCHED',
+                      ...(matchStage === 'VERIFIED' ? ['VERIFIED'] : []),
+                    ]),
+                  ],
+                  autoVerified: false,
+                },
+              } as Prisma.InputJsonValue,
+            }
+          : {}),
       },
       include: { customer: { select: { id: true, fullName: true, phone: true } } },
     });
@@ -2046,6 +2301,44 @@ export class PaymentsService {
         },
       };
     }
+    const approvalEbirr = this.objectValue(existingMeta.ebirr);
+    const approvalStages = Array.isArray(approvalEbirr.workflowStages)
+      ? approvalEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
+      : [];
+    if (payment.providerId === 'ebirr') {
+      if (input.approved) {
+        const manualStage = similarHold
+          ? 'PENDING_REVIEW'
+          : payment.customerId
+            ? 'VERIFIED'
+            : 'CUSTOMER_MATCH_REQUIRED';
+        approvedMeta = {
+          ...approvedMeta,
+          ebirr: {
+            ...approvalEbirr,
+            workflowStage: manualStage,
+            workflowStages: [
+              ...new Set([
+                ...approvalStages,
+                ...(manualStage === 'VERIFIED' ? ['VERIFIED'] : []),
+              ]),
+            ],
+            autoVerified: false,
+          },
+        };
+      } else {
+        approvedMeta = {
+          ...approvedMeta,
+          ebirr: {
+            ...approvalEbirr,
+            workflowStage: 'REJECTED',
+            workflowStages: [...new Set([...approvalStages, 'REJECTED'])],
+            autoVerified: false,
+            verificationReason: 'REJECTED_BY_OWNER',
+          },
+        };
+      }
+    }
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
       data: input.approved
@@ -2074,6 +2367,7 @@ export class PaymentsService {
             failureReason: 'REJECTED_BY_OWNER',
             resolutionNote: input.note?.trim() || null,
             processedAt: now,
+            metadata: approvedMeta as Prisma.InputJsonValue,
           },
       include: {
         customer: { select: { id: true, fullName: true, phone: true } },
@@ -2166,9 +2460,31 @@ export class PaymentsService {
     if (payment.status === 'REVERSED' || payment.rewardStatus === 'REVERSED') {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_REVERSED', 'This payment reward was reversed.');
     }
+    const ignoreMeta = this.metadataObject(payment.metadata);
+    const ignoreEbirr = this.objectValue(ignoreMeta.ebirr);
+    const ignoreStages = Array.isArray(ignoreEbirr.workflowStages)
+      ? ignoreEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
+      : [];
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
-      data: { status: 'IGNORED', resolutionNote: input.reason.trim(), processedAt: new Date() },
+      data: {
+        status: 'IGNORED',
+        resolutionNote: input.reason.trim(),
+        processedAt: new Date(),
+        ...(payment.providerId === 'ebirr'
+          ? {
+              metadata: {
+                ...ignoreMeta,
+                ebirr: {
+                  ...ignoreEbirr,
+                  workflowStage: 'IGNORED',
+                  workflowStages: [...new Set([...ignoreStages, 'IGNORED'])],
+                  verificationReason: input.reason.trim(),
+                },
+              } as Prisma.InputJsonValue,
+            }
+          : {}),
+      },
       include: { customer: { select: { id: true, fullName: true, phone: true } } },
     });
     this.logger.log(`payment.ignored payment=${payment.id} businessId=${businessId}`);
@@ -2291,6 +2607,27 @@ export class PaymentsService {
                   reason,
                   reversedAt: now.toISOString(),
                 },
+                ...(payment.providerId === 'ebirr'
+                  ? (() => {
+                      const previousEbirr =
+                        typeof previousMetadata.ebirr === 'object' && previousMetadata.ebirr !== null
+                          ? (previousMetadata.ebirr as Record<string, unknown>)
+                          : {};
+                      const previousStages = Array.isArray(previousEbirr.workflowStages)
+                        ? previousEbirr.workflowStages.filter(
+                            (stage): stage is string => typeof stage === 'string',
+                          )
+                        : [];
+                      return {
+                        ebirr: {
+                          ...previousEbirr,
+                          workflowStage: 'REVERSED',
+                          workflowStages: [...new Set([...previousStages, 'REVERSED'])],
+                          verificationReason: reason,
+                        },
+                      };
+                    })()
+                  : {}),
               } as Prisma.InputJsonValue,
             },
             include: { customer: { select: { id: true, fullName: true, phone: true } } },
@@ -2650,6 +2987,10 @@ export class PaymentsService {
         });
 
         const existingPaymentMeta = this.metadataObject(payment.metadata);
+        const existingEbirr = this.objectValue(existingPaymentMeta.ebirr);
+        const existingEbirrStages = Array.isArray(existingEbirr.workflowStages)
+          ? existingEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
+          : ['RECEIVED', 'PARSED', 'VALIDATED', 'VERIFIED'];
         const similarScanIds = this.similarScanIdsFromMetadata(payment.metadata);
         const updated = await tx.paymentTransaction.update({
           where: { id: payment.id },
@@ -2665,6 +3006,17 @@ export class PaymentsService {
               multiplier,
               cappedBy,
               activatedNow,
+              ...(payment.providerId === 'ebirr'
+                ? {
+                    ebirr: {
+                      ...existingEbirr,
+                      workflowStage: 'REWARDED',
+                      workflowStages: [...new Set([...existingEbirrStages, 'REWARDED'])],
+                      autoRewarded: existingEbirr.autoVerified === true,
+                      rewardedAt: now.toISOString(),
+                    },
+                  }
+                : {}),
               ...(separatePaymentHold
                 ? {
                     separatePaymentConfirmation: {
@@ -2779,6 +3131,15 @@ export class PaymentsService {
   ): Promise<void> {
     this.logger.warn(`payment.reward_failed payment=${paymentId} reason=${reason}`);
     const now = new Date();
+    const existing = await tx.paymentTransaction.findUnique({
+      where: { id: paymentId },
+      select: { providerId: true, metadata: true },
+    });
+    const existingMeta = this.metadataObject(existing?.metadata);
+    const existingEbirr = this.objectValue(existingMeta.ebirr);
+    const existingStages = Array.isArray(existingEbirr.workflowStages)
+      ? existingEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
+      : [];
     await tx.paymentTransaction.update({
       where: { id: paymentId },
       data: {
@@ -2786,6 +3147,19 @@ export class PaymentsService {
         rewardStatus: 'FAILED',
         failureReason: reason,
         processedAt: now,
+        ...(existing?.providerId === 'ebirr'
+          ? {
+              metadata: {
+                ...existingMeta,
+                ebirr: {
+                  ...existingEbirr,
+                  workflowStage: 'FAILED',
+                  workflowStages: [...new Set([...existingStages, 'FAILED'])],
+                  verificationReason: reason,
+                },
+              } as Prisma.InputJsonValue,
+            }
+          : {}),
       },
     });
     await tx.auditLog.create({

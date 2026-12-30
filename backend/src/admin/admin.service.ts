@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { AuditService } from '../audit/audit.service.js';
@@ -460,5 +460,175 @@ export class AdminService {
       metadata: (row.metadata ?? {}) as Record<string, unknown>,
       createdAt: row.createdAt.toISOString(),
     })) as Page<AuditLogResponse>;
+  }
+
+  async ebirrSummary(): Promise<{
+    autoVerified: number;
+    autoRewarded: number;
+    pendingReview: number;
+    unmatchedCustomers: number;
+    duplicates: number;
+    failed: number;
+    totalRevenueEtb: string;
+    totalCoinsDistributed: number;
+  }> {
+    const base = { providerId: 'ebirr' } as const;
+    const autoVerifiedWhere = {
+      ...base,
+      metadata: { path: ['ebirr', 'autoVerified'], equals: true },
+    };
+    const autoRewardedWhere = {
+      ...base,
+      metadata: { path: ['ebirr', 'autoRewarded'], equals: true },
+    };
+    const [
+      autoVerified,
+      autoRewarded,
+      pendingReview,
+      unmatchedCustomers,
+      duplicates,
+      failed,
+      revenue,
+      coins,
+    ] = await Promise.all([
+      this.prisma.paymentTransaction.count({ where: autoVerifiedWhere }),
+      this.prisma.paymentTransaction.count({ where: autoRewardedWhere }),
+      this.prisma.paymentTransaction.count({
+        where: { ...base, status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH'] } },
+      }),
+      this.prisma.paymentTransaction.count({
+        where: {
+          ...base,
+          matchStatus: 'UNMATCHED',
+          status: { notIn: ['IGNORED', 'DUPLICATE', 'REWARDED', 'FAILED', 'REVERSED'] },
+        },
+      }),
+      this.prisma.paymentTransaction.count({ where: { ...base, status: 'DUPLICATE' } }),
+      this.prisma.paymentTransaction.count({ where: { ...base, status: 'FAILED' } }),
+      this.prisma.paymentTransaction.aggregate({
+        where: { ...base, rewardStatus: 'AWARDED' },
+        _sum: { amountEtb: true },
+      }),
+      this.prisma.paymentTransaction.aggregate({
+        where: { ...base, rewardStatus: 'AWARDED' },
+        _sum: { coinsAwarded: true },
+      }),
+    ]);
+    return {
+      autoVerified,
+      autoRewarded,
+      pendingReview,
+      unmatchedCustomers,
+      duplicates,
+      failed,
+      totalRevenueEtb: revenue._sum.amountEtb?.toFixed(2) ?? '0.00',
+      totalCoinsDistributed: coins._sum.coinsAwarded ?? 0,
+    };
+  }
+
+  async ebirrPayments(query: {
+    tab?: string;
+    status?: string;
+    search?: string;
+    cursor?: string;
+    limit?: number;
+  }): Promise<Page<Record<string, unknown>>> {
+    const limit = pageSize(query.limit);
+    const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
+    const search = query.search?.trim();
+    const allowedStatuses = new Set([
+      'PENDING',
+      'VERIFIED',
+      'PENDING_CUSTOMER_MATCH',
+      'REWARDED',
+      'IGNORED',
+      'DUPLICATE',
+      'FAILED',
+      'REVERSED',
+    ]);
+    if (query.status && !allowedStatuses.has(query.status.toUpperCase())) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_PAYMENT_STATUS',
+        'Unsupported EBirr payment status filter.',
+      );
+    }
+    const tab = query.tab?.toUpperCase();
+    const tabWhere: Record<string, unknown> =
+      tab === 'AUTO_VERIFIED'
+        ? { metadata: { path: ['ebirr', 'autoVerified'], equals: true } }
+        : tab === 'AUTO_REWARDED'
+          ? { metadata: { path: ['ebirr', 'autoRewarded'], equals: true } }
+          : tab === 'PENDING'
+            ? { status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH'] } }
+            : tab === 'UNMATCHED'
+              ? {
+                  matchStatus: 'UNMATCHED',
+                  status: { notIn: ['REWARDED', 'IGNORED', 'DUPLICATE', 'FAILED', 'REVERSED'] },
+                }
+              : tab === 'DUPLICATE'
+                ? { status: 'DUPLICATE' }
+                : tab === 'FAILED'
+                  ? { status: 'FAILED' }
+                  : tab === 'REVERSED'
+                    ? { status: 'REVERSED' }
+                    : {};
+    const rows = await this.prisma.paymentTransaction.findMany({
+      where: {
+        providerId: 'ebirr',
+        ...(query.status ? { status: query.status.toUpperCase() as never } : {}),
+        ...(tabWhere as object),
+        ...(search
+          ? {
+              OR: [
+                { transactionRef: { contains: search, mode: 'insensitive' as const } },
+                { customerName: { contains: search, mode: 'insensitive' as const } },
+                { customerPhone: { contains: search, mode: 'insensitive' as const } },
+                { business: { name: { contains: search, mode: 'insensitive' as const } } },
+              ],
+            }
+          : {}),
+        ...cursorWhere(cursor),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+      },
+    });
+    return toPage(rows, limit, (row) => {
+      const metadata =
+        typeof row.metadata === 'object' && row.metadata !== null && !Array.isArray(row.metadata)
+          ? (row.metadata as Record<string, unknown>)
+          : {};
+      const ebirr =
+        typeof metadata.ebirr === 'object' && metadata.ebirr !== null
+          ? (metadata.ebirr as Record<string, unknown>)
+          : {};
+      return {
+        id: row.id,
+        businessId: row.businessId,
+        businessName: row.business.name,
+        transactionRef: row.transactionRef,
+        amountEtb: row.amountEtb.toFixed(2),
+        transactionAt: row.transactionAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+        status: row.status,
+        verificationStatus: row.verificationStatus,
+        matchStatus: row.matchStatus,
+        rewardStatus: row.rewardStatus,
+        coinsAwarded: row.coinsAwarded,
+        customerName: row.customer?.fullName ?? row.customerName,
+        customerPhone: row.customer?.phone ?? row.customerPhone,
+        workflowStage: typeof ebirr.workflowStage === 'string' ? ebirr.workflowStage : null,
+        autoVerified: ebirr.autoVerified === true,
+        autoRewarded: ebirr.autoRewarded === true,
+        verificationReason:
+          typeof ebirr.verificationReason === 'string'
+            ? ebirr.verificationReason
+            : row.failureReason,
+      };
+    }) as Page<Record<string, unknown>>;
   }
 }

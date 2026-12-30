@@ -20,8 +20,14 @@ export function statusTone(status: string): Tone {
   switch (status) {
     case 'ACTIVE':
     case 'USED':
+    case 'VERIFIED':
+    case 'REWARDED':
+    case 'MATCHED':
+    case 'AWARDED':
       return 'success';
     case 'PENDING':
+    case 'PENDING_CUSTOMER_MATCH':
+    case 'UNVERIFIED':
     case 'DRAFT':
     case 'LOCKED':
       return 'warning';
@@ -31,8 +37,13 @@ export function statusTone(status: string): Tone {
     case 'CANCELLED':
     case 'EXPIRED':
     case 'DISABLED':
+    case 'FAILED':
+    case 'REVERSED':
+    case 'REJECTED':
+    case 'DUPLICATE':
       return 'danger';
     case 'ENDED':
+    case 'IGNORED':
       return 'neutral';
     case 'FREE':
       return 'neutral';

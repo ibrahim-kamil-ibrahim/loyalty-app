@@ -27,4 +27,5 @@ abstract final class PrefKeys {
   static const ownerLastPaymentSync = 'owner.payment_last_sync';
   static const ownerLastPaymentDetection = 'owner.payment_last_detection';
   static const ownerPendingPaymentUploads = 'owner.pending_payment_uploads';
+static const ownerPaymentDeviceId = 'owner.payment_device_id';
 }

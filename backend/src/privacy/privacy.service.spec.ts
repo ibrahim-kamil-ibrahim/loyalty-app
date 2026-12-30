@@ -14,6 +14,7 @@ const tx = {
   refreshToken: { deleteMany: vi.fn() },
   notification: { deleteMany: vi.fn() },
   staff: { updateMany: vi.fn() },
+  incomeExpenseAccount: { deleteMany: vi.fn() },
   user: { update: vi.fn() },
   $executeRaw: vi.fn(),
 };
@@ -70,6 +71,9 @@ describe('PrivacyService.deleteAccount', () => {
     expect(tx.deviceToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
     expect(tx.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
     expect(tx.notification.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } });
+    expect(tx.incomeExpenseAccount.deleteMany).toHaveBeenCalledWith({
+      where: { ownerUserId: 'user-1', scope: 'PERSONAL' },
+    });
 
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { id: 'user-1' },

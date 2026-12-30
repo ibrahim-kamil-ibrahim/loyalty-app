@@ -196,6 +196,7 @@ model User {
   paymentCreator       PaymentTransaction[] @relation("PaymentCreator")
   scannedPayments      PaymentTransaction[] @relation("PaymentScanner")
   paymentPayerAliases  PaymentPayerAlias[]
+  incomeExpenseAccounts IncomeExpenseAccount[] @relation("IncomeExpenseOwner")
 
   @@index([status, role])
   @@index([claimedAt, createdAt])
@@ -246,6 +247,7 @@ model Business {
   paymentSettings PaymentSetting?
   payerAliases  PaymentPayerAlias[]
   paymentReceivingAccounts PaymentReceivingAccount[]
+  incomeExpenseAccounts IncomeExpenseAccount[]
 
   @@index([ownerId])
   @@index([status])
@@ -678,4 +680,86 @@ model PaymentReceivingAccount {
 
   @@index([businessId, providerId, active])
   @@map("payment_receiving_accounts")
+}
+
+// ---------------------------------------------------------------------------
+// Owner-only income/expense manager. Separate from the coin ledger: nothing
+// here writes transactions/coin_wallets or affects coin balances.
+// ---------------------------------------------------------------------------
+
+enum IncomeExpenseAccountScope {
+  PERSONAL
+  BUSINESS
+}
+
+enum IncomeExpenseEntryType {
+  INCOME
+  EXPENSE
+}
+
+enum IncomeExpenseHistoryAction {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+// One PERSONAL account per owner (owner_user_id unique) and one BUSINESS
+// account per business (business_id unique). Nullable columns stay null for
+// the other scope; CHECK constraints in the migration enforce this.
+model IncomeExpenseAccount {
+  id          String                    @id @default(uuid()) @db.Uuid
+  scope       IncomeExpenseAccountScope
+  ownerUserId String?                   @unique @map("owner_user_id") @db.Uuid
+  owner       User?                     @relation("IncomeExpenseOwner", fields: [ownerUserId], references: [id], onDelete: Cascade)
+  businessId  String?                   @unique @map("business_id") @db.Uuid
+  business    Business?                 @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  name        String                    @db.VarChar(160)
+  createdAt   DateTime                  @default(now()) @map("created_at")
+  updatedAt   DateTime                  @updatedAt @map("updated_at")
+
+  entries     IncomeExpenseEntry[]
+  history     IncomeExpenseEntryHistory[]
+
+  @@index([ownerUserId])
+  @@index([businessId])
+  @@map("income_expense_accounts")
+}
+
+model IncomeExpenseEntry {
+  id         String                   @id @default(uuid()) @db.Uuid
+  accountId  String                   @map("account_id") @db.Uuid
+  account    IncomeExpenseAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  type       IncomeExpenseEntryType
+  amountEtb  Decimal                  @map("amount_etb") @db.Decimal(12, 2)
+  category   String                   @db.VarChar(80)
+  note       String?                  @db.VarChar(500)
+  entryDate  DateTime                 @map("entry_date") @db.Date
+  createdBy  String                   @map("created_by") @db.Uuid
+  updatedBy  String                   @map("updated_by") @db.Uuid
+  createdAt  DateTime                 @default(now()) @map("created_at")
+  updatedAt  DateTime                 @updatedAt @map("updated_at")
+  deletedAt  DateTime?                @map("deleted_at")
+  deletedBy  String?                  @map("deleted_by") @db.Uuid
+
+  @@index([accountId, entryDate])
+  @@index([accountId, type])
+  @@index([accountId, category])
+  @@map("income_expense_entries")
+}
+
+// Owner-only history for corrections/deletions. Deliberately separate from
+// audit_logs so personal entries never appear in SUPER_ADMIN audit views.
+model IncomeExpenseEntryHistory {
+  id        String                     @id @default(uuid()) @db.Uuid
+  accountId String                     @map("account_id") @db.Uuid
+  account   IncomeExpenseAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  entryId   String                     @map("entry_id") @db.Uuid
+  action    IncomeExpenseHistoryAction
+  snapshot  Json
+  changedBy String                     @map("changed_by") @db.Uuid
+  createdAt DateTime                   @default(now()) @map("created_at")
+
+  @@index([accountId, createdAt])
+  @@index([entryId, createdAt])
+  @@map("income_expense_entry_history")
 }

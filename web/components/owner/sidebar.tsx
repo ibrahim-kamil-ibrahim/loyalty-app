@@ -34,6 +34,7 @@ const NAV: NavItem[] = [
   { href: '/owner/customers', key: 'customers', Icon: CustomersIcon },
   { href: '/owner/cards', key: 'cards', Icon: CardsIcon },
   { href: '/owner/transactions', key: 'transactions', Icon: TransactionsIcon },
+  { href: '/owner/income-expense', key: 'incomeExpense', Icon: ReportsIcon },
   { href: '/owner/campaigns', key: 'campaigns', Icon: BroadcastIcon },
   { href: '/owner/reports', key: 'reports', Icon: ReportsIcon },
   { href: '/owner/subscription', key: 'subscription', Icon: SubscriptionsIcon },

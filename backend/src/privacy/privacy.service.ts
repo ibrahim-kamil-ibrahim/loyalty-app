@@ -54,6 +54,11 @@ export class PrivacyService {
       await tx.refreshToken.deleteMany({ where: { userId: user.sub } });
       await tx.notification.deleteMany({ where: { userId: user.sub } });
       await tx.staff.updateMany({ where: { userId: user.sub }, data: { status: 'SUSPENDED' } });
+      // Personal income/expense data (entries + private history cascade).
+      // Business accounts stay with their businesses.
+      await tx.incomeExpenseAccount.deleteMany({
+        where: { ownerUserId: user.sub, scope: 'PERSONAL' },
+      });
 
       await tx.user.update({
         where: { id: user.sub },

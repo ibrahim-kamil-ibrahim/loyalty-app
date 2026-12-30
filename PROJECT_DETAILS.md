@@ -65,7 +65,7 @@ Loyalty/
 
 - **Physical prepaid cards**: Super Admin generates card batches per business (`LC-XXXX-XXXX` code + `LCARD:` QR token), with configurable `etbPerCoin` / `bonusMultiplier` and front/back design images; owners assign cards to customers by phone (auto-creates unclaimed customer if needed, loads coins, activates wallet immediately, sends SMS).
 - **Editable card amount**: editing the loaded ETB amount appends one `ADJUST` ledger row for the difference; decreases cannot overdraw.
-- **Client-to-client coin transfer** inside one business by recipient phone: two balanced `ADJUST` rows, serializable, enforces activation threshold and `maxWalletBalance`; blocked across businesses.
+- **Client-to-client coin transfer** inside one business by recipient phone: two balanced `ADJUST` rows plus a separate `-fee` `ADJUST` row for the 10% fee rounded up (`ceil(coins * 10 / 100)`); sender pays `coins + fee`, recipient gets `coins`; serializable, enforces activation threshold and `maxWalletBalance` on the recipient credit; blocked across businesses.
 - **Phone-only / unclaimed customers**: staff/owners can register a customer by phone only (and staff earns auto-create unclaimed customers up to a configurable daily staff cap); customers can later sign in by phone + OTP and "claim" the account with existing coins.
 - **OTP-only customer sign-in** (clients have no password by default) plus phone + OTP for staff; password login remains for owner/admin/staff accounts and legacy/registered users.
 - **Redeem-by-phone OTP** for app-less customers: staff requests a service for a phone/Customer ID, customer receives a 6-digit `REDEEM` OTP by SMS, staff confirms and coins are debited atomically.
@@ -171,7 +171,7 @@ Each `User` has exactly one role. Staff link to one business via `staff.user_id`
 - **Expiry** (`expiry.service.ts`): cron `COIN_EXPIRY_CRON` (default `0 3 * * *` Africa/Addis_Ababa). Replays each positive wallet FIFO (`coin-lots.ts`) to compute expired unspent coins, sends 7-day warning notifications, writes negative `EXPIRE` row with conditional debit. Idempotent because EXPIRE rows consume lots.
 - **Fraud** (`fraud.service.ts`): `EARN_VELOCITY` (default 5 earns / 10 min) and `HIGH_EARN_AMOUNT` (default 10,000 ETB), thresholds from env; advisory only.
 - **Coin math** (`coin-math.ts`): pure exact integer/santim math; tests cover rounding, caps, min spend, daily limits.
-- **Money helper in cards** (`cards.service.ts`): card batch uses `etbPerCoin`/`bonusMultiplier` stored on card; assign loads `computeEarnCoins(amount, cardRule)` as EARN with `referenceId: card:<code>`, idempotency `card-assign:<cardId>`, wallet activated immediately; amount edit appends ADJUST with `referenceId: card-amount-adjust:<cardId>`, delta computed from ledger sum; transfer uses two ADJUST rows with shared `xfer-<uuid>` reference, enforces `maxWalletBalance` fully (reject whole transfer).
+- **Money helper in cards** (`cards.service.ts`): card batch uses `etbPerCoin`/`bonusMultiplier` stored on card; assign loads `computeEarnCoins(amount, cardRule)` as EARN with `referenceId: card:<code>`, idempotency `card-assign:<cardId>`, wallet activated immediately; amount edit appends ADJUST with `referenceId: card-amount-adjust:<cardId>`, delta computed from ledger sum; transfer uses two ADJUST rows with shared `xfer-<uuid>` reference plus a fee ADJUST row (`xfer-<uuid>-fee`), charges 10% rounded up, enforces `maxWalletBalance` fully on the recipient credit (reject whole transfer).
 
 ### Database model — 18 tables (`backend/prisma/schema.prisma`)
 
@@ -236,7 +236,7 @@ Auth: `Authorization: Bearer <accessToken>` unless marked public. Errors use `{ 
 | DELETE | `/client/profile/avatar` | remove avatar |
 | GET | `/client/qr` | signed 2-minute identity QR JWT (30/min) |
 | POST | `/client/redemptions` | `{ serviceId, idempotencyKey }` → PENDING 5-min code (10/min) |
-| POST | `/client/transfers` | `{ businessId, recipientPhone, coins }` client-to-client within one business |
+| POST | `/client/transfers` | `{ businessId, recipientPhone, coins }` client-to-client within one business; charges 10% fee rounded up (sender debited `coins + fee`, recipient gets `coins`) |
 | POST | `/notifications/devices` | register device token |
 | DELETE | `/notifications/devices` | unregister device token |
 

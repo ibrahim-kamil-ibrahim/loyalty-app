@@ -69,6 +69,8 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     transactionAt: new Date().toISOString(),
     customerPhone: CUSTOMER1_PHONE,
     customerName: 'Scan Customer One',
+    receiverName: 'Scan Business',
+    receiverAccount: '1*******6789',
     direction: 'CREDIT',
     statusHint: 'SUCCESS',
     autoProcess: true,
@@ -594,6 +596,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
 
     const missing = await scan(staffToken, {
       transactionRef: 'MISSINGRECEIVER001',
+      receiverName: undefined,
       receiverAccount: undefined,
     });
     expect(accept(missing.status, [200, 201])).toBe(true);
@@ -2272,5 +2275,50 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     const shareMeta = shareRow?.metadata as Record<string, unknown> | null;
     const shareScan = (shareMeta?.['scan'] ?? {}) as Record<string, unknown>;
     expect(shareScan['inputSource']).toBe('SHARE');
+  });
+
+  it('holds scan/SMS reconciliation when receiver name or transaction time differs', async () => {
+    const timeRef = 'SCANTIMEMISMATCH1';
+    const scanTime = new Date('2026-12-29T09:00:00.000Z');
+    const createdTime = await scan(staffToken, {
+      transactionRef: timeRef,
+      amountEtb: '500.00',
+      transactionAt: scanTime,
+      customerId: customer1Id,
+    });
+    expect(accept(createdTime.status, [200, 201])).toBe(true);
+    const balanceBefore = await walletBalance(customer1Id);
+    const lateSms = await ownerSms({
+      transactionRef: timeRef,
+      amountEtb: '500.00',
+      transactionAt: new Date(scanTime.getTime() + 30 * 60 * 1000),
+      customerPhone: CUSTOMER1_PHONE,
+      autoProcess: true,
+    });
+    expect(accept(lateSms.status, [200, 201])).toBe(true);
+    expect(lateSms.body.rewardCoins).toBeNull();
+    expect(lateSms.body.payment.status).toBe('PENDING');
+    expect(lateSms.body.payment.failureReason).toBe('SCAN_TIME_MISMATCH');
+    expect(await walletBalance(customer1Id)).toBe(balanceBefore);
+
+    const receiverRef = 'SCANRECEIVERNAME1';
+    const createdReceiver = await scan(staffToken, {
+      transactionRef: receiverRef,
+      amountEtb: '500.00',
+      customerId: customer1Id,
+    });
+    expect(accept(createdReceiver.status, [200, 201])).toBe(true);
+    const wrongReceiverSms = await ownerSms({
+      transactionRef: receiverRef,
+      amountEtb: '500.00',
+      customerPhone: CUSTOMER1_PHONE,
+      receiverName: 'Wrong Hotel',
+      autoProcess: true,
+    });
+    expect(accept(wrongReceiverSms.status, [200, 201])).toBe(true);
+    expect(wrongReceiverSms.body.rewardCoins).toBeNull();
+    expect(wrongReceiverSms.body.payment.status).toBe('PENDING');
+    expect(wrongReceiverSms.body.payment.failureReason).toBe('RECEIVER_NAME_MISMATCH');
+    expect(await walletBalance(customer1Id)).toBe(balanceBefore);
   });
 });

@@ -100,12 +100,18 @@ class PendingPaymentUpload {
     required this.senderId,
     required this.amountEtb,
     required this.transactionAt,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     required this.receivedAt,
     required this.parserVersion,
     this.transactionRef,
     this.customerPhone,
     this.customerName,
     this.payerAccountMasked,
+    this.receiverName,
+    this.receiverAccount,
+    this.senderName,
+    this.receiptUrl,
     this.merchantInfo,
     this.clientKey,
     this.smsFingerprint,
@@ -120,12 +126,18 @@ class PendingPaymentUpload {
   final String senderId;
   final String amountEtb;
   final DateTime transactionAt;
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
   final DateTime receivedAt;
   final String parserVersion;
   final String? transactionRef;
   final String? customerPhone;
   final String? customerName;
   final String? payerAccountMasked;
+  final String? receiverName;
+  final String? receiverAccount;
+  final String? senderName;
+  final String? receiptUrl;
   final String? merchantInfo;
   final String? clientKey;
 
@@ -146,12 +158,18 @@ class PendingPaymentUpload {
         senderId: senderId,
         amountEtb: amountEtb,
         transactionAt: transactionAt,
+        transactionDate: transactionDate,
+        transactionTimeUnknown: transactionTimeUnknown,
         receivedAt: receivedAt,
         parserVersion: parserVersion,
         transactionRef: transactionRef,
         customerPhone: customerPhone,
         customerName: customerName,
         payerAccountMasked: payerAccountMasked,
+        receiverName: receiverName,
+        receiverAccount: receiverAccount,
+        senderName: senderName,
+        receiptUrl: receiptUrl,
         merchantInfo: merchantInfo,
         clientKey: clientKey,
         smsFingerprint: smsFingerprint,
@@ -167,12 +185,18 @@ class PendingPaymentUpload {
         'senderId': senderId,
         'amountEtb': amountEtb,
         'transactionAt': transactionAt.toUtc().toIso8601String(),
+        'transactionDate': transactionDate,
+        'transactionTimeUnknown': transactionTimeUnknown,
         'receivedAt': receivedAt.toUtc().toIso8601String(),
         'parserVersion': parserVersion,
         'transactionRef': transactionRef,
         'customerPhone': customerPhone,
         'customerName': customerName,
         'payerAccountMasked': payerAccountMasked,
+        'receiverName': receiverName,
+        'receiverAccount': receiverAccount,
+        'senderName': senderName,
+        'receiptUrl': receiptUrl,
         'merchantInfo': merchantInfo,
         'clientKey': clientKey,
         'smsFingerprint': smsFingerprint,
@@ -189,6 +213,8 @@ class PendingPaymentUpload {
         amountEtb: (json['amountEtb'] ?? '0').toString(),
         transactionAt: DateTime.tryParse(json['transactionAt'] as String? ?? '')?.toUtc() ??
             DateTime.now().toUtc(),
+        transactionDate: json['transactionDate'] as String?,
+        transactionTimeUnknown: json['transactionTimeUnknown'] as bool? ?? false,
         receivedAt: DateTime.tryParse(json['receivedAt'] as String? ?? '')?.toUtc() ??
             DateTime.now().toUtc(),
         parserVersion: json['parserVersion'] as String? ?? '',
@@ -196,6 +222,10 @@ class PendingPaymentUpload {
         customerPhone: json['customerPhone'] as String?,
         customerName: json['customerName'] as String?,
         payerAccountMasked: json['payerAccountMasked'] as String?,
+        receiverName: json['receiverName'] as String?,
+        receiverAccount: json['receiverAccount'] as String?,
+        senderName: json['senderName'] as String?,
+        receiptUrl: json['receiptUrl'] as String?,
         merchantInfo: json['merchantInfo'] as String?,
         clientKey: json['clientKey'] as String?,
         smsFingerprint: json['smsFingerprint'] as String?,
@@ -634,12 +664,18 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
           senderId: payment.senderId,
           amountEtb: payment.amountEtb,
           transactionAt: payment.transactionAt ?? payment.receivedAt,
+          transactionDate: payment.transactionDate,
+          transactionTimeUnknown: payment.transactionTimeUnknown,
           receivedAt: payment.receivedAt,
           parserVersion: payment.parserVersion,
           transactionRef: payment.transactionRef,
           customerPhone: payment.customerPhone,
           customerName: payment.customerName,
           payerAccountMasked: payment.payerAccountMasked,
+          receiverName: payment.receiverName,
+          receiverAccount: payment.receiverAccount,
+          senderName: payment.senderName,
+          receiptUrl: payment.receiptUrl,
           merchantInfo: payment.merchantInfo,
           clientKey: clientKey,
           smsFingerprint: smsFingerprint,
@@ -695,10 +731,16 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
             senderId: item.senderId,
             amountEtb: item.amountEtb,
             transactionAt: item.transactionAt,
+            transactionDate: item.transactionDate,
+            transactionTimeUnknown: item.transactionTimeUnknown,
             transactionRef: item.transactionRef,
             customerPhone: item.customerPhone,
             customerName: item.customerName,
             payerAccountMasked: item.payerAccountMasked,
+            receiverName: item.receiverName,
+            receiverAccount: item.receiverAccount,
+            senderName: item.senderName,
+            receiptUrl: item.receiptUrl,
             merchantInfo: item.merchantInfo,
             clientKey: item.clientKey,
             smsFingerprint: item.smsFingerprint,

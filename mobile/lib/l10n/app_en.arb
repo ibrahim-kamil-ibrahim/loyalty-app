@@ -963,7 +963,7 @@
   "scanCaptureOcr": "Receipt photo",
   "scanPasteQr": "Paste QR / link",
   "scanPasteQrTitle": "Paste receipt QR or link",
-  "scanPasteQrHint": "Only the transaction reference is extracted on this device. Links are never opened or fetched.",
+  "scanPasteQrHint": "Only the transaction reference is extracted on this device. The app never opens or fetches links; only the WAFA server may verify an official receipt link.",
   "scanQrNoReference": "No transaction reference found in this QR or link.",
   "scanQrFound": "Reference extracted: {ref}",
   "scanTakePhoto": "Take photo",

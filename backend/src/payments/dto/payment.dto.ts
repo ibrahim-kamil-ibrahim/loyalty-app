@@ -50,6 +50,22 @@ export class IngestPaymentInput {
   @IsDateString()
   transactionAt!: string;
 
+  @ApiPropertyOptional({
+    example: '2026-12-28',
+    description: 'Addis calendar date when the SMS has a date but no clock time.',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'transactionDate must be YYYY-MM-DD' })
+  transactionDate?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'True when the SMS has a date but no clock time; compare calendar date only.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  transactionTimeUnknown?: boolean;
+
   @ApiPropertyOptional({ example: '2026-12-28T10:15:05.000Z' })
   @IsOptional()
   @IsDateString()
@@ -76,6 +92,41 @@ export class IngestPaymentInput {
   @MaxLength(32)
   payerAccountMasked?: string;
 
+  @ApiPropertyOptional({ example: 'History Hotel' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  receiverName?: string;
+
+  @ApiPropertyOptional({
+    example: '1*******6789',
+    description: 'Full or masked receiving account parsed from the SMS/receipt.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  receiverAccount?: string;
+
+  @ApiPropertyOptional({
+    example: 'TEST HOTEL',
+    description:
+      'Optional "by <name>" sender hint. Never used as a customer identity; only checked against business names.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  senderName?: string;
+
+  @ApiPropertyOptional({
+    example: 'https://receipt.zamzambank.com.et/...',
+    description:
+      'Official receipt link found in the SMS. Only the backend may fetch it, and only when the provider host is confirmed and enabled.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  receiptUrl?: string;
+
   @ApiPropertyOptional({ example: 'History Hotel / 1000123456789' })
   @IsOptional()
   @IsString()
@@ -88,12 +139,20 @@ export class IngestPaymentInput {
   @MaxLength(2000)
   rawSms?: string;
 
-  @ApiPropertyOptional({ enum: ['CREDIT', 'DEBIT'], default: 'CREDIT' })
+  @ApiPropertyOptional({
+    enum: ['CREDIT', 'DEBIT'],
+    description:
+      'Older app versions may omit this. Omitted is treated as legacy CREDIT; explicit DEBIT is rejected.',
+  })
   @IsOptional()
   @IsIn(['CREDIT', 'DEBIT'])
   direction?: 'CREDIT' | 'DEBIT';
 
-  @ApiPropertyOptional({ enum: ['SUCCESS', 'FAILED', 'REVERSED', 'PENDING'], default: 'SUCCESS' })
+  @ApiPropertyOptional({
+    enum: ['SUCCESS', 'FAILED', 'REVERSED', 'PENDING'],
+    description:
+      'Older app versions may omit this. Omitted is treated as legacy SUCCESS; explicit FAILED/REVERSED/PENDING is rejected.',
+  })
   @IsOptional()
   @IsIn(['SUCCESS', 'FAILED', 'REVERSED', 'PENDING'])
   statusHint?: 'SUCCESS' | 'FAILED' | 'REVERSED' | 'PENDING';

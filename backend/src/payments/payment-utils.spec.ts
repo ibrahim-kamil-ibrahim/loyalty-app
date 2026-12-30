@@ -4,6 +4,7 @@ import {
   buildPaymentIdempotencyKey,
   compareReceivingAccount,
   evaluateLearnedNameMatch,
+  evaluateReceiverMatch,
   isOfficialCbeSender,
   normalizeAccountIdentifier,
   normalizeCustomerPhone,
@@ -392,6 +393,8 @@ describe('verifyPaymentPayload', () => {
     transactionRef: 'TB123456',
     amountEtb: '500.00',
     transactionAt: '2026-12-28T10:00:00.000Z',
+    direction: 'CREDIT',
+    statusHint: 'SUCCESS',
   } as const;
 
   it('verifies a trusted credit with a reference', () => {
@@ -436,6 +439,87 @@ describe('verifyPaymentPayload', () => {
     });
     expect(verifyPaymentPayload({ ...base, transactionAt: 'not-a-date' })).toEqual({
       error: 'INVALID_TRANSACTION_DATE',
+    });
+  });
+});
+
+describe('evaluateReceiverMatch', () => {
+  const configured = [
+    { receiverName: 'History Hotel PLC', accountNormalized: '1000123456789' },
+    { receiverName: 'History Hotel', accountNormalized: '100099996789' },
+  ];
+
+  it('verifies an exact normalized full account or exact receiver name', () => {
+    expect(
+      evaluateReceiverMatch({
+        receiverAccount: '1000-123-456-789',
+        configured,
+      }),
+    ).toMatchObject({ status: 'VERIFIED', verified: true, conflicts: [] });
+
+    expect(
+      evaluateReceiverMatch({
+        receiverName: '  history   hotel plc ',
+        configured,
+      }),
+    ).toMatchObject({ status: 'VERIFIED', verified: true, conflicts: [] });
+  });
+
+  it('never verifies from a masked or last-4 account hint alone', () => {
+    expect(
+      evaluateReceiverMatch({
+        receiverAccount: '1*******6789',
+        configured,
+      }),
+    ).toEqual({
+      status: 'MATCHED_HINT',
+      verified: false,
+      conflicts: ['RECEIVER_MATCH_UNVERIFIED'],
+      accountHint: true,
+    });
+  });
+
+  it('blocks when any provided receiver identifier mismatches', () => {
+    expect(
+      evaluateReceiverMatch({
+        receiverAccount: '1*******0000',
+        configured,
+      }),
+    ).toMatchObject({
+      status: 'MISMATCH',
+      verified: false,
+      conflicts: ['RECEIVER_ACCOUNT_MISMATCH'],
+    });
+    expect(
+      evaluateReceiverMatch({
+        receiverName: 'Other Business',
+        receiverAccount: '1000123456789',
+        configured,
+      }),
+    ).toMatchObject({
+      status: 'MISMATCH',
+      verified: false,
+      conflicts: ['RECEIVER_NAME_MISMATCH'],
+    });
+    expect(
+      evaluateReceiverMatch({
+        receiverName: 'Other Business',
+        configured,
+      }),
+    ).toMatchObject({
+      status: 'MISMATCH',
+      verified: false,
+      conflicts: ['RECEIVER_NAME_MISMATCH'],
+    });
+  });
+
+  it('requires configured accounts and receiver evidence', () => {
+    expect(
+      evaluateReceiverMatch({ receiverName: 'History Hotel', configured: [] }),
+    ).toMatchObject({ status: 'NOT_CONFIGURED', verified: false });
+    expect(evaluateReceiverMatch({ configured })).toMatchObject({
+      status: 'MISSING',
+      verified: false,
     });
   });
 });

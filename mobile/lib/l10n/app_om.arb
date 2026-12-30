@@ -731,7 +731,7 @@
   "scanCaptureOcr": "Suuraa nagahee",
   "scanPasteQr": "QR / liinkii maxxansi",
   "scanPasteQrTitle": "QR nagahee ykn liinkii maxxansi",
-  "scanPasteQrHint": "Meeshaa kana irratti wabii daldalaa qofa ba'a. Liinkonni gonkumaa hin banamne, hin fudhatamne.",
+  "scanPasteQrHint": "Meeshaa kana irratti wabii daldalaa qofa ba'a. Appiin liinkii hin banu; tajaajilaan WAFA qofa liinkii nagahee ofiishiyaalaa mirkaneessuu danda'a.",
   "scanQrNoReference": "QR ykn liinkii kana keessatti wabii daldalaa hin argamne.",
   "scanQrFound": "Wabiin ba'eera: {ref}",
   "scanTakePhoto": "Suuraa fudhadhu",

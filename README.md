@@ -732,7 +732,10 @@ The non-negotiable rules are in
 [CLAUDE.md](./CLAUDE.md). The essentials:
 
 1. **Coins are business-specific.** Coins can never move between businesses,
-   and can never be converted to cash.
+   and can never be converted to cash. Client-to-client transfers are only
+   within one business and cost a 10% fee rounded up: the sender is debited
+   `coins + fee`, the recipient receives `coins`, and the fee is a separate
+   append-only `ADJUST` ledger row.
 2. **Earning is server-computed.** Staff enters an ETB amount; the API computes
    `coins = floor(amount_etb / etb_per_coin * bonus_multiplier)`, capped by
    the business's daily limit when set.

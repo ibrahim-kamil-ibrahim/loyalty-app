@@ -44,8 +44,14 @@ class ParsedPayment {
     this.customerName,
     this.merchantInfo,
     this.transactionAt,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     this.referenceMissing = false,
     this.payerAccountMasked,
+    this.receiverName,
+    this.receiverAccount,
+    this.senderName,
+    this.receiptUrl,
   });
 
   final String providerId;
@@ -58,6 +64,10 @@ class ParsedPayment {
   final bool successful;
   final DateTime receivedAt;
   final DateTime? transactionAt;
+
+  /// Addis calendar date `YYYY-MM-DD` when the SMS has a date but no time.
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
   final String? transactionRef;
   final String? customerPhone;
   final String? customerName;
@@ -65,6 +75,13 @@ class ParsedPayment {
   final String parserVersion;
   final bool referenceMissing;
   final String? payerAccountMasked;
+  final String? receiverName;
+  final String? receiverAccount;
+
+  /// Optional `by <name>` sender hint (for example ZamZam). Never used as a
+  /// customer identity; the backend only checks it against business names.
+  final String? senderName;
+  final String? receiptUrl;
 
   bool get eligibleForAutoReward =>
       direction == PaymentDirection.credit && successful && transactionRef != null;

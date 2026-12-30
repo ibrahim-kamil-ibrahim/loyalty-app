@@ -280,6 +280,119 @@ export function normalizeCustomerPhone(raw: string | null | undefined): string |
   return ETHIOPIAN_MOBILE_PATTERN.test(value) ? value : null;
 }
 
+/** Normalize a registered/observed receiver name for exact (non-fuzzy) comparison. */
+export function normalizeReceiverName(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return value.length > 0 ? value : null;
+}
+
+export type ConfiguredReceivingAccount = {
+  receiverName: string;
+  accountNormalized: string;
+};
+
+export type ReceiverMatchEvaluation = {
+  status: 'VERIFIED' | 'MATCHED_HINT' | 'MISMATCH' | 'MISSING' | 'NOT_CONFIGURED';
+  verified: boolean;
+  conflicts: string[];
+  accountHint: boolean;
+};
+
+/**
+ * Receiver verification against the business's active accounts for one provider.
+ * A full normalized account match or an exact normalized receiver-name match is
+ * strong evidence. A masked/last-4 account match is only a hint and never
+ * verifies. Any supplied receiver identifier that conflicts with every configured
+ * account blocks the reward, even if another identifier matches.
+ */
+export function evaluateReceiverMatch(input: {
+  receiverName?: string | null;
+  receiverAccount?: string | null;
+  configured: readonly ConfiguredReceivingAccount[];
+}): ReceiverMatchEvaluation {
+  const configured = input.configured;
+  if (configured.length === 0) {
+    return {
+      status: 'NOT_CONFIGURED',
+      verified: false,
+      conflicts: ['RECEIVER_ACCOUNT_NOT_CONFIGURED'],
+      accountHint: false,
+    };
+  }
+
+  const account = normalizeAccountIdentifier(input.receiverAccount);
+  const receiverName = normalizeReceiverName(input.receiverName);
+  if (!account && !receiverName) {
+    return { status: 'MISSING', verified: false, conflicts: [], accountHint: false };
+  }
+
+  let accountVerified = false;
+  let accountHint = false;
+  let accountMismatch = false;
+  let nameVerified = false;
+  let nameMismatch = false;
+  const conflicts: string[] = [];
+
+  if (account) {
+    const anyMatch = configured.some(
+      (row) => compareReceivingAccount(account.normalized, row.accountNormalized) === 'MATCHED_HINT',
+    );
+    if (!anyMatch) {
+      accountMismatch = true;
+      conflicts.push('RECEIVER_ACCOUNT_MISMATCH');
+    } else if (account.normalized.includes('*')) {
+      accountHint = true;
+    } else {
+      accountVerified = true;
+    }
+  }
+
+  if (receiverName) {
+    const anyNameMatch = configured.some(
+      (row) => normalizeReceiverName(row.receiverName) === receiverName,
+    );
+    if (!anyNameMatch) {
+      nameMismatch = true;
+      if (!conflicts.includes('RECEIVER_NAME_MISMATCH')) conflicts.push('RECEIVER_NAME_MISMATCH');
+    } else {
+      nameVerified = true;
+    }
+  }
+
+  if (accountMismatch || nameMismatch) {
+    return {
+      status: 'MISMATCH',
+      verified: false,
+      conflicts,
+      accountHint,
+    };
+  }
+  if (accountVerified || nameVerified) {
+    return {
+      status: 'VERIFIED',
+      verified: true,
+      conflicts: [],
+      accountHint,
+    };
+  }
+  if (accountHint) {
+    conflicts.push('RECEIVER_MATCH_UNVERIFIED');
+    return {
+      status: 'MATCHED_HINT',
+      verified: false,
+      conflicts,
+      accountHint: true,
+    };
+  }
+  return { status: 'MISSING', verified: false, conflicts: [], accountHint: false };
+}
+
 export type NormalizedAccount = {
   normalized: string;
   last4: string;
@@ -350,8 +463,8 @@ export type PaymentVerificationInput = {
   senderId: string;
   transactionRef: string | null;
   amountEtb: string;
-  direction?: 'CREDIT' | 'DEBIT';
-  statusHint?: 'SUCCESS' | 'FAILED' | 'REVERSED' | 'PENDING';
+  direction: 'CREDIT' | 'DEBIT';
+  statusHint: 'SUCCESS' | 'FAILED' | 'REVERSED' | 'PENDING';
   transactionAt: string;
 };
 
@@ -373,8 +486,8 @@ export type PaymentVerificationDecision = {
 export function verifyPaymentPayload(input: PaymentVerificationInput): PaymentVerificationDecision | { error: string } {
   const provider = findPaymentProvider(input.providerId);
   if (!provider) return { error: 'UNSUPPORTED_PAYMENT_PROVIDER' };
-  if (input.direction && input.direction !== 'CREDIT') return { error: 'PAYMENT_NOT_CREDIT' };
-  if (input.statusHint && input.statusHint !== 'SUCCESS') return { error: 'PAYMENT_NOT_SUCCESSFUL' };
+  if (input.direction !== 'CREDIT') return { error: 'PAYMENT_NOT_CREDIT' };
+  if (input.statusHint !== 'SUCCESS') return { error: 'PAYMENT_NOT_SUCCESSFUL' };
   if (!input.senderId.trim()) return { error: 'MISSING_SENDER_ID' };
   const amount = normalizePaymentAmount(input.amountEtb);
   if (!amount.ok) return { error: 'INVALID_PAYMENT_AMOUNT' };

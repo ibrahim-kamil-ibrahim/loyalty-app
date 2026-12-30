@@ -56,8 +56,11 @@ the telecom carrier reassigns the number.
 
 ## Things to remember
 
-- **Coins are not cash.** You cannot withdraw them or send them to a friend.
-- **Coins belong to one business.** History Coins work at History Hotel only.
+- **Coins are not cash.** You cannot withdraw them. You may send coins to
+  another customer only within the same business; a **10% transfer fee rounded
+  up** is deducted from your wallet on top of the amount sent.
+- **Coins belong to one business.** History Coins work at History Hotel only
+  and cannot be transferred to another business.
 - **Coins can expire.** The business sets the expiry period and the app warns
   you before coins are about to expire.
 - **Your data is yours.** You can delete your account from Profile → Delete

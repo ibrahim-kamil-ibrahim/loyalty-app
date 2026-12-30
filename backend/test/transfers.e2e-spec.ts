@@ -178,25 +178,39 @@ describeWithDb('client coin transfers (e2e)', () => {
       businessId,
       recipientPhone: RECIPIENT_PHONE,
       coins: 30,
-      senderBalance: 70,
+      fee: 3,
+      totalDebited: 33,
+      senderBalance: 67,
     });
     expect(res.body.transferId).toMatch(/^xfer-/);
 
-    // Sender debited; recipient credited through a wallet created for the phone.
-    expect((await walletOf(clientAId))?.balance).toBe(70);
+    // Sender is debited 30 + ceil(10%) fee = 33; recipient receives 30.
+    expect((await walletOf(clientAId))?.balance).toBe(67);
     const recipient = await prisma.user.findUnique({ where: { phone: RECIPIENT_PHONE } });
     expect(recipient).not.toBeNull();
     recipientId = recipient!.id;
     expect((await walletOf(recipientId))?.balance).toBe(30);
 
-    // Two balanced ADJUST rows share the transfer id and nothing else moved.
+    // Two balanced transfer ADJUST rows plus a separate fee ADJUST row.
     const rows = await prisma.transaction.findMany({
       where: { referenceId: res.body.transferId as string },
     });
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.coins).sort((a, b) => a - b)).toEqual([-30, 30]);
     expect(rows.every((row) => row.type === 'ADJUST' && row.businessId === businessId)).toBe(true);
-    expect(await adjustRowCount()).toBe(3); // seed row + these two
+
+    const feeRows = await prisma.transaction.findMany({
+      where: { businessId, referenceId: `${res.body.transferId as string}-fee` },
+    });
+    expect(feeRows).toHaveLength(1);
+    expect(feeRows[0]).toMatchObject({
+      customerId: clientAId,
+      type: 'ADJUST',
+      coins: -3,
+    });
+
+    // Seed row + two transfer rows + one fee row.
+    expect(await adjustRowCount()).toBe(4);
     await expectLedgerToMatchWallets();
   });
 
@@ -206,7 +220,7 @@ describeWithDb('client coin transfers (e2e)', () => {
     const res = await transfer(clientToken, '0911000102', 1000).expect(422);
     expect(res.body.code).toBe('INSUFFICIENT_BALANCE');
 
-    expect((await walletOf(clientAId))?.balance).toBe(70);
+    expect((await walletOf(clientAId))?.balance).toBe(67);
     expect((await walletOf(recipientId!))?.balance).toBe(30);
     expect(await adjustRowCount()).toBe(before);
     await expectLedgerToMatchWallets();
@@ -218,7 +232,7 @@ describeWithDb('client coin transfers (e2e)', () => {
     const res = await transfer(clientToken, '0911000101', 10).expect(400);
     expect(res.body.code).toBe('SELF_TRANSFER_NOT_ALLOWED');
 
-    expect((await walletOf(clientAId))?.balance).toBe(70);
+    expect((await walletOf(clientAId))?.balance).toBe(67);
     expect(await adjustRowCount()).toBe(before);
     await expectLedgerToMatchWallets();
   });
@@ -228,7 +242,7 @@ describeWithDb('client coin transfers (e2e)', () => {
       const res = await transfer(token, '0911000102', 10).expect(403);
       expect(res.body.code).toBe('ROLE_NOT_ALLOWED');
     }
-    expect((await walletOf(clientAId))?.balance).toBe(70);
+    expect((await walletOf(clientAId))?.balance).toBe(67);
     await expectLedgerToMatchWallets();
   });
 
@@ -237,7 +251,7 @@ describeWithDb('client coin transfers (e2e)', () => {
     // addresses every wallet by user.sub, so a stranger cannot move coins.
     const res = await transfer(outsiderToken, '0911000102', 10).expect(422);
     expect(res.body.code).toBe('INSUFFICIENT_BALANCE');
-    expect((await walletOf(clientAId))?.balance).toBe(70);
+    expect((await walletOf(clientAId))?.balance).toBe(67);
     await expectLedgerToMatchWallets();
   });
 
@@ -249,44 +263,91 @@ describeWithDb('client coin transfers (e2e)', () => {
       transfer(clientToken, '0911000102', 50),
     ]);
 
-    // Balance is 70: only one of the two 50-coin transfers can ever win. The
-    // loser fails either on the conditional debit (no matching rows) or on a
-    // SERIALIZABLE conflict — never with a negative balance.
+    // Balance is 67: a 50-coin transfer costs 50 + 5 fee = 55, so only one of
+    // the two concurrent transfers can win. The loser fails either on the
+    // conditional debit or on a SERIALIZABLE conflict — never with a negative
+    // balance.
     const results = [first, second];
     const winners = results.filter((r) => r.status === 201);
     expect(winners).toHaveLength(1);
     for (const loser of results.filter((r) => r.status !== 201)) {
       expect(loser.status).toBeGreaterThanOrEqual(400);
     }
+    expect(winners[0].body).toMatchObject({ coins: 50, fee: 5, totalDebited: 55 });
 
-    expect((await walletOf(clientAId))?.balance).toBe(20);
+    expect((await walletOf(clientAId))?.balance).toBe(12);
     expect((await walletOf(recipientId!))?.balance).toBe(80);
-    expect(await adjustRowCount()).toBe(before + 2);
+    // Two transfer rows + one fee row.
+    expect(await adjustRowCount()).toBe(before + 3);
 
     const rows = await prisma.transaction.findMany({
       where: { referenceId: winners[0].body.transferId as string },
     });
     expect(rows.map((row) => row.coins).sort((a, b) => a - b)).toEqual([-50, 50]);
+    const feeRows = await prisma.transaction.findMany({
+      where: { businessId, referenceId: `${winners[0].body.transferId as string}-fee` },
+    });
+    expect(feeRows.map((row) => row.coins)).toEqual([-5]);
+    await expectLedgerToMatchWallets();
+  });
+
+  it('rejects when the balance covers the amount but not the fee', async () => {
+    // Sender has 12; sending 11 costs 11 + ceil(1.1) = 13.
+    const before = await adjustRowCount();
+    const res = await transfer(clientToken, '0911000102', 11).expect(422);
+    expect(res.body.code).toBe('INSUFFICIENT_BALANCE');
+    expect((await walletOf(clientAId))?.balance).toBe(12);
+    expect((await walletOf(recipientId!))?.balance).toBe(80);
+    expect(await adjustRowCount()).toBe(before);
+    await expectLedgerToMatchWallets();
+  });
+
+  it('rounds the fee up with ceil and records it in the ledger', async () => {
+    // Sender has 12; sending 1 costs 1 + ceil(0.1) = 2.
+    const before = await adjustRowCount();
+    const res = await transfer(clientToken, '0911000102', 1).expect(201);
+    expect(res.body).toMatchObject({
+      coins: 1,
+      fee: 1,
+      totalDebited: 2,
+      senderBalance: 10,
+    });
+    expect((await walletOf(clientAId))?.balance).toBe(10);
+    expect((await walletOf(recipientId!))?.balance).toBe(81);
+    expect(await adjustRowCount()).toBe(before + 3);
+
+    const feeRows = await prisma.transaction.findMany({
+      where: { businessId, referenceId: `${res.body.transferId as string}-fee` },
+    });
+    expect(feeRows).toHaveLength(1);
+    expect(feeRows[0]).toMatchObject({ customerId: clientAId, coins: -1, type: 'ADJUST' });
     await expectLedgerToMatchWallets();
   });
 
   it('maxWalletBalance is respected on the recipient credit', async () => {
-    // Sender has 20 and the recipient sits at 80; cap 90.
-    await prisma.coinRule.update({ where: { businessId }, data: { maxWalletBalance: 90 } });
+    // Sender has 10 and the recipient sits at 81; cap 89.
+    await prisma.coinRule.update({ where: { businessId }, data: { maxWalletBalance: 89 } });
+    const before = await adjustRowCount();
 
-    // Sender can afford 20, but 80 + 20 = 100 > cap 90 -> rejected inside the
-    // transaction, so nothing moves.
-    const over = await transfer(clientToken, '0911000102', 20).expect(422);
+    // Sender can afford 9 + ceil(0.9) = 10, but 81 + 9 = 90 > cap 89 ->
+    // rejected inside the transaction, so nothing moves (including no fee).
+    const over = await transfer(clientToken, '0911000102', 9).expect(422);
     expect(over.body.code).toBe('TRANSFER_WALLET_FULL');
-    expect((await walletOf(clientAId))?.balance).toBe(20);
-    expect((await walletOf(recipientId!))?.balance).toBe(80);
+    expect((await walletOf(clientAId))?.balance).toBe(10);
+    expect((await walletOf(recipientId!))?.balance).toBe(81);
+    expect(await adjustRowCount()).toBe(before);
     await expectLedgerToMatchWallets();
 
-    // 80 + 10 = 90 = cap: the boundary is inclusive, so this one goes through.
-    const atCap = await transfer(clientToken, '0911000102', 10).expect(201);
-    expect(atCap.body).toMatchObject({ senderBalance: 10 });
-    expect((await walletOf(clientAId))?.balance).toBe(10);
-    expect((await walletOf(recipientId!))?.balance).toBe(90);
+    // 81 + 8 = 89 = cap: the boundary is inclusive; sender pays 8 + 1 fee = 9.
+    const atCap = await transfer(clientToken, '0911000102', 8).expect(201);
+    expect(atCap.body).toMatchObject({
+      coins: 8,
+      fee: 1,
+      totalDebited: 9,
+      senderBalance: 1,
+    });
+    expect((await walletOf(clientAId))?.balance).toBe(1);
+    expect((await walletOf(recipientId!))?.balance).toBe(89);
     await expectLedgerToMatchWallets();
   });
 });

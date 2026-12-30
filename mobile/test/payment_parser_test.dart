@@ -430,5 +430,31 @@ void main() {
       expect(result.status, PaymentParseStatus.parsed);
       expect(result.payment!.transactionRef, isNull);
     });
+
+    test('extracts labelled receiver fields and receipt URL without opening it', () {
+      final result = telebirr.parse(sms(
+        'Telebirr',
+        'You have received ETB 500.00 from Abebe Kebede. Credited to History Hotel. '
+            'Receiver Account: 1*******6789. Ref: TB12345678. '
+            'Receipt: https://receipts.example.test/r/TB12345678.',
+      ));
+      expect(result.status, PaymentParseStatus.parsed);
+      final payment = result.payment!;
+      expect(payment.transactionRef, 'TB12345678');
+      expect(payment.receiverName, 'History Hotel');
+      expect(payment.receiverAccount, '1*******6789');
+      expect(payment.receiptUrl, 'https://receipts.example.test/r/TB12345678');
+    });
+
+    test('leaves receiver fields and receipt URL null when not labelled', () {
+      final result = telebirr.parse(sms(
+        'Telebirr',
+        'You have received ETB 100.00 from Abebe. Transaction ID: TB12345678.',
+      ));
+      expect(result.status, PaymentParseStatus.parsed);
+      expect(result.payment!.receiverName, isNull);
+      expect(result.payment!.receiverAccount, isNull);
+      expect(result.payment!.receiptUrl, isNull);
+    });
   });
 }

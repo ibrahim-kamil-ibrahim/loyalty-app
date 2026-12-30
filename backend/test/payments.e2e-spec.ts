@@ -8,6 +8,12 @@ import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { SMS_PROVIDER, type SmsProvider } from '../src/auth/sms/sms.provider.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import {
+  RECEIPT_LINK_VERIFIER,
+  ReceiptLinkVerifier,
+  type ReceiptEvidence,
+  type ReceiptPageParser,
+} from '../src/payments/receipt-link-verifier.js';
 
 /**
  * WAFA Smart Payment Rewards end-to-end against a real PostgreSQL.
@@ -25,6 +31,74 @@ const OWNER_EMAIL = 'payments-owner@e2e.et';
 const OTHER_OWNER_EMAIL = 'payments-other@e2e.et';
 const CUSTOMER_PHONE = '+251911000201';
 const SECOND_CUSTOMER_PHONE = '+251911000202';
+
+// Offline test-only receipt source/parser. Production ships no enabled hosts or
+// parsers until operations confirms official samples.
+const receiptParser: ReceiptPageParser = {
+  providerId: 'telebirr',
+  parse({ body }): ReceiptEvidence | null {
+    const tag = (name: string) =>
+      new RegExp(`<${name}>(.*?)</${name}>`, 'is').exec(body)?.[1]?.trim() ?? null;
+    const transactionRef = tag('ref');
+    const amountEtb = tag('amount');
+    const transactionAt = tag('time');
+    if (!transactionRef || !amountEtb || !transactionAt) return null;
+    return {
+      transactionRef,
+      amountEtb,
+      transactionAt: new Date(transactionAt),
+      payerName: tag('payer'),
+      payerPhone: tag('phone'),
+      receiverName: tag('receiver'),
+      receiverAccount: tag('receiverAccount'),
+    };
+  },
+};
+
+const testReceiptVerifier = new ReceiptLinkVerifier({
+  sources: [
+    {
+      providerId: 'telebirr',
+      host: 'receipts.tele.test',
+      port: 443,
+      enabled: true,
+      allowedContentTypes: ['text/html'],
+    },
+  ],
+  parsers: [receiptParser],
+  resolveDns: async () => [{ address: '93.184.216.34', family: 4 }],
+  transport: async (request) => {
+    if (request.url.pathname === '/redirect') {
+      return {
+        status: 302,
+        headers: { location: 'https://receipts.tele.test/ok' },
+        body: '',
+        bytes: 0,
+      };
+    }
+    if (request.url.pathname === '/unreadable') {
+      const body = '<html><body>not a receipt</body></html>';
+      return {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+        body,
+        bytes: Buffer.byteLength(body),
+      };
+    }
+    const q = request.url.searchParams;
+    const body =
+      `<html><ref>${q.get('ref') ?? ''}</ref><amount>${q.get('amount') ?? ''}</amount>` +
+      `<time>${q.get('time') ?? ''}</time><payer>${q.get('payer') ?? ''}</payer>` +
+      `<phone>${q.get('phone') ?? ''}</phone><receiver>${q.get('receiver') ?? ''}</receiver>` +
+      `<receiverAccount>${q.get('receiverAccount') ?? ''}</receiverAccount></html>`;
+    return {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+      body,
+      bytes: Buffer.byteLength(body),
+    };
+  },
+});
 
 describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
   let app: INestApplication<App>;
@@ -46,10 +120,33 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     transactionAt: new Date().toISOString(),
     customerPhone: CUSTOMER_PHONE,
     customerName: 'Abebe Kebede',
+    receiverName: 'Payment Hotel',
+    receiverAccount: '1000123456789',
     direction: 'CREDIT',
     statusHint: 'SUCCESS',
     ...overrides,
   });
+
+  const receiptUrl = (
+    ref: string,
+    overrides: Record<string, string> = {},
+  ) => {
+    const url = new URL(`https://receipts.tele.test${overrides.path ?? '/ok'}`);
+    const params: Record<string, string | undefined> = {
+      ref,
+      amount: '500.00',
+      time: '2026-12-29T09:00:00.000Z',
+      payer: 'Abebe Kebede',
+      phone: CUSTOMER_PHONE,
+      receiver: 'Payment Hotel',
+      receiverAccount: '1000123456789',
+      ...overrides,
+    };
+    for (const [key, value] of Object.entries(params)) {
+      if (key !== 'path' && value != null) url.searchParams.set(key, value);
+    }
+    return url.toString();
+  };
 
   let fingerprintCounter = 0;
   const nextFingerprint = () =>
@@ -147,6 +244,58 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     await prisma.coinWallet.create({
       data: { customerId: customer.id, businessId, balance: 0, activatedAt: new Date() },
     });
+    await prisma.paymentReceivingAccount.createMany({
+      data: [
+        {
+          businessId,
+          providerId: 'telebirr',
+          receiverName: 'Payment Hotel',
+          accountNormalized: '1000123456789',
+          accountLast4: '6789',
+          active: true,
+        },
+        {
+          businessId,
+          providerId: 'cbe',
+          receiverName: 'Payment Hotel',
+          accountNormalized: '1000123456789',
+          accountLast4: '6789',
+          active: true,
+        },
+        {
+          businessId,
+          providerId: 'telebirr',
+          receiverName: 'TEST HOTEL',
+          accountNormalized: '999900001234',
+          accountLast4: '1234',
+          active: true,
+        },
+        {
+          businessId,
+          providerId: 'awash',
+          receiverName: 'TEST HOTEL',
+          accountNormalized: '777700001234',
+          accountLast4: '1234',
+          active: true,
+        },
+        {
+          businessId,
+          providerId: 'dashen',
+          receiverName: 'TEST HOTEL',
+          accountNormalized: '1234******000',
+          accountLast4: '000',
+          active: true,
+        },
+        {
+          businessId,
+          providerId: 'zamzam',
+          receiverName: 'TEST HOTEL',
+          accountNormalized: '888800000000',
+          accountLast4: '0000',
+          active: true,
+        },
+      ],
+    });
 
     const otherBusiness = await prisma.business.create({
       data: { ownerId: otherOwner.id, name: 'Other Hotel', status: 'ACTIVE' },
@@ -158,6 +307,8 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .useValue(prisma)
       .overrideProvider(SMS_PROVIDER)
       .useValue(new NoopSms())
+      .overrideProvider(RECEIPT_LINK_VERIFIER)
+      .useValue(testReceiptVerifier)
       .compile();
 
     app = moduleFixture.createNestApplication();
@@ -1133,5 +1284,315 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(otherOwnerToken))
       .send({ reason: 'Not allowed' })
       .expect(403);
+  });
+
+  it('stores older payloads without direction/statusHint as PENDING and never auto-rewards them', async () => {
+    const ref = 'LEGACYOMIT0001';
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          transactionRef: ref,
+          direction: undefined,
+          statusHint: undefined,
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(created.body.payment.status).toBe('PENDING');
+    expect(created.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(created.body.payment.failureReason).toBe('LEGACY_PAYLOAD_OWNER_REVIEW');
+    expect(created.body.rewardCoins).toBeNull();
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: created.body.payment.id },
+    });
+    expect(row.rewardStatus).toBe('NOT_AWARDED');
+    expect((row.metadata as Record<string, unknown>).legacyPayload).toBe(true);
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${row.id}`, type: 'EARN' },
+      }),
+    ).toBe(0);
+  });
+
+  it('reports deterministic ingest outcomes for the four anonymized real-SMS fixtures', async () => {
+    const fixtures = [
+      {
+        name: 'Telebirr',
+        body: payload({
+          providerId: 'telebirr',
+          senderId: '127',
+          transactionRef: 'TST4A1AA1A',
+          amountEtb: '1250.00',
+          transactionAt: '2026-12-28T11:59:35.000Z',
+          customerPhone: undefined,
+          customerName: undefined,
+          payerAccountMasked: '25191****000',
+          receiverName: 'TEST HOTEL',
+          receiverAccount: undefined,
+          senderName: undefined,
+          receiptUrl: undefined,
+          autoProcess: true,
+        }),
+        status: 'PENDING_CUSTOMER_MATCH',
+        verification: 'VERIFIED',
+        reason: null,
+      },
+      {
+        name: 'Awash',
+        body: payload({
+          providerId: 'awash',
+          senderId: 'Awash Bank',
+          transactionRef: '261227000000000',
+          amountEtb: '2100.00',
+          transactionAt: '2026-12-27T18:45:26.000Z',
+          customerPhone: undefined,
+          customerName: 'TEST PAYER NAME',
+          payerAccountMasked: undefined,
+          receiverName: undefined,
+          receiverAccount: undefined,
+          senderName: undefined,
+          receiptUrl: 'https://awashpay.awashbank.com:8225/-TESTTOKEN-000000',
+          autoProcess: true,
+        }),
+        status: 'PENDING',
+        verification: 'UNVERIFIED',
+        reason: 'RECEIVER_NOT_IDENTIFIED',
+      },
+      {
+        name: 'Dashen',
+        body: payload({
+          providerId: 'dashen',
+          senderId: 'DashenBank',
+          transactionRef: undefined,
+          amountEtb: '19000.00',
+          transactionAt: '2026-12-28T07:09:44.000Z',
+          customerPhone: undefined,
+          customerName: undefined,
+          payerAccountMasked: undefined,
+          receiverName: undefined,
+          receiverAccount: '1234******000',
+          senderName: undefined,
+          receiptUrl: undefined,
+          autoProcess: true,
+        }),
+        status: 'PENDING',
+        verification: 'UNVERIFIED',
+        reason: 'RECEIVER_MATCH_UNVERIFIED',
+      },
+      {
+        name: 'ZamZam',
+        body: payload({
+          providerId: 'zamzam',
+          senderId: 'ZamZam Bank',
+          transactionRef: '000000000',
+          amountEtb: '4930.00',
+          transactionAt: '2026-12-28T08:00:00.000Z',
+          transactionDate: '2026-12-28',
+          transactionTimeUnknown: true,
+          customerPhone: undefined,
+          customerName: undefined,
+          payerAccountMasked: undefined,
+          receiverName: 'TEST HOTEL',
+          receiverAccount: '*******000000',
+          senderName: 'TEST HOTEL',
+          receiptUrl: 'https://receipt.zamzambank.com.et/receipt/000000000',
+          autoProcess: true,
+        }),
+        status: 'PENDING',
+        verification: 'UNVERIFIED',
+        reason: 'BUSINESS_NAME_PAYER_NOT_CUSTOMER',
+      },
+    ];
+
+    for (const fixture of fixtures) {
+      const res = await api()
+        .post(`/api/v1/businesses/${businessId}/payments`)
+        .set(as(ownerToken))
+        .send(fixture.body);
+      expect([200, 201]).toContain(res.status);
+      expect(res.body.payment.status).toBe(fixture.status);
+      expect(res.body.payment.verificationStatus).toBe(fixture.verification);
+      expect(res.body.payment.failureReason).toBe(fixture.reason);
+      expect(res.body.rewardCoins).toBeNull();
+    }
+
+    const zam = await prisma.paymentTransaction.findFirstOrThrow({
+      where: { businessId, providerId: 'zamzam', transactionRef: '000000000' },
+    });
+    const zamMeta = zam.metadata as Record<string, unknown>;
+    expect(zamMeta.transactionTimeUnknown).toBe(true);
+    expect(zamMeta.transactionDate).toBe('2026-12-28');
+    expect(zamMeta.businessNamePayer).toBe(true);
+  });
+
+  it('requires receiver evidence to match the business before auto-rewarding', async () => {
+    const wrongName = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          transactionRef: 'WRONGRECEIVERNAME1',
+          receiverName: 'Other Hotel',
+          receiverAccount: '1000123456789',
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(wrongName.body.payment.status).toBe('PENDING');
+    expect(wrongName.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(wrongName.body.payment.failureReason).toBe('RECEIVER_NAME_MISMATCH');
+    expect(wrongName.body.rewardCoins).toBeNull();
+
+    const missing = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          transactionRef: 'MISSINGRECEIVERINFO1',
+          receiverName: undefined,
+          receiverAccount: undefined,
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(missing.body.payment.status).toBe('PENDING');
+    expect(missing.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(missing.body.payment.failureReason).toBe('RECEIVER_NOT_IDENTIFIED');
+    expect(missing.body.rewardCoins).toBeNull();
+
+    const hintOnly = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          transactionRef: 'MASKEDONLYRECEIVER1',
+          receiverName: undefined,
+          receiverAccount: '1*******6789',
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(hintOnly.body.payment.status).toBe('PENDING');
+    expect(hintOnly.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(hintOnly.body.payment.failureReason).toBe('RECEIVER_MATCH_UNVERIFIED');
+    expect(hintOnly.body.rewardCoins).toBeNull();
+  });
+
+  it('verifies an official receipt link server-side and rewards only when SMS fields match', async () => {
+    const ref = 'RECEIPTOK0001';
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send(
+        payload({
+          transactionRef: ref,
+          amountEtb: '500.00',
+          transactionAt: '2026-12-29T09:00:00.000Z',
+          receiptUrl: receiptUrl(ref),
+          autoProcess: true,
+        }),
+      )
+      .expect(201);
+    expect(created.body.payment.status).toBe('REWARDED');
+    expect(created.body.rewardCoins).toBe(5);
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: created.body.payment.id },
+    });
+    const metadata = row.metadata as Record<string, Record<string, unknown>>;
+    expect(metadata.receipt).toMatchObject({
+      status: 'PARSED',
+      host: 'receipts.tele.test',
+      conflicts: [],
+    });
+    expect(JSON.stringify(metadata)).not.toContain('/ok?');
+    expect(JSON.stringify(metadata)).not.toContain('ref=');
+  });
+
+  it('keeps receipt fetch/parse failures and receipt field mismatches pending, never verified', async () => {
+    const cases: Array<{ ref: string; url: string; code: string }> = [
+      {
+        ref: 'RECEIPTAMOUNT01',
+        url: receiptUrl('RECEIPTAMOUNT01', { amount: '999.00' }),
+        code: 'RECEIPT_AMOUNT_MISMATCH',
+      },
+      {
+        ref: 'RECEIPTREFMISM1',
+        url: receiptUrl('DIFFERENTREF001'),
+        code: 'RECEIPT_REFERENCE_MISMATCH',
+      },
+      {
+        ref: 'RECEIPTTIMEMIS1',
+        url: receiptUrl('RECEIPTTIMEMIS1', { time: '2026-12-29T07:00:00.000Z' }),
+        code: 'RECEIPT_TIME_MISMATCH',
+      },
+      {
+        ref: 'RECEIPTRECEIVER1',
+        url: receiptUrl('RECEIPTRECEIVER1', { receiver: 'Other Hotel', receiverAccount: '1000123456789' }),
+        code: 'RECEIPT_RECEIVER_MISMATCH',
+      },
+      {
+        ref: 'RECEIPTUNREAD1',
+        url: receiptUrl('RECEIPTUNREAD1', { path: '/unreadable' }),
+        code: 'RECEIPT_UNREADABLE',
+      },
+      {
+        ref: 'RECEIPTREDIR001',
+        url: receiptUrl('RECEIPTREDIR001', { path: '/redirect' }),
+        code: 'RECEIPT_REDIRECT_BLOCKED',
+      },
+      {
+        ref: 'RECEIPTEVIL0001',
+        url: 'https://receipts.tele.test.evil.test/ok?ref=RECEIPTEVIL0001',
+        code: 'RECEIPT_HOST_NOT_ALLOWED',
+      },
+    ];
+    for (const item of cases) {
+      const response = await api()
+        .post(`/api/v1/businesses/${businessId}/payments`)
+        .set(as(ownerToken))
+        .send(
+          payload({
+            transactionRef: item.ref,
+            transactionAt: '2026-12-29T09:00:00.000Z',
+            receiptUrl: item.url,
+            autoProcess: true,
+          }),
+        )
+        .expect(201);
+      expect(response.body.payment.status).toBe('PENDING');
+      expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(response.body.payment.failureReason).toBe(item.code);
+      expect(response.body.rewardCoins).toBeNull();
+    }
+  });
+
+  it('rewards only once when two requests submit the same receipt payment concurrently', async () => {
+    const ref = 'RECEIPTCONC001';
+    const body = payload({
+      transactionRef: ref,
+      transactionAt: '2026-12-29T09:00:00.000Z',
+      receiptUrl: receiptUrl(ref),
+      autoProcess: true,
+    });
+    const responses = await Promise.all([
+      api().post(`/api/v1/businesses/${businessId}/payments`).set(as(ownerToken)).send(body),
+      api().post(`/api/v1/businesses/${businessId}/payments`).set(as(ownerToken)).send(body),
+    ]);
+    for (const response of responses) expect([200, 201]).toContain(response.status);
+    const rows = await prisma.paymentTransaction.findMany({
+      where: { businessId, providerId: 'telebirr', transactionRef: ref },
+    });
+    const payment = rows.find((row) => row.status !== 'DUPLICATE');
+    expect(payment).toBeTruthy();
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${payment!.id}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    const fresh = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: payment!.id } });
+    expect(fresh.rewardStatus).toBe('AWARDED');
+    expect(fresh.coinsAwarded).toBe(5);
   });
 });

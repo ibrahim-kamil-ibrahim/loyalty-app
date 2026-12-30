@@ -78,10 +78,16 @@ class _FakeOwnerApi extends OwnerApi {
     required String senderId,
     required String amountEtb,
     required DateTime transactionAt,
+    String? transactionDate,
+    bool transactionTimeUnknown = false,
     String? transactionRef,
     String? customerPhone,
     String? customerName,
     String? payerAccountMasked,
+    String? receiverName,
+    String? receiverAccount,
+    String? senderName,
+    String? receiptUrl,
     String? merchantInfo,
     String? clientKey,
     String? smsFingerprint,
@@ -97,6 +103,12 @@ class _FakeOwnerApi extends OwnerApi {
       'transactionRef': transactionRef,
       'customerName': customerName,
       'payerAccountMasked': payerAccountMasked,
+      'transactionDate': transactionDate,
+      'transactionTimeUnknown': transactionTimeUnknown,
+      'receiverName': receiverName,
+      'receiverAccount': receiverAccount,
+      'senderName': senderName,
+      'receiptUrl': receiptUrl,
       'clientKey': clientKey,
       'smsFingerprint': smsFingerprint,
       'smsDistinctive': smsDistinctive,
@@ -409,8 +421,12 @@ void main() {
       final persisted = prefs.getString(PrefKeys.ownerPendingPaymentUploads)!;
       expect(persisted, contains('"smsFingerprint":"${call['smsFingerprint']}"'));
       expect(persisted, contains('"smsDistinctive":true'));
-      expect(persisted, isNot(contains('1*******2276')));
+      // Receiver evidence is a structured retry field now required by the
+      // server's receiver check; the raw SMS wording is still never persisted.
+      expect(call['receiverAccount'], '1*******2276');
+      expect(persisted, contains('"receiverAccount":"1*******2276"'));
       expect(persisted, isNot(contains('credited with')));
+      expect(persisted, isNot(contains('Dear Customer')));
     });
 
     test('reference-less SMS without timestamp/balance is marked non-distinctive', () async {
@@ -461,10 +477,16 @@ class _RejectingOwnerApi extends OwnerApi {
     required String senderId,
     required String amountEtb,
     required DateTime transactionAt,
+    String? transactionDate,
+    bool transactionTimeUnknown = false,
     String? transactionRef,
     String? customerPhone,
     String? customerName,
     String? payerAccountMasked,
+    String? receiverName,
+    String? receiverAccount,
+    String? senderName,
+    String? receiptUrl,
     String? merchantInfo,
     String? clientKey,
     String? smsFingerprint,

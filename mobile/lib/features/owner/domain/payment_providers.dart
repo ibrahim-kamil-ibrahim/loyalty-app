@@ -105,7 +105,12 @@ abstract class BasePaymentParser implements PaymentSmsParser {
     final phone = extractPhone(body);
     final name = extractName(body);
     final payerAccountMasked = extractPayerAccountMasked(body);
-    final transactionAt = extractDate(body) ?? sms.receivedAt;
+    final receiverName = extractReceiverName(body);
+    final receiverAccount = extractReceiverAccount(body);
+    final senderName = extractBySenderName(body);
+    final receiptUrl = extractReceiptUrl(body);
+    final dateInfo = extractDateInfo(body);
+    final transactionAt = dateInfo.instant;
 
     return PaymentParseResult.parsed(
       ParsedPayment(
@@ -117,10 +122,16 @@ abstract class BasePaymentParser implements PaymentSmsParser {
         successful: true,
         receivedAt: sms.receivedAt,
         transactionAt: transactionAt,
+        transactionDate: dateInfo.dateOnly,
+        transactionTimeUnknown: dateInfo.dateOnly != null,
         transactionRef: ref,
         customerPhone: phone,
         customerName: name,
         payerAccountMasked: payerAccountMasked,
+        receiverName: receiverName,
+        receiverAccount: receiverAccount,
+        senderName: senderName,
+        receiptUrl: receiptUrl,
         parserVersion: parserVersion,
         referenceMissing: ref == null,
       ),
@@ -310,27 +321,208 @@ abstract class BasePaymentParser implements PaymentSmsParser {
     }
 
     // If the message contains exactly one masked token, it is unambiguous.
-    final tokens = tokenPattern
-        .allMatches(body)
-        .map((m) => normalize(m.group(0)!))
-        .whereType<String>()
-        .toSet();
-    return tokens.length == 1 ? tokens.single : null;
+    final tokens = <String>{};
+    String? firstRaw;
+    for (final match in tokenPattern.allMatches(body)) {
+      final normalized = normalize(match.group(0)!);
+      if (normalized == null) continue;
+      tokens.add(normalized);
+      firstRaw ??= match.group(0);
+    }
+    if (tokens.length != 1 || firstRaw == null) return null;
+    // Do not mistake a receiver/owned account ("your account ... is credited")
+    // for the payer-side account when no explicit "from"/payer label exists.
+    final idx = body.indexOf(firstRaw);
+    final prefix = idx < 0
+        ? ''
+        : body.substring(idx > 40 ? idx - 40 : 0, idx).trimRight();
+    if (RegExp(
+      r'''(?:your|receiver|recipient|beneficiary|merchant)\s+(?:wallet\s+)?account\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?$''',
+      caseSensitive: false,
+    ).hasMatch(prefix)) {
+      return null;
+    }
+    return tokens.single;
   }
 
-  static DateTime? extractDate(String body) {
+  /// Extracts a receiver/beneficiary/merchant name when explicitly labelled.
+  /// The value is untrusted and is verified server-side against registered
+  /// receiving-account names; missing/ambiguous text is left null.
+  static String? extractReceiverName(String body) {
+    const stop = <String>{
+      'account',
+      'accounts',
+      'your account',
+      'the account',
+      'my account',
+      'you',
+      'your',
+      'the',
+      'bank',
+      'wallet',
+      'mobile',
+      'number',
+      'customer',
+      'client',
+      'merchant',
+      'business',
+      'unknown',
+      'sender',
+      'receiver',
+      'recipient',
+      'beneficiary',
+      'to',
+      'cashier',
+      'sir',
+      'madam',
+      'member',
+      'user',
+      'valued',
+    };
+    final labelledPatterns = <RegExp>[
+      RegExp(
+        r'\b(?:credited\s+to|deposited\s+(?:in|into|to)|receiver|recipient|beneficiary|merchant)\s*[:\-]?\s+([A-Za-z][A-Za-z.\x27-]+(?:\s+[A-Za-z][A-Za-z.\x27-]+){0,4})',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'\bto\s+([A-Za-z][A-Za-z.\x27-]+(?:\s+[A-Za-z][A-Za-z.\x27-]+){0,4})\s+(?:account|wallet)\b',
+        caseSensitive: false,
+      ),
+    ];
+    // "Dear <business name>" is a common receiver greeting; generic greetings
+    // such as "Dear Customer" or "Dear Cashier" are never receiver names.
+    final dearPattern = RegExp(
+      r'\bDear[ \t]+([A-Za-z][A-Za-z.\x27-]*(?:[ \t]+[A-Za-z][A-Za-z.\x27-]*){0,4})',
+      caseSensitive: false,
+    );
+    final patterns = <RegExp>[...labelledPatterns, dearPattern];
+    for (var i = 0; i < patterns.length; i++) {
+      final match = patterns[i].firstMatch(body);
+      if (match == null) continue;
+      var name = match.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+      name = name.split(RegExp(r'[.,;:!?]')).first.trim();
+      if (i < labelledPatterns.length) {
+        name = name.split(RegExp(r'\.\s+')).first;
+        name = name.replaceFirst(
+          RegExp(
+            r'(?:\.\s*|\s+)(?:account\b.*$|amount\b.*$|with\b.*$|via\b.*$|receiver\b.*$|recipient\b.*$|beneficiary\b.*$|merchant\b.*$|ref(?:erence)?\b.*$|transaction\b.*$|txn\b.*$|trx\b.*$|on\b.*$|at\b.*$|for\b.*$).*$',
+            caseSensitive: false,
+          ),
+          '',
+        );
+        name = name.replaceAll(RegExp(r'[.,;:!?]+$'), '').trim();
+      }
+      if (name.length < 2) continue;
+      final lower = name.toLowerCase();
+      if (stop.contains(lower)) continue;
+      if (RegExp(r'^\d').hasMatch(name)) continue;
+      // Generic phrases like "credited to your wallet account" are not names.
+      if (RegExp(r'^(?:your|you|the|my|our|account|wallet)\b').hasMatch(lower)) continue;
+      if (lower.split(' ').every(stop.contains)) continue;
+      return name;
+    }
+    return null;
+  }
+
+  /// Extract an explicit `by <name>` sender hint (e.g. ZamZam). This is only a
+  /// hint for the backend's "business name is not a customer" guard.
+  static String? extractBySenderName(String body) {
+    final pattern = RegExp(
+      r'\bby[ \t]+([A-Za-z][A-Za-z.\x27-]*(?:[ \t]+[A-Za-z][A-Za-z.\x27-]*){0,4})',
+      caseSensitive: false,
+    );
+    final match = pattern.firstMatch(body);
+    if (match == null) return null;
+    var name = match.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+    name = name.split(RegExp(r'[.,;:!?]')).first.trim();
+    if (name.length < 2) return null;
+    final lower = name.toLowerCase();
+    const stop = <String>{
+      'ref',
+      'reference',
+      'link',
+      'bank',
+      'account',
+      'wallet',
+      'you',
+      'your',
+      'the',
+      'cashier',
+      'customer',
+    };
+    if (stop.contains(lower)) return null;
+    if (RegExp(r'^\d').hasMatch(name)) return null;
+    if (lower.split(' ').every(stop.contains)) return null;
+    return name;
+  }
+
+  /// Extracts a labelled receiver account (masked or full). Payer-side accounts
+  /// are never used. The backend decides whether the account is strong enough
+  /// to verify a receiving account.
+  static String? extractReceiverAccount(String body) {
+    String? normalize(String raw) {
+      final value = raw.trim().replaceAll(RegExp(r'[\s-]'), '').replaceAll(RegExp('[xX]'), '*');
+      if (!RegExp(r'^[0-9*]{4,32}$').hasMatch(value)) return null;
+      final digits = value.replaceAll('*', '');
+      if (digits.length < 4) return null;
+      return value;
+    }
+
+    final patterns = <RegExp>[
+      RegExp(
+        r'''\b(?:receiver|recipient|beneficiary|merchant)\s+account\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?([0-9*][0-9*Xx]{3,31})["']?''',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'''\b(?:credited\s+to|deposited\s+(?:to|into)|transferred\s+to)\s+account\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?([0-9*][0-9*Xx]{3,31})["']?''',
+        caseSensitive: false,
+      ),
+      RegExp(
+        r'''\baccount\s*(?:no\.?|number|#)?\s*[:#\-]?\s*["']?([0-9*][0-9*Xx]{3,31})["']?\s+(?:(?:has\s+been|is)\s+)?(?:credited|received|deposited)\b''',
+        caseSensitive: false,
+      ),
+    ];
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(body);
+      final normalized = match == null ? null : normalize(match.group(1)!);
+      if (normalized != null) return normalized;
+    }
+    return null;
+  }
+
+  /// Extracts an official-receipt URL as an opaque string for the backend.
+  /// The app itself never opens, follows, or fetches this link.
+  static String? extractReceiptUrl(String body) {
+    final pattern = RegExp(r'https://[^\s<>"\x27)\]}]+', caseSensitive: false);
+    for (final match in pattern.allMatches(body)) {
+      var value = match.group(0)!;
+      value = value.replaceFirst(RegExp(r'[.,;:!?]+$'), '');
+      if (value.length <= 2048 && value.toLowerCase().startsWith('https://')) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  /// Extracts a full timestamp when a clock time exists, otherwise an Addis
+  /// calendar date (`YYYY-MM-DD`) with `instant = null` — never a fabricated
+  /// 00:00 time.
+  static ({DateTime? instant, String? dateOnly}) extractDateInfo(String body) {
     final iso = RegExp(
       r'(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?',
     ).firstMatch(body);
     if (iso != null) {
-      return _addisToUtc(
-        iso.group(1),
-        iso.group(2),
-        iso.group(3),
-        iso.group(4),
-        iso.group(5),
-        iso.group(6),
-        null,
+      return (
+        instant: _addisToUtc(
+          iso.group(1),
+          iso.group(2),
+          iso.group(3),
+          iso.group(4),
+          iso.group(5),
+          iso.group(6),
+          null,
+        ),
+        dateOnly: null,
       );
     }
 
@@ -339,14 +531,21 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       caseSensitive: false,
     ).firstMatch(body);
     if (slash != null) {
-      return _addisToUtc(
-        slash.group(3),
-        slash.group(2),
-        slash.group(1),
-        slash.group(4),
-        slash.group(5),
-        slash.group(6),
-        slash.group(7),
+      final dateOnly = _formatDateOnly(slash.group(3), slash.group(2), slash.group(1));
+      if (slash.group(4) == null) {
+        return (instant: null, dateOnly: dateOnly);
+      }
+      return (
+        instant: _addisToUtc(
+          slash.group(3),
+          slash.group(2),
+          slash.group(1),
+          slash.group(4),
+          slash.group(5),
+          slash.group(6),
+          slash.group(7),
+        ),
+        dateOnly: null,
       );
     }
 
@@ -355,17 +554,38 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       caseSensitive: false,
     ).firstMatch(body);
     if (dmy != null) {
-      return _addisToUtc(
-        dmy.group(3),
-        _monthNumber(dmy.group(2)!).toString().padLeft(2, '0'),
-        dmy.group(1),
-        dmy.group(4),
-        dmy.group(5),
-        dmy.group(6),
-        null,
+      final month = _monthNumber(dmy.group(2)!).toString().padLeft(2, '0');
+      final dateOnly = _formatDateOnly(dmy.group(3), month, dmy.group(1));
+      if (dmy.group(4) == null) {
+        return (instant: null, dateOnly: dateOnly);
+      }
+      return (
+        instant: _addisToUtc(
+          dmy.group(3),
+          month,
+          dmy.group(1),
+          dmy.group(4),
+          dmy.group(5),
+          dmy.group(6),
+          null,
+        ),
+        dateOnly: null,
       );
     }
-    return null;
+    return (instant: null, dateOnly: null);
+  }
+
+  static DateTime? extractDate(String body) => extractDateInfo(body).instant;
+
+  static String? _formatDateOnly(String? yearRaw, String? monthRaw, String? dayRaw) {
+    final year = int.tryParse(yearRaw ?? '');
+    final month = int.tryParse(monthRaw ?? '');
+    final day = int.tryParse(dayRaw ?? '');
+    if (year == null || month == null || day == null) return null;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    final check = DateTime.utc(year, month, day);
+    if (check.year != year || check.month != month || check.day != day) return null;
+    return '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
   }
 
   static int _monthNumber(String month) {

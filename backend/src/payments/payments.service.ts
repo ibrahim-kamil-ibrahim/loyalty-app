@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 import { auditData, AuditService } from '../audit/audit.service.js';
@@ -11,7 +11,7 @@ import {
   pageSize,
   type Page,
 } from '../common/pagination.js';
-import { startOfDayAddis } from '../coin-engine/addis-time.js';
+import { formatAddisDate, startOfDayAddis } from '../coin-engine/addis-time.js';
 import { decimalToScaled, evaluateEarn } from '../coin-engine/coin-math.js';
 import { requireStaffBinding } from '../coin-engine/staff-binding.js';
 import {
@@ -33,18 +33,26 @@ import {
   compareReceivingAccount,
   DEFAULT_NAME_MATCH_MAX_AMOUNT_ETB,
   evaluateLearnedNameMatch,
+  evaluateReceiverMatch,
   normalizeAccountIdentifier,
   normalizeCustomerPhone,
   normalizeFullPayerName,
   normalizePaymentAmount,
   normalizePayerAccountMasked,
+  normalizeReceiverName,
   normalizeSmsFingerprint,
   normalizeTransactionRef,
   verifyPaymentPayload,
+  type ConfiguredReceivingAccount,
   type PayerAliasResolution,
   type PayerJoinedCustomerMatch,
 } from './payment-utils.js';
-import { paymentVerificationRegistry } from './payment-verification-adapters.js';
+import {
+  RECEIPT_LINK_VERIFIER,
+  type ReceiptEvidence,
+  type ReceiptLinkVerification,
+  type ReceiptLinkVerifier,
+} from './receipt-link-verifier.js';
 import type {
   IgnorePaymentInput,
   IngestPaymentInput,
@@ -81,7 +89,23 @@ const SCAN_HOLD_MAX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const SCAN_DATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const PRIOR_REWARDED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const DOUBLE_EARN_WINDOW_MS = 30 * 60 * 1000;
+const RECEIPT_TIME_TOLERANCE_MS = 15 * 60 * 1000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidDateOnly(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
 
 type ProcessOutcome = {
   payment: PaymentRow;
@@ -143,6 +167,16 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 
 type PaymentExtras = { customerCode?: string | null; walletBalance?: number | null };
 
+type ReceiptAssessment = {
+  /** Minimal metadata safe to persist; never contains the raw URL or page body. */
+  metadata: Record<string, unknown> | null;
+  conflicts: string[];
+  /** True only when a link was present, fetched, parsed and matched every check. */
+  verified: boolean | null;
+  /** Fetch or parse failed, so verification must not be considered successful. */
+  failed: boolean;
+};
+
 @Injectable()
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
@@ -152,6 +186,8 @@ export class PaymentsService {
     private readonly tenancy: TenancyService,
     private readonly audit: AuditService,
     private readonly push: PushService,
+    @Inject(RECEIPT_LINK_VERIFIER)
+    private readonly receiptVerifier: ReceiptLinkVerifier,
   ) {}
 
   /**
@@ -537,7 +573,12 @@ export class PaymentsService {
 
     const configuredAccounts = await this.prisma.paymentReceivingAccount.findMany({
       where: { businessId, providerId: provider.id, active: true },
-      select: { accountNormalized: true },
+      select: { receiverName: true, accountNormalized: true },
+    });
+    const receiverEvaluation = evaluateReceiverMatch({
+      receiverName: input.receiverName,
+      receiverAccount: input.receiverAccount,
+      configured: configuredAccounts,
     });
     let receiverMatchStatus: 'MATCHED_HINT' | 'MISMATCH' | 'MISSING_ACCOUNT' | 'NOT_CONFIGURED';
     if (!receiverAccount) {
@@ -557,9 +598,15 @@ export class PaymentsService {
     if (scanDateIssue === 'MISSING') conflicts.push('SCAN_DATE_MISSING');
     if (scanDateIssue === 'FUTURE') conflicts.push('SCAN_DATE_IN_FUTURE');
     if (scanDateIssue === 'TOO_OLD') conflicts.push('SCAN_DATE_TOO_OLD');
-    if (receiverMatchStatus === 'MISSING_ACCOUNT') conflicts.push('RECEIVER_ACCOUNT_MISSING');
-    if (receiverMatchStatus === 'NOT_CONFIGURED') conflicts.push('RECEIVER_ACCOUNT_NOT_CONFIGURED');
-    if (receiverMatchStatus === 'MISMATCH') conflicts.push('RECEIVER_ACCOUNT_MISMATCH');
+    if (receiverEvaluation.status === 'NOT_CONFIGURED') {
+      conflicts.push('RECEIVER_ACCOUNT_NOT_CONFIGURED');
+    } else if (receiverEvaluation.status === 'MISMATCH') {
+      for (const code of receiverEvaluation.conflicts) conflicts.push(code);
+    } else if (receiverEvaluation.status === 'MISSING') {
+      conflicts.push('RECEIVER_ACCOUNT_MISSING');
+    }
+    // MATCHED_HINT (masked/last-4 only) stays a hint and never verifies; the
+    // scan still waits for a trusted SMS whose own receiver evidence must be strong.
     if (!ref) conflicts.push('NO_TRANSACTION_REFERENCE');
 
     const source = input.captureType === 'MANUAL' ? 'MANUAL' : 'SCAN';
@@ -1199,8 +1246,11 @@ export class PaymentsService {
       senderId: input.senderId,
       transactionRef: normalizeTransactionRef(input.transactionRef),
       amountEtb: input.amountEtb,
-      direction: input.direction,
-      statusHint: input.statusHint,
+      // Compatibility with older app builds that predate these explicit cues.
+      // Omitted fields mean legacy parsed CREDIT/SUCCESS; explicit non-credit
+      // or non-success values are still rejected.
+      direction: input.direction ?? 'CREDIT',
+      statusHint: input.statusHint ?? 'SUCCESS',
       transactionAt: input.transactionAt,
     });
     if ('error' in decision) {
@@ -1220,6 +1270,7 @@ export class PaymentsService {
     }
 
     const provider = findPaymentProvider(input.providerId)!;
+    const legacyPayload = input.direction == null || input.statusHint == null;
     const amount = normalizePaymentAmount(input.amountEtb);
     if (!amount.ok) {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'INVALID_PAYMENT_AMOUNT', 'Invalid payment amount.');
@@ -1230,6 +1281,22 @@ export class PaymentsService {
     const receivedAt = input.receivedAt ? new Date(input.receivedAt) : new Date();
     if (Number.isNaN(receivedAt.getTime())) {
       throw apiError(HttpStatus.BAD_REQUEST, 'INVALID_RECEIVED_AT', 'receivedAt is not a valid date.');
+    }
+    const transactionTimeUnknown = input.transactionTimeUnknown === true;
+    const transactionDate = input.transactionDate?.trim() || null;
+    if (transactionDate && !isValidDateOnly(transactionDate)) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'INVALID_TRANSACTION_DATE',
+        'The transaction date is invalid.',
+      );
+    }
+    if (transactionTimeUnknown && !transactionDate) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'TRANSACTION_DATE_REQUIRED',
+        'A calendar date is required when the transaction time is unknown.',
+      );
     }
 
     const smsFingerprint = ref ? null : normalizeSmsFingerprint(input.smsFingerprint);
@@ -1247,6 +1314,48 @@ export class PaymentsService {
       smsFingerprint,
       clientKey: input.clientKey,
     });
+
+    const configuredAccounts = await this.prisma.paymentReceivingAccount.findMany({
+      where: { businessId, providerId: provider.id, active: true },
+      select: { receiverName: true, accountNormalized: true },
+    });
+    const receiverName = input.receiverName?.trim() || null;
+    const receiverAccount = normalizeAccountIdentifier(input.receiverAccount);
+    const receiverAccountMasked = receiverAccount?.masked ?? null;
+    const receiverMatch = evaluateReceiverMatch({
+      receiverName,
+      receiverAccount: input.receiverAccount,
+      configured: configuredAccounts,
+    });
+    const receiverConflicts =
+      receiverMatch.status === 'MISSING'
+        ? ['RECEIVER_NOT_IDENTIFIED']
+        : receiverMatch.conflicts;
+    const senderName = input.senderName?.trim() || null;
+    const normalizedSender = normalizeReceiverName(senderName);
+    const businessNames = new Set(
+      [
+        normalizeReceiverName(receiverName),
+        ...configuredAccounts.map((row) => normalizeReceiverName(row.receiverName)),
+      ].filter((name): name is string => name != null),
+    );
+    const senderIsBusiness =
+      normalizedSender != null && businessNames.has(normalizedSender);
+    let receiptAssessment: Promise<ReceiptAssessment> | null = null;
+    const getReceiptAssessment = (): Promise<ReceiptAssessment> => {
+      receiptAssessment ??= this.assessReceiptLink({
+        businessId,
+        providerId: provider.id,
+        input,
+        ref,
+        amountEtb: amount.amount,
+        transactionAt,
+        transactionDate,
+        transactionTimeUnknown,
+        configuredAccounts,
+      });
+      return receiptAssessment;
+    };
 
     const existing = await this.prisma.paymentTransaction.findUnique({
       where: { businessId_idempotencyKey: { businessId, idempotencyKey } },
@@ -1267,6 +1376,7 @@ export class PaymentsService {
           phone,
           transactionAt,
           receivedAt,
+          await getReceiptAssessment(),
         );
       }
       this.logger.log(
@@ -1322,6 +1432,7 @@ export class PaymentsService {
             phone,
             transactionAt,
             receivedAt,
+            await getReceiptAssessment(),
           );
         }
         const duplicate = await this.prisma.paymentTransaction.create({
@@ -1396,6 +1507,10 @@ export class PaymentsService {
     let failureReason = decision.reason;
     const metadata: Record<string, unknown> = {
       parserVersion: input.parserVersion ?? null,
+      ...(legacyPayload ? { legacyPayload: true } : {}),
+      ...(transactionDate ? { transactionDate } : {}),
+      ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
+      ...(senderName ? { senderName } : {}),
     };
     if (smsFingerprint) {
       metadata.smsFingerprint = smsFingerprint;
@@ -1434,9 +1549,30 @@ export class PaymentsService {
       }
     }
 
+    const receipt = await getReceiptAssessment();
+    const hardConflicts = [
+      ...new Set([
+        ...(legacyPayload ? ['LEGACY_PAYLOAD_OWNER_REVIEW'] : []),
+        ...(senderIsBusiness ? ['BUSINESS_NAME_PAYER_NOT_CUSTOMER'] : []),
+        ...(transactionTimeUnknown ? ['TIME_UNKNOWN_OWNER_REVIEW'] : []),
+        ...receiverConflicts,
+        ...receipt.conflicts,
+      ]),
+    ];
+    metadata.receiver = {
+      status: receiverMatch.status,
+      conflicts: receiverConflicts,
+    };
+    if (senderIsBusiness) metadata.businessNamePayer = true;
+    if (receipt.metadata) metadata.receipt = receipt.metadata;
+    if (hardConflicts.length > 0) {
+      verification = 'UNVERIFIED';
+      failureReason = hardConflicts[0];
+    }
+
     // Decision D: a trusted SMS arriving for a different reference than an
     // existing pending scan must be held for owner review, not auto-rewarded.
-    const reviewReasons: string[] = [];
+    const reviewReasons: string[] = [...hardConflicts];
     const similarPendingScans = await this.findSimilarPendingScans(
       this.prisma,
       businessId,
@@ -1466,7 +1602,7 @@ export class PaymentsService {
     }
     if (reviewReasons.length > 0) {
       metadata.reviewReasons = reviewReasons;
-      failureReason = reviewReasons[0];
+      failureReason = hardConflicts[0] ?? reviewReasons[0];
     }
 
     const verified = verification === 'VERIFIED';
@@ -1497,6 +1633,8 @@ export class PaymentsService {
           rawSms: input.rawSms ?? null,
           smsFingerprint,
           payerAccountMasked,
+          receiverName,
+          receiverAccountMasked,
           status,
           verificationStatus: verification,
           matchStatus,
@@ -1534,6 +1672,7 @@ export class PaymentsService {
               phone,
               transactionAt,
               receivedAt,
+              await getReceiptAssessment(),
             );
           }
           this.logger.log(
@@ -2661,6 +2800,117 @@ export class PaymentsService {
   }
 
   /**
+   * Server-only receipt link assessment. The raw URL is sent to the verifier
+   * and never logged, audited or persisted; only host/hash/outcome are stored.
+   * Fetch/parse failure and every evidence conflict keep the payment pending.
+   */
+  private async assessReceiptLink(params: {
+    businessId: string;
+    providerId: string;
+    input: IngestPaymentInput;
+    ref: string | null;
+    amountEtb: string;
+    transactionAt: Date;
+    transactionDate: string | null;
+    transactionTimeUnknown: boolean;
+    configuredAccounts: readonly ConfiguredReceivingAccount[];
+  }): Promise<ReceiptAssessment> {
+    const rawUrl = params.input.receiptUrl?.trim();
+    if (!rawUrl) {
+      return { metadata: null, conflicts: [], verified: null, failed: false };
+    }
+    const result: ReceiptLinkVerification = await this.receiptVerifier.verify(rawUrl, {
+      providerId: params.providerId,
+      businessId: params.businessId,
+    });
+    if (result.status !== 'PARSED') {
+      return {
+        metadata: {
+          status: 'FAILED',
+          code: result.code,
+          host: result.host,
+          urlHash: result.urlHash,
+        },
+        conflicts: [result.code],
+        verified: false,
+        failed: true,
+      };
+    }
+    const evidence: ReceiptEvidence = result.evidence;
+    const conflicts: string[] = [];
+    if (params.ref && evidence.transactionRef !== params.ref) {
+      conflicts.push('RECEIPT_REFERENCE_MISMATCH');
+    }
+    if (!new Prisma.Decimal(evidence.amountEtb).equals(params.amountEtb)) {
+      conflicts.push('RECEIPT_AMOUNT_MISMATCH');
+    }
+    if (params.transactionTimeUnknown && params.transactionDate) {
+      if (formatAddisDate(evidence.transactionAt) !== params.transactionDate) {
+        conflicts.push('RECEIPT_DATE_MISMATCH');
+      }
+    } else if (
+      Math.abs(evidence.transactionAt.getTime() - params.transactionAt.getTime()) >
+      RECEIPT_TIME_TOLERANCE_MS
+    ) {
+      conflicts.push('RECEIPT_TIME_MISMATCH');
+    }
+
+    const smsPayerName = normalizeFullPayerName(params.input.customerName);
+    const receiptPayerName = normalizeFullPayerName(evidence.payerName);
+    if (
+      smsPayerName &&
+      receiptPayerName &&
+      smsPayerName.normalized !== receiptPayerName.normalized
+    ) {
+      conflicts.push('RECEIPT_PAYER_MISMATCH');
+    }
+    const smsPhone = normalizeCustomerPhone(params.input.customerPhone);
+    if (smsPhone && evidence.payerPhone && smsPhone !== evidence.payerPhone) {
+      conflicts.push('RECEIPT_PAYER_MISMATCH');
+    }
+
+    const smsReceiverName = normalizeReceiverName(params.input.receiverName);
+    const receiptReceiverName = normalizeReceiverName(evidence.receiverName);
+    if (smsReceiverName && receiptReceiverName && smsReceiverName !== receiptReceiverName) {
+      conflicts.push('RECEIPT_RECEIVER_MISMATCH');
+    }
+    const smsReceiverAccount = normalizeAccountIdentifier(params.input.receiverAccount);
+    const receiptReceiverAccount = normalizeAccountIdentifier(evidence.receiverAccount);
+    if (
+      smsReceiverAccount &&
+      receiptReceiverAccount &&
+      compareReceivingAccount(smsReceiverAccount.normalized, receiptReceiverAccount.normalized) ===
+        'MISMATCH'
+    ) {
+      conflicts.push('RECEIPT_RECEIVER_MISMATCH');
+    }
+
+    const receiptReceiver = evaluateReceiverMatch({
+      receiverName: evidence.receiverName,
+      receiverAccount: evidence.receiverAccount,
+      configured: params.configuredAccounts,
+    });
+    if (!receiptReceiver.verified) {
+      if (receiptReceiver.conflicts.length > 0) conflicts.push(...receiptReceiver.conflicts);
+      else conflicts.push('RECEIPT_RECEIVER_MISSING');
+    }
+
+    const unique = [...new Set(conflicts)];
+    return {
+      metadata: {
+        status: 'PARSED',
+        host: result.host,
+        urlHash: result.urlHash,
+        sourceKey: result.sourceKey,
+        conflicts: unique,
+      },
+      conflicts: unique,
+      verified: unique.length === 0,
+      failed: false,
+    };
+  }
+
+  /**
    * The existing safe learned-name gate, shared by SMS ingest and scan-first
    * reconciliation so both paths apply identical rules (Decision A).
    */
@@ -2691,8 +2941,8 @@ export class PaymentsService {
       senderId: input.senderId,
       transactionRef: normalizeTransactionRef(input.transactionRef),
       amountEtb: input.amountEtb,
-      direction: input.direction,
-      statusHint: input.statusHint,
+      direction: input.direction ?? 'CREDIT',
+      statusHint: input.statusHint ?? 'SUCCESS',
       transactionAt: input.transactionAt,
     });
     if (
@@ -3597,6 +3847,7 @@ export class PaymentsService {
     phone: string | null,
     transactionAt: Date,
     receivedAt: Date,
+    receipt: ReceiptAssessment,
   ): Promise<PaymentIngestResponse> {
     if ('error' in decision) {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, decision.error, 'Invalid payment payload.');
@@ -3617,6 +3868,7 @@ export class PaymentsService {
               phone,
               transactionAt,
               receivedAt,
+              receipt,
             ),
           SERIALIZABLE,
         );
@@ -3673,6 +3925,7 @@ export class PaymentsService {
     phone: string | null,
     transactionAt: Date,
     receivedAt: Date,
+    receipt: ReceiptAssessment,
   ): Promise<{ payment: PaymentRow; shouldAutoProcess: boolean; duplicate: boolean }> {
     const scan = await tx.paymentTransaction.findFirst({
       where: { id: paymentId, businessId },
@@ -3701,8 +3954,26 @@ export class PaymentsService {
     const meta = this.metadataObject(scan.metadata);
     const scanMeta = this.objectValue(meta.scan);
     const conflicts = new Set<string>(this.scanConflicts(scan));
+    if (scan.providerId !== input.providerId.trim().toLowerCase()) {
+      conflicts.add('PROVIDER_MISMATCH');
+    }
+    if (scan.transactionRef && ref && scan.transactionRef !== ref) {
+      conflicts.add('REFERENCE_MISMATCH');
+    }
     if (!new Prisma.Decimal(scan.amountEtb).equals(amountEtb)) {
       conflicts.add('AMOUNT_MISMATCH');
+    }
+    const transactionTimeUnknown = input.transactionTimeUnknown === true;
+    const transactionDate = input.transactionDate?.trim() || null;
+    if (transactionTimeUnknown && transactionDate) {
+      if (formatAddisDate(scan.transactionAt) !== transactionDate) {
+        conflicts.add('SCAN_DATE_MISMATCH');
+      }
+      conflicts.add('TIME_UNKNOWN_OWNER_REVIEW');
+    } else if (
+      Math.abs(scan.transactionAt.getTime() - transactionAt.getTime()) > RECEIPT_TIME_TOLERANCE_MS
+    ) {
+      conflicts.add('SCAN_TIME_MISMATCH');
     }
     const receiverStatus =
       typeof scanMeta.receiverMatchStatus === 'string'
@@ -3713,6 +3984,48 @@ export class PaymentsService {
       else if (receiverStatus === 'NOT_CONFIGURED') conflicts.add('RECEIVER_ACCOUNT_NOT_CONFIGURED');
       else conflicts.add('RECEIVER_ACCOUNT_MISSING');
     }
+
+    const configuredAccounts = await tx.paymentReceivingAccount.findMany({
+      where: { businessId, providerId: scan.providerId, active: true },
+      select: { receiverName: true, accountNormalized: true },
+    });
+    const smsReceiver = evaluateReceiverMatch({
+      receiverName: input.receiverName,
+      receiverAccount: input.receiverAccount,
+      configured: configuredAccounts,
+    });
+    if (smsReceiver.status === 'MISSING') conflicts.add('RECEIVER_NOT_IDENTIFIED');
+    else for (const code of smsReceiver.conflicts) conflicts.add(code);
+
+    const normalizedSender = normalizeReceiverName(input.senderName);
+    const businessNames = new Set(
+      [
+        normalizeReceiverName(input.receiverName),
+        ...configuredAccounts.map((row) => normalizeReceiverName(row.receiverName)),
+      ].filter((name): name is string => name != null),
+    );
+    if (normalizedSender != null && businessNames.has(normalizedSender)) {
+      conflicts.add('BUSINESS_NAME_PAYER_NOT_CUSTOMER');
+    }
+
+    const scanReceiverName = normalizeReceiverName(scan.receiverName);
+    const smsReceiverName = normalizeReceiverName(input.receiverName);
+    if (scanReceiverName && smsReceiverName && scanReceiverName !== smsReceiverName) {
+      conflicts.add('RECEIVER_NAME_MISMATCH');
+    }
+    const scanReceiverAccount = normalizeAccountIdentifier(scan.receiverAccountMasked);
+    const smsReceiverAccount = normalizeAccountIdentifier(input.receiverAccount);
+    if (
+      scanReceiverAccount &&
+      smsReceiverAccount &&
+      compareReceivingAccount(scanReceiverAccount.normalized, smsReceiverAccount.normalized) ===
+        'MISMATCH'
+    ) {
+      conflicts.add('RECEIVER_ACCOUNT_MISMATCH');
+    }
+    for (const code of receipt.conflicts) conflicts.add(code);
+    const legacyPayload = input.direction == null || input.statusHint == null;
+    if (legacyPayload) conflicts.add('LEGACY_PAYLOAD_OWNER_REVIEW');
 
     let smsCustomerId: string | null = null;
     let smsMatchStatus: 'MATCHED' | 'LEARNED_NAME' = 'MATCHED';
@@ -3796,8 +4109,15 @@ export class PaymentsService {
 
     const conflictList = [...conflicts];
     const now = new Date();
-    const verified = decision.verification === 'VERIFIED';
-    const verification = decision.verification;
+    const verified =
+      !receipt.failed &&
+      !legacyPayload &&
+      !transactionTimeUnknown &&
+      decision.verification === 'VERIFIED';
+    const verification =
+      receipt.failed || legacyPayload || transactionTimeUnknown
+        ? 'UNVERIFIED'
+        : decision.verification;
     const failureReason = conflictList.length > 0 ? conflictList[0] : decision.reason;
     const status: PaymentStatus =
       !verified || conflictList.length > 0
@@ -3834,6 +4154,9 @@ export class PaymentsService {
         rawSms: input.rawSms ?? scan.rawSms,
         payerAccountMasked:
           scan.payerAccountMasked ?? normalizePayerAccountMasked(input.payerAccountMasked),
+        receiverName: scan.receiverName ?? input.receiverName?.trim() ?? null,
+        receiverAccountMasked:
+          scan.receiverAccountMasked ?? normalizeAccountIdentifier(input.receiverAccount)?.masked ?? null,
         verificationStatus: verification,
         matchStatus: resolvedMatchStatus,
         ...(resolvedCustomerId
@@ -3846,7 +4169,16 @@ export class PaymentsService {
         smsMatchedAt: now,
         metadata: {
           ...meta,
+          ...(legacyPayload ? { legacyPayload: true } : {}),
+          ...(transactionDate ? { transactionDate } : {}),
+          ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
+          ...(input.senderName ? { senderName: input.senderName.trim() } : {}),
           ...(learnedNameMeta ? { nameMatch: learnedNameMeta } : {}),
+          ...(receipt.metadata ? { receipt: receipt.metadata } : {}),
+          smsReceiver: {
+            status: smsReceiver.status,
+            conflicts: smsReceiver.conflicts,
+          },
           scan: {
             ...scanMeta,
             conflicts: conflictList,

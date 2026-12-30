@@ -125,6 +125,10 @@ from the authenticated user's role returned by `/me`.
     applied to verified payments with a matched customer and a reference.
 - Payment settings test button runs a parser locally against a sample fixture
   with no network call.
+- The parser also extracts labelled receiver name/account fields and an opaque
+  `https://` receipt URL from the SMS when present. The app **never opens or
+  fetches** that link; only the backend may verify an allowlisted official link.
+  Masked receiver accounts alone are only hints and never verify a payment.
 
 ### Backend (`backend/src/payments/`, migrations
 `20261228000000_add_payment_transactions`,
@@ -195,7 +199,7 @@ Errors use the standard WAFA envelope (`code`, `message`, `requestId`).
 | GET | `/payer-aliases` | List learned payer-name aliases (`ACTIVE` / `AMBIGUOUS`) with customer mapping. |
 | DELETE | `/payer-aliases/:aliasId` | Remove a learned alias (audited). |
 | GET | `/` | Cursor-paginated inbox. Query: `tab` (`VERIFIED`/`PENDING`/`UNMATCHED`/`FAILED`/`DUPLICATE`/`IGNORED`), `status`, `providerId`, `search`, `from`, `to`, `cursor`, `limit`. |
-| POST | `/` | Ingest a structured payment notification detected by the app. Body: `providerId`, `senderId`, `transactionRef?`, `amountEtb` (exact decimal), `transactionAt`, `receivedAt?`, `customerPhone?`, `customerName?`, `merchantInfo?`, `direction` (must be `CREDIT`), `statusHint` (must be `SUCCESS`), `clientKey?`, `smsFingerprint?` (64-hex SHA-256, no-ref only), `smsDistinctive?`, `parserVersion?`, `autoProcess?`. Response: `{ payment, duplicate, rewardCoins, rewardError }`; payment includes `autoMatchedByName` and `payerAliasId`. |
+| POST | `/` | Ingest a structured payment notification detected by the app. Body: `providerId`, `senderId`, `transactionRef?`, `amountEtb` (exact decimal), `transactionAt`, `receivedAt?`, `customerPhone?`, `customerName?`, `payerAccountMasked?`, `receiverName?`, `receiverAccount?`, `receiptUrl?`, `merchantInfo?`, `direction?` (must be `CREDIT` when supplied; omitted legacy payloads default to `CREDIT`), `statusHint?` (must be `SUCCESS` when supplied; omitted legacy payloads default to `SUCCESS`), `clientKey?`, `smsFingerprint?` (64-hex SHA-256, no-ref only), `smsDistinctive?`, `parserVersion?`, `autoProcess?`. Response: `{ payment, duplicate, rewardCoins, rewardError }`; payment includes `autoMatchedByName` and `payerAliasId`. |
 | GET | `/:paymentId` | Payment detail (never returns raw SMS text). |
 | POST | `/:paymentId/match` | Manual customer match (`customerId` or `phone`); customer must be a CLIENT with a wallet at this business. Learns a verified manual-match alias when the payer name is valid. |
 | POST | `/:paymentId/verify` | Owner manual verification decision `{ approved, note? }` (audited). Learns an alias if already manually matched. |
@@ -207,10 +211,40 @@ Errors use the standard WAFA envelope (`code`, `message`, `requestId`).
 
 1. Provider id must be in `PAYMENT_PROVIDERS`; otherwise
    `422 UNSUPPORTED_PAYMENT_PROVIDER`.
-2. Only `CREDIT` + `SUCCESS` notifications are accepted
-   (`PAYMENT_NOT_CREDIT` / `PAYMENT_NOT_SUCCESSFUL` otherwise).
+2. Only incoming `CREDIT` + `SUCCESS` notifications are accepted
+   (`PAYMENT_NOT_CREDIT` / `PAYMENT_NOT_SUCCESSFUL` for explicit debit, failed,
+   reversed or pending cues). Older app builds that omit either field are
+   accepted with `legacyPayload: true`, stored `PENDING` + `UNVERIFIED` with
+   `LEGACY_PAYLOAD_OWNER_REVIEW`, and never auto-rewarded; their queued outbox
+   uploads are therefore acknowledged and not dropped. Debit, failed and
+   reversed messages are never rewardable.
 3. A sender id must contain a trusted alias for that provider; otherwise the
    payment is stored `UNVERIFIED` (`UNTRUSTED_SENDER`) for manual review.
+3a. Receiver evidence must match an active registered receiving account/name
+   for that business and provider. A full normalized account match or exact
+   normalized receiver-name match is strong; a masked/last-4 match is only a
+   hint. A mismatch (`RECEIVER_ACCOUNT_MISMATCH`, `RECEIVER_NAME_MISMATCH`)
+   blocks auto-reward; missing/unconfigured receiver data stays pending.
+   The parser may read a non-generic `Dear <name>` greeting as `receiverName`
+   (generic greetings like Customer/Cashier are ignored), and the server still
+   requires an exact match to a registered business name.
+3b. Scan/SMS reconciliation cross-checks provider, reference, amount and
+   transaction time (15-minute tolerance; `SCAN_TIME_MISMATCH`) as well as
+   receiver, customer and staff-earn conflicts. Date-only SMS (for example
+   ZamZam) send `transactionDate` + `transactionTimeUnknown=true`; the server
+   compares the Addis calendar date only and holds for owner review with
+   `TIME_UNKNOWN_OWNER_REVIEW` instead of inventing 00:00. A `by <name>` sender
+   hint matching the business name itself stays pending with
+   `BUSINESS_NAME_PAYER_NOT_CUSTOMER` and is never used as a customer match.
+3c. Official receipt links found in SMS are fetched **by the backend only**.
+   Hosts/ports must be explicitly confirmed and enabled; production ships no
+   enabled hosts or page parsers until real anonymized receipt samples are
+   approved. The verifier requires HTTPS, no userinfo/IP literals, exact
+   host:port allowlist, public resolved addresses pinned for the connection,
+   TLS verification on, no redirects, timeout, size/content-type checks and
+   rate limits. Fetch/parse failure (`RECEIPT_*`) stays pending and never
+   verified. Raw receipt URLs/page bodies are not logged or persisted; only
+   host, URL hash and outcome metadata are stored.
 4. A missing/invalid reference is stored `UNVERIFIED`
    (`MISSING_TRANSACTION_REFERENCE`) unless the learned CBE payer-name rules
    pass (see above); otherwise it stays manual review and is never auto-rewarded.
@@ -274,9 +308,10 @@ Errors use the standard WAFA envelope (`code`, `message`, `requestId`).
   `payment.payer_alias_learned`, `payment.payer_alias_ambiguous`,
   `payment.payer_alias_removed`, `payment.settings_updated`).
 - Important: SMS sender IDs can be spoofed. SMS parsing is treated as a
-  detection signal, not cryptographic proof. Official bank APIs/webhooks are a
-  stronger future verification source; manual review is the safe default for
-  uncertain payments.
+  detection signal, not cryptographic proof. Official receipt-link parsing and
+  future bank APIs/webhooks are stronger sources, but a failed/unreadable or
+  unmatched receipt stays pending for owner review. Manual review is always the
+  safe default for uncertain payments.
 
 ## 4. Android SMS integration & distribution policy
 
@@ -345,10 +380,15 @@ flutter test
 ```
 
 New mobile tests:
-- `test/payment_parser_test.dart` — 103 tests: registry, all 15 provider
-  parsers (successful credit, outgoing/debit, failed, reversal, missing
-  reference, malformed), Telebirr formats, amount/phone formats, OTP/PIN
-  safety, duplicate stability, zero/missing amount, "SUCCESS" not a reference.
+- `test/payment_parser_test.dart` — registry, provider parsers (successful
+  credit, outgoing/debit, failed, reversal, missing reference, malformed),
+  Telebirr formats, amount/phone formats, OTP/PIN safety, duplicate stability,
+  zero/missing amount, "SUCCESS" not a reference, receiver/receipt URL fields.
+- `test/payment_real_sms_fixtures_test.dart` — anonymized real Telebirr,
+  Awash, Dashen and ZamZam SMS fixtures covering Addis→UTC times, date-only
+  unknown-time flagging, reference extraction, Dashen manual review, `Dear`
+  receiver-name extraction, receiver account extraction, `by <name>` sender
+  hint and receipt link selection (not the onelink.to URL).
 - `test/owner_models_test.dart` — AppUser owned businesses parsing, business
   selection persistence, ETB/Addis formatting, customer/report/payment DTO
   mapping.
@@ -368,10 +408,15 @@ npm run test:e2e -- test/payments.e2e-spec.ts
 ```
 
 New backend tests:
-- `src/payments/payment-utils.spec.ts` — provider registry, sender trust,
-  exact amount/ref/phone validation, deterministic idempotency keys,
+- `src/payments/payment-utils.spec.ts` - provider registry, sender trust,
+  exact amount/ref/phone validation, deterministic idempotency keys, receiver
+  matching (strong full account/name match, masked hint, mismatch, missing),
   verification decisions (unsupported provider, non-credit, failed, untrusted
   sender, missing reference).
+- `src/payments/receipt-link-verifier.spec.ts` - allowlist/disabled defaults,
+  URL validation, fake domain, userinfo/IP literals, private/loopback/mapped
+  IP/DNS reject, redirect blocking, timeout, size/content-type checks,
+  unreadable pages, missing parser, rate limit and no raw URL in results.
 - `test/payments.e2e-spec.ts` — real-DB flow: invalid provider/non-credit
   rejection, tenant isolation (403), verified+rewarded payment with server coin
   math, duplicate SMS protection, idempotent process replay, untrusted/missing
@@ -431,6 +476,13 @@ Device checklist for Smart Payment Rewards:
   traffic in this environment; all fixtures are synthetic. Some providers are
   configured with the shared conservative bank grammar (see table) and should
   be verified with real samples before production enablement.
+- Receipt-link verification is intentionally dormant by default: no host is
+  enabled and no page parser is registered until each official `host:port` and
+  an anonymized real receipt sample per provider are supplied and reviewed.
+  `awashpay.awashbank.com:8225` and `receipt.zamzambank.com.et:443` are present
+  only as disabled candidates.
+- Newer verification rules also require registered receiving accounts/names per
+  provider; a business without configured receivers stays in manual review.
 - Android Gradle build was not available in this environment; Flutter
   analyze/test pass. Native Kotlin/Manifest changes need a real `flutter build`
   / device run.

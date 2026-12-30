@@ -27,6 +27,12 @@ earning, redemption, dashboards, campaigns, and fraud tooling.
    - Every ledger entry, balance, redemption, and service belongs to exactly one `businessId`.
    - Coins can never be transferred between businesses.
    - Coins can never be converted to cash or to another business's coins.
+   - Client-to-client transfers are allowed only within the same business and
+     cost a **10% transfer fee** rounded **up** (`ceil(coins * 10 / 100)`).
+     The sender is debited `coins + fee`, the recipient receives `coins`, and
+     the fee is recorded as its own append-only `ADJUST` ledger row
+     (`<transferId>-fee`). `maxWalletBalance` checks the recipient's credited
+     amount; the sender must cover the amount plus fee.
    - A customer's balance is a map of `{businessId: coins}`, never one global number.
 
 2. **Earning is server-computed.**

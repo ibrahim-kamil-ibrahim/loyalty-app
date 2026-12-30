@@ -109,8 +109,10 @@ The app matches `guides/client.md` and the backend `POST /me/delete`:
 
 ## Rules the client experience enforces
 
-- **Coins are not cash** — no withdrawal, no transfers; balances are
-  business-scoped and never move between businesses.
+- **Coins are not cash** — no withdrawal and no cross-business movement;
+  client-to-client transfers are allowed only inside one business for a 10%
+  fee rounded up (sender pays amount + fee, recipient receives the amount).
+  Balances are business-scoped and never move between businesses.
 - **The ledger is append-only** — history can't be edited or deleted, even
   by account deletion (only the personal data attached to it is scrubbed).
 - **Earning can be offline** (the staff EARN queue syncs later);

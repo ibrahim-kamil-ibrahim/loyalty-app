@@ -118,7 +118,7 @@ abstract final class SharedTextPaymentParser {
         final payment = result.payment!;
         // Change A: never fall back to "now". Only use a date actually found
         // in the shared/pasted text, otherwise leave null for bad-date review.
-        final parsedDate = BasePaymentParser.extractDate(text);
+        final parsedDate = payment.transactionAt ?? BasePaymentParser.extractDate(text);
         return SharedTextParseResult.parsed(
           SharedPaymentPrefill(
             providerId: payment.providerId,

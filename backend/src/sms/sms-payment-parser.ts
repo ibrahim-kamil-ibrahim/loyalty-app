@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { findPaymentProvider, isTrustedSender } from '../payments/payment-providers.js';
+import { parseEbirrSms } from '../payments/ebirr-sms-parser.js';
 
 /**
  * Normalize Ethiopian phone numbers to E.164 format (+2519... or +2517...).
@@ -60,6 +62,23 @@ export function parsePaymentSms(
 ): ParsedPaymentSms | undefined {
   const text = body.trim();
   if (!text) return undefined;
+
+  const ebirr = findPaymentProvider('ebirr');
+  if (ebirr && isTrustedSender(ebirr, sender)) {
+    const parsed = parseEbirrSms(sender, body, receivedAt);
+    if (parsed.classification !== 'INCOMING_PAYMENT' || !parsed.amountEtb) return undefined;
+    const amount = Number.parseFloat(parsed.amountEtb);
+    if (!Number.isFinite(amount) || amount <= 0) return undefined;
+    return {
+      amount,
+      txId: parsed.transactionRef ?? undefined,
+      phone: parsed.customerPhone ?? undefined,
+      fullName: parsed.customerName ?? undefined,
+      idempotencyKey: parsed.transactionRef
+        ? `sms:${sender}:${parsed.transactionRef}`
+        : `sms:${sender}:hash:${deterministicHash(`${body}|${receivedAt}`)}`,
+    };
+  }
 
   const amountMatch = text.match(/(?:ETB\s*)?([0-9]{1,3}(?:[.,][0-9]{1,2})?)/i);
   if (!amountMatch) return undefined;

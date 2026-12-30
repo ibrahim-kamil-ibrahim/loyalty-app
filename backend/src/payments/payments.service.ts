@@ -26,6 +26,7 @@ import { formatPaymentRewardSms } from '../sms/sms-templates.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import {
   findPaymentProvider,
+  isTrustedSender,
   PAYMENT_PROVIDERS,
   type PaymentProviderDef,
 } from './payment-providers.js';
@@ -48,6 +49,7 @@ import {
   type PayerAliasResolution,
   type PayerJoinedCustomerMatch,
 } from './payment-utils.js';
+import { parseEbirrSms } from './ebirr-sms-parser.js';
 import {
   RECEIPT_LINK_VERIFIER,
   type ReceiptEvidence,
@@ -55,6 +57,7 @@ import {
   type ReceiptLinkVerifier,
 } from './receipt-link-verifier.js';
 import type {
+  CreateSmsReviewInput,
   IgnorePaymentInput,
   IngestPaymentInput,
   LinkPaymentCandidateInput,
@@ -71,9 +74,12 @@ import type {
   ProcessPaymentInput,
   ReceivingAccountInput,
   ReceivingAccountResponse,
+  ResolveSmsReviewInput,
   ReversePaymentInput,
   ScanPaymentInput,
   ScanPaymentResponse,
+  SmsReviewListResponse,
+  SmsReviewResponse,
   UpdatePaymentSettingsInput,
   VerifyPaymentInput,
 } from './dto/payment.dto.js';
@@ -93,6 +99,7 @@ const SCAN_DATE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const PRIOR_REWARDED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const DOUBLE_EARN_WINDOW_MS = 30 * 60 * 1000;
 const RECEIPT_TIME_TOLERANCE_MS = 15 * 60 * 1000;
+const EBIRR_MIN_AUTO_VERIFY_CONFIDENCE = 0.75;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isValidDateOnly(value: string): boolean {
@@ -133,6 +140,13 @@ type PaymentRow = Prisma.PaymentTransactionGetPayload<{
 }> & {
   scannedBy?: { id: string; fullName: string | null; phone: string } | null;
 };
+
+type PaymentRowWithScanner = Prisma.PaymentTransactionGetPayload<{
+  include: {
+    customer: { select: { id: true; fullName: true; phone: true } };
+    scannedBy: { select: { id: true; fullName: true; phone: true } };
+  };
+}>;
 
 type ScanStatus =
   | 'WAITING_FOR_SMS'
@@ -354,6 +368,180 @@ export class PaymentsService {
       if (isUniqueViolation(error)) return false;
       throw error;
     }
+  }
+
+  /**
+   * Queue an unknown/ambiguous SMS for owner review. Nothing is verified or
+   * rewarded from this queue; it only preserves the original message and the
+   * parser's non-authoritative decision for audit.
+   */
+  async createSmsReview(
+    actor: AuthUser,
+    businessId: string,
+    input: CreateSmsReviewInput,
+  ): Promise<SmsReviewResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    const senderId = input.senderId.trim();
+    const rawSms = input.rawSms.trim();
+    if (!senderId || !rawSms) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'SMS_REVIEW_INVALID',
+        'Sender and raw SMS are required.',
+      );
+    }
+    const receivedAt = input.receivedAt ? new Date(input.receivedAt) : new Date();
+    if (Number.isNaN(receivedAt.getTime())) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'INVALID_RECEIVED_AT', 'receivedAt is not a valid date.');
+    }
+    const requestedProvider = input.providerId
+      ? findPaymentProvider(input.providerId)
+      : PAYMENT_PROVIDERS.find((candidate) => isTrustedSender(candidate, senderId));
+    let providerId: string | null = requestedProvider?.id ?? null;
+    let classification = 'UNKNOWN';
+    let reason: string | null = 'UNSUPPORTED_OR_UNKNOWN_PROVIDER';
+    let matchedTemplate: string | null = null;
+    let parserConfidence: number | null = null;
+    if (requestedProvider?.id === 'ebirr') {
+      const parsed = parseEbirrSms(senderId, rawSms, receivedAt);
+      providerId = 'ebirr';
+      classification = parsed.classification;
+      reason = parsed.reason;
+      matchedTemplate = parsed.parserTemplate;
+      parserConfidence = parsed.parserConfidence;
+    }
+    const smsHash = createHash('sha256')
+      .update(`${senderId.toUpperCase()}|${rawSms.replace(/\s+/g, ' ').trim()}`)
+      .digest('hex');
+    const existing = await this.prisma.paymentSmsReview.findUnique({
+      where: { businessId_smsHash: { businessId, smsHash } },
+    });
+    if (existing) return this.toSmsReviewResponse(existing);
+    const created = await this.prisma.paymentSmsReview.create({
+      data: {
+        businessId,
+        providerId,
+        senderId,
+        rawSms,
+        smsHash,
+        receivedAt,
+        classification,
+        reason,
+        matchedTemplate,
+        parserConfidence,
+        status: 'PENDING',
+        createdById: actor.sub,
+      },
+    });
+    this.logger.log(
+      `payment.sms_review.queued review=${created.id} businessId=${businessId} provider=${providerId ?? 'unknown'} classification=${classification}`,
+    );
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'payment.sms_review_queued',
+      entity: 'payment_sms_review',
+      entityId: created.id,
+      metadata: {
+        businessId,
+        providerId,
+        classification,
+        reason,
+        matchedTemplate,
+        parserConfidence,
+      },
+    });
+    return this.toSmsReviewResponse(created);
+  }
+
+  async listSmsReviews(
+    actor: AuthUser,
+    businessId: string,
+    status?: string,
+  ): Promise<SmsReviewListResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    const allowed = new Set(['PENDING', 'REVIEWED', 'IGNORED']);
+    const normalizedStatus = status?.trim().toUpperCase();
+    const rows = await this.prisma.paymentSmsReview.findMany({
+      where: {
+        businessId,
+        ...(normalizedStatus && allowed.has(normalizedStatus) ? { status: normalizedStatus } : {}),
+      },
+      orderBy: [{ receivedAt: 'desc' }, { createdAt: 'desc' }],
+      take: 100,
+    });
+    return { data: rows.map((row) => this.toSmsReviewResponse(row)) };
+  }
+
+  async resolveSmsReview(
+    actor: AuthUser,
+    businessId: string,
+    reviewId: string,
+    input: ResolveSmsReviewInput,
+  ): Promise<SmsReviewResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    const existing = await this.prisma.paymentSmsReview.findFirst({
+      where: { id: reviewId, businessId },
+    });
+    if (!existing) {
+      throw apiError(HttpStatus.NOT_FOUND, 'SMS_REVIEW_NOT_FOUND', 'SMS review item not found.');
+    }
+    const updated = await this.prisma.paymentSmsReview.update({
+      where: { id: existing.id },
+      data: {
+        status: input.status,
+        resolutionNote: input.note?.trim() || null,
+        reviewedById: actor.sub,
+      },
+    });
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'payment.sms_review_resolved',
+      entity: 'payment_sms_review',
+      entityId: updated.id,
+      metadata: {
+        businessId,
+        status: updated.status,
+        note: updated.resolutionNote,
+        classification: updated.classification,
+      },
+    });
+    return this.toSmsReviewResponse(updated);
+  }
+
+  private toSmsReviewResponse(row: {
+    id: string;
+    businessId: string;
+    providerId: string | null;
+    senderId: string;
+    rawSms: string;
+    receivedAt: Date;
+    classification: string;
+    reason: string | null;
+    matchedTemplate: string | null;
+    parserConfidence: number | null;
+    status: string;
+    resolutionNote: string | null;
+    reviewedById: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }): SmsReviewResponse {
+    return {
+      id: row.id,
+      businessId: row.businessId,
+      providerId: row.providerId,
+      senderId: row.senderId,
+      rawSms: row.rawSms,
+      receivedAt: row.receivedAt.toISOString(),
+      classification: row.classification,
+      reason: row.reason,
+      matchedTemplate: row.matchedTemplate,
+      parserConfidence: row.parserConfidence,
+      status: row.status,
+      resolutionNote: row.resolutionNote,
+      reviewedById: row.reviewedById,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
   }
 
   async getSettings(
@@ -1382,6 +1570,13 @@ export class PaymentsService {
     input: IngestPaymentInput,
   ): Promise<PaymentIngestResponse> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
+    if (input.classification && input.classification !== 'INCOMING_PAYMENT') {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'SMS_NOT_INCOMING_PAYMENT',
+        'Only incoming successful payments can enter the verification workflow.',
+      );
+    }
 
     const decision = verifyPaymentPayload({
       providerId: input.providerId,
@@ -1474,16 +1669,23 @@ export class PaymentsService {
       ? await this.isTrustedEbirrDevice(businessId, actor.sub, input.deviceId)
       : false;
     const ebirrSingleReceivingAccount = isEbirr && configuredAccounts.length === 1;
+    const ebirrParserReason = input.parserReason?.trim() || null;
+    const ebirrParserConfidence =
+      typeof input.parserConfidence === 'number' ? input.parserConfidence : null;
+    const ebirrParserAutoAllowed =
+      ebirrParserReason !== 'MISSING_DATE' &&
+      (ebirrParserConfidence == null ||
+        ebirrParserConfidence >= EBIRR_MIN_AUTO_VERIFY_CONFIDENCE);
     const ebirrAutoEligible =
       isEbirr &&
       ebirrDeviceTrusted &&
       ebirrSingleReceivingAccount &&
+      ebirrParserAutoAllowed &&
+      receiverMatch.status !== 'MISMATCH' &&
       !legacyPayload &&
       decision.verification === 'VERIFIED' &&
       ref != null;
-    const ebirrDeviceReceiverEvidence =
-      ebirrAutoEligible &&
-      receiverMatch.status !== 'MISMATCH';
+    const ebirrDeviceReceiverEvidence = ebirrAutoEligible;
     const receiverConflicts = ebirrDeviceReceiverEvidence
       ? []
       : receiverMatch.status === 'MISSING'
@@ -1569,6 +1771,33 @@ export class PaymentsService {
             sameFingerprint.rewardStatus === 'AWARDED' ? sameFingerprint.coinsAwarded : null,
           rewardError: null,
         };
+      }
+    }
+
+    if (!ref) {
+      // Scan-first reconciliation for a reference-less SMS: attach the SMS to
+      // the single matching unrewarded scan instead of creating a second row.
+      const matchedScan = await this.findReferenceLessSmsScanMatch(
+        this.prisma,
+        businessId,
+        provider.id,
+        input,
+        amount.amount,
+      );
+      if (matchedScan) {
+        return this.reconcileScannedWithSms(
+          actor,
+          businessId,
+          matchedScan,
+          input,
+          decision,
+          amount.amount,
+          ref,
+          phone,
+          transactionAt,
+          receivedAt,
+          await getReceiptAssessment(),
+        );
       }
     }
 
@@ -1682,12 +1911,27 @@ export class PaymentsService {
 
     let verification = decision.verification;
     let failureReason = decision.reason;
+    const parserTemplate = input.parserTemplate?.trim() || null;
+    const parserConfidence =
+      typeof input.parserConfidence === 'number' ? input.parserConfidence : null;
+    const parserReason = input.parserReason?.trim() || null;
+    const currency = input.currency?.trim().toUpperCase() || null;
     const metadata: Record<string, unknown> = {
       parserVersion: input.parserVersion ?? null,
+      ...(input.classification ? { classification: input.classification } : {}),
+      ...(parserTemplate ? { parserTemplate } : {}),
+      ...(parserConfidence != null ? { parserConfidence } : {}),
+      ...(parserReason ? { parserReason } : {}),
+      ...(currency ? { currency } : {}),
       ...(legacyPayload ? { legacyPayload: true } : {}),
       ...(transactionDate ? { transactionDate } : {}),
       ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
       ...(senderName ? { senderName } : {}),
+      receiverMatchStatus: receiverMatch.status,
+      smsReceiver: {
+        status: receiverMatch.status,
+        conflicts: receiverMatch.conflicts,
+      },
     };
     if (smsFingerprint) {
       metadata.smsFingerprint = smsFingerprint;
@@ -1740,6 +1984,10 @@ export class PaymentsService {
             ].includes(code),
         )
       : receipt.conflicts;
+    const lowParserConfidence =
+      provider.id === 'ebirr' &&
+      parserConfidence != null &&
+      parserConfidence < EBIRR_MIN_AUTO_VERIFY_CONFIDENCE;
     const ebirrEvidenceConflicts = isEbirr
       ? [
           ...(!ebirrDeviceTrusted ? ['EBIRR_DEVICE_NOT_TRUSTED'] : []),
@@ -1754,10 +2002,12 @@ export class PaymentsService {
     const hardConflicts = [
       ...new Set([
         ...(legacyPayload ? ['LEGACY_PAYLOAD_OWNER_REVIEW'] : []),
-        ...ebirrEvidenceConflicts,
+        ...(provider.id === 'ebirr' && parserReason === 'MISSING_DATE' ? ['MISSING_DATE'] : []),
+        ...(lowParserConfidence ? ['LOW_PARSER_CONFIDENCE'] : []),
         ...(senderIsBusiness ? ['BUSINESS_NAME_PAYER_NOT_CUSTOMER'] : []),
         ...(transactionTimeUnknown ? ['TIME_UNKNOWN_OWNER_REVIEW'] : []),
         ...receiverConflicts,
+        ...ebirrEvidenceConflicts,
         ...receiptConflicts,
       ]),
     ];
@@ -3723,6 +3973,169 @@ export class PaymentsService {
     return false;
   }
 
+  /**
+   * Conservative match for an SMS with no reference and a scanned receipt that
+   * carries a reference. Requires the same provider/amount, compatible party
+   * accounts and at least one exact normalized party-name match. There is no
+   * SMS↔scan time limit; masked digits alone never qualify.
+   */
+  private paymentsLookLikeSameReferenceLessTransfer(
+    a: {
+      providerId: string;
+      amountEtb: Prisma.Decimal;
+      payerName: string | null;
+      payerAccountMasked: string | null;
+      receiverName: string | null;
+      receiverAccountMasked: string | null;
+      customerId: string | null;
+    },
+    b: {
+      providerId: string;
+      amountEtb: Prisma.Decimal;
+      payerName: string | null;
+      payerAccountMasked: string | null;
+      receiverName: string | null;
+      receiverAccountMasked: string | null;
+      customerId: string | null;
+    },
+  ): boolean {
+    if (a.providerId !== b.providerId) return false;
+    if (!a.amountEtb.equals(b.amountEtb)) return false;
+    if (a.customerId && b.customerId && a.customerId !== b.customerId) return false;
+
+    const aPayer = normalizeReceiverName(a.payerName);
+    const bPayer = normalizeReceiverName(b.payerName);
+    if (aPayer && bPayer && aPayer !== bPayer) return false;
+    const aReceiver = normalizeReceiverName(a.receiverName);
+    const bReceiver = normalizeReceiverName(b.receiverName);
+    if (aReceiver && bReceiver && aReceiver !== bReceiver) return false;
+
+    const aPayerAccount = normalizeAccountIdentifier(a.payerAccountMasked);
+    const bPayerAccount = normalizeAccountIdentifier(b.payerAccountMasked);
+    if (
+      aPayerAccount &&
+      bPayerAccount &&
+      compareReceivingAccount(aPayerAccount.normalized, bPayerAccount.normalized) ===
+        'MISMATCH'
+    ) {
+      return false;
+    }
+    const aReceiverAccount = normalizeAccountIdentifier(a.receiverAccountMasked);
+    const bReceiverAccount = normalizeAccountIdentifier(b.receiverAccountMasked);
+    if (
+      aReceiverAccount &&
+      bReceiverAccount &&
+      compareReceivingAccount(aReceiverAccount.normalized, bReceiverAccount.normalized) ===
+        'MISMATCH'
+    ) {
+      return false;
+    }
+
+    const payerMatches = Boolean(aPayer && bPayer && aPayer === bPayer);
+    const receiverMatches = Boolean(aReceiver && bReceiver && aReceiver === bReceiver);
+    return payerMatches || receiverMatches;
+  }
+
+  private async findReferenceLessSmsScanMatch(
+    db: DbClient,
+    businessId: string,
+    providerId: string,
+    input: IngestPaymentInput,
+    amountEtb: string,
+  ): Promise<PaymentRowWithScanner | null> {
+    const scans = await db.paymentTransaction.findMany({
+      where: {
+        businessId,
+        providerId,
+        amountEtb: new Prisma.Decimal(amountEtb),
+        source: { in: ['SCAN', 'MANUAL'] },
+        smsMatchedAt: null,
+        transactionRef: { not: null },
+        status: 'PENDING',
+        verificationStatus: 'UNVERIFIED',
+        rewardStatus: 'NOT_AWARDED',
+      },
+      include: {
+        customer: { select: { id: true, fullName: true, phone: true } },
+        scannedBy: { select: { id: true, fullName: true, phone: true } },
+      },
+    });
+    const smsComparable = {
+      providerId,
+      amountEtb: new Prisma.Decimal(amountEtb),
+      payerName: input.customerName?.trim() || null,
+      payerAccountMasked: normalizePayerAccountMasked(input.payerAccountMasked),
+      receiverName: input.receiverName?.trim() || null,
+      receiverAccountMasked: normalizeAccountIdentifier(input.receiverAccount)?.masked ?? null,
+      customerId: null,
+    };
+    const matching = scans.filter(
+      (scan) =>
+        this.scanConflicts(scan).length === 0 &&
+        this.paymentsLookLikeSameReferenceLessTransfer(
+          {
+            providerId: scan.providerId,
+            amountEtb: scan.amountEtb,
+            payerName: scan.customerName,
+            payerAccountMasked: scan.payerAccountMasked,
+            receiverName: scan.receiverName,
+            receiverAccountMasked: scan.receiverAccountMasked,
+            customerId: scan.customerId,
+          },
+          smsComparable,
+        ),
+    );
+    return matching.length === 1 ? matching[0] : null;
+  }
+
+  private async findReferenceLessSmsMatchForScan(
+    tx: Prisma.TransactionClient,
+    ctx: ScanContext,
+  ): Promise<PaymentRowWithScanner | null> {
+    if (!ctx.ref || ctx.conflicts.length > 0) return null;
+    const rows = await tx.paymentTransaction.findMany({
+      where: {
+        businessId: ctx.businessId,
+        providerId: ctx.providerId,
+        amountEtb: new Prisma.Decimal(ctx.amountEtb),
+        source: 'SMS',
+        transactionRef: null,
+        scannedAt: null,
+        status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] },
+        rewardStatus: 'NOT_AWARDED',
+      },
+      include: {
+        customer: { select: { id: true, fullName: true, phone: true } },
+        scannedBy: { select: { id: true, fullName: true, phone: true } },
+      },
+    });
+    const scanComparable = {
+      providerId: ctx.providerId,
+      amountEtb: new Prisma.Decimal(ctx.amountEtb),
+      payerName: ctx.payerName,
+      payerAccountMasked: ctx.payerAccountMasked,
+      receiverName: ctx.receiverName,
+      receiverAccountMasked: ctx.receiverAccountMasked,
+      customerId: ctx.selectedCustomerId,
+    };
+    const matching = rows.filter((row) => {
+      if (this.metadataObject(row.metadata).transactionTimeUnknown === true) return false;
+      return this.paymentsLookLikeSameReferenceLessTransfer(
+        {
+          providerId: row.providerId,
+          amountEtb: row.amountEtb,
+          payerName: row.customerName,
+          payerAccountMasked: row.payerAccountMasked,
+          receiverName: row.receiverName,
+          receiverAccountMasked: row.receiverAccountMasked,
+          customerId: row.customerId,
+        },
+        scanComparable,
+      );
+    });
+    return matching.length === 1 ? matching[0] : null;
+  }
+
   private async findSimilarPendingScans(
     db: DbClient,
     businessId: string,
@@ -3896,6 +4309,11 @@ export class PaymentsService {
         include,
       });
     }
+    if (!existing) {
+      // SMS-first reconciliation for a reference-less SMS: attach this scan to
+      // the single matching unrewarded SMS instead of creating a second row.
+      existing = await this.findReferenceLessSmsMatchForScan(tx, ctx);
+    }
 
     if (existing) {
       const existingMeta = this.metadataObject(existing.metadata);
@@ -4002,6 +4420,7 @@ export class PaymentsService {
       const update: Prisma.PaymentTransactionUpdateInput = {
         scannedBy: { connect: { id: ctx.actor.sub } },
         scannedAt: now,
+        ...(existing.transactionRef == null && ctx.ref ? { transactionRef: ctx.ref } : {}),
         receiverName: ctx.receiverName ?? existing.receiverName,
         receiverAccountMasked: ctx.receiverAccountMasked ?? existing.receiverAccountMasked,
         metadata: {
@@ -4010,8 +4429,12 @@ export class PaymentsService {
             ...existingScan,
             captureType: ctx.captureType,
             receiverMatchStatus: ctx.receiverMatchStatus,
+            dateIssue: ctx.scanDateIssue ?? existingScan.dateIssue ?? null,
+            ...(ctx.ref ? { scannedReference: ctx.ref } : {}),
+            ...(ctx.inputSource ? { inputSource: ctx.inputSource } : {}),
             conflicts: conflictList,
-            scannedAmountEtb: existingScan.scannedAmountEtb ?? existing.amountEtb.toString(),
+            scannedAmountEtb: existingScan.scannedAmountEtb ?? ctx.amountEtb,
+            referenceProvided: Boolean(ctx.ref),
           },
         } as Prisma.InputJsonValue,
       };
@@ -4344,11 +4767,9 @@ export class PaymentsService {
         conflicts.add('SCAN_DATE_MISMATCH');
       }
       conflicts.add('TIME_UNKNOWN_OWNER_REVIEW');
-    } else if (
-      Math.abs(scan.transactionAt.getTime() - transactionAt.getTime()) > RECEIPT_TIME_TOLERANCE_MS
-    ) {
-      conflicts.add('SCAN_TIME_MISMATCH');
     }
+    // SMS↔scan confirmation is time-unlimited; only provider, amount,
+    // reference, receiver, customer and payment-date validity decide conflicts.
     const receiverStatus =
       typeof scanMeta.receiverMatchStatus === 'string'
         ? scanMeta.receiverMatchStatus
@@ -4400,6 +4821,13 @@ export class PaymentsService {
     for (const code of receipt.conflicts) conflicts.add(code);
     const legacyPayload = input.direction == null || input.statusHint == null;
     if (legacyPayload) conflicts.add('LEGACY_PAYLOAD_OWNER_REVIEW');
+    if (
+      scan.providerId === 'ebirr' &&
+      typeof input.parserConfidence === 'number' &&
+      input.parserConfidence < EBIRR_MIN_AUTO_VERIFY_CONFIDENCE
+    ) {
+      conflicts.add('LOW_PARSER_CONFIDENCE');
+    }
 
     let smsCustomerId: string | null = null;
     let smsMatchStatus: 'MATCHED' | 'LEARNED_NAME' = 'MATCHED';
@@ -4543,6 +4971,13 @@ export class PaymentsService {
         smsMatchedAt: now,
         metadata: {
           ...meta,
+          ...(input.classification ? { classification: input.classification } : {}),
+          ...(input.parserTemplate?.trim() ? { parserTemplate: input.parserTemplate.trim() } : {}),
+          ...(typeof input.parserConfidence === 'number'
+            ? { parserConfidence: input.parserConfidence }
+            : {}),
+          ...(input.parserReason?.trim() ? { parserReason: input.parserReason.trim() } : {}),
+          ...(input.currency?.trim() ? { currency: input.currency.trim().toUpperCase() } : {}),
           ...(legacyPayload ? { legacyPayload: true } : {}),
           ...(transactionDate ? { transactionDate } : {}),
           ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
@@ -4773,6 +5208,18 @@ export class PaymentsService {
           ? metadata.receiverMatchStatus
           : null;
     const smsMatched = row.source === 'SMS' || row.smsMatchedAt != null;
+    const classification =
+      typeof metadata.classification === 'string'
+        ? metadata.classification
+        : row.providerId === 'ebirr' && row.source === 'SMS' && smsMatched
+          ? 'INCOMING_PAYMENT'
+          : null;
+    const parserTemplate =
+      typeof metadata.parserTemplate === 'string' ? metadata.parserTemplate : null;
+    const parserConfidence =
+      typeof metadata.parserConfidence === 'number' ? metadata.parserConfidence : null;
+    const parserReason = typeof metadata.parserReason === 'string' ? metadata.parserReason : null;
+    const currency = typeof metadata.currency === 'string' ? metadata.currency : 'ETB';
     const scanner = row.scannedBy;
     const scannedByName = scanner
       ? scanner.fullName?.trim() || maskPhone(scanner.phone)
@@ -4814,6 +5261,11 @@ export class PaymentsService {
       smsMatchedAt: row.smsMatchedAt?.toISOString() ?? null,
       smsMatched,
       receiverMatchStatus,
+      classification,
+      parserTemplate,
+      parserConfidence,
+      parserReason,
+      currency,
       scanStatus: opts.scanStatus ?? this.computeScanStatus(row),
       ...(opts.similarPayments !== undefined ? { similarPayments: opts.similarPayments } : {}),
       ...(opts.priorRewardedPayments !== undefined

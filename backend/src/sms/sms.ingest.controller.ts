@@ -6,6 +6,7 @@ import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { apiError } from '../common/api-error.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import { isTrustedSender, PAYMENT_PROVIDERS } from '../payments/payment-providers.js';
+import { parseEbirrSms } from '../payments/ebirr-sms-parser.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { IngestSmsInput } from './dto/ingest-sms.input.js';
 import { parsePaymentSms } from './sms-payment-parser.js';
@@ -59,10 +60,76 @@ export class SmsIngestController {
       );
     }
 
+    const receivedAtIso = input.receivedAt ?? new Date().toISOString();
+    if (provider.id === 'ebirr') {
+      const parsedEbirr = parseEbirrSms(input.sender, input.body, receivedAtIso);
+      if (parsedEbirr.classification !== 'INCOMING_PAYMENT') {
+        if (parsedEbirr.classification === 'UNKNOWN') {
+          await this.payments.createSmsReview(actor, input.businessId, {
+            senderId: input.sender,
+            rawSms: input.body,
+            receivedAt: receivedAtIso,
+            providerId: 'ebirr',
+          });
+        }
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'SMS_NOT_INCOMING_PAYMENT',
+          `This EBirr SMS is ${parsedEbirr.classification}; only incoming successful payments can be processed.`,
+        );
+      }
+      if (!parsedEbirr.amountEtb || parsedEbirr.reason === 'INVALID_DATE') {
+        await this.payments.createSmsReview(actor, input.businessId, {
+          senderId: input.sender,
+          rawSms: input.body,
+          receivedAt: receivedAtIso,
+          providerId: 'ebirr',
+        });
+        throw apiError(
+          HttpStatus.BAD_REQUEST,
+          'UNMATCHED_SMS',
+          parsedEbirr.reason === 'INVALID_DATE'
+            ? 'The EBirr SMS transaction date is invalid.'
+            : 'Could not read a valid payment amount.',
+        );
+      }
+      const receivedDate = new Date(receivedAtIso);
+      const fallbackTransactionAt = Number.isNaN(receivedDate.getTime())
+        ? new Date().toISOString()
+        : receivedDate.toISOString();
+      return this.payments.ingest(actor, input.businessId, {
+        providerId: 'ebirr',
+        senderId: input.sender.trim(),
+        transactionRef: parsedEbirr.transactionRef ?? undefined,
+        amountEtb: parsedEbirr.amountEtb,
+        transactionAt: parsedEbirr.transactionAt ?? fallbackTransactionAt,
+        transactionDate: parsedEbirr.transactionDate ?? undefined,
+        transactionTimeUnknown: parsedEbirr.transactionTimeUnknown,
+        receivedAt: input.receivedAt,
+        customerPhone: input.phone ?? parsedEbirr.customerPhone ?? undefined,
+        customerName: input.fullName ?? parsedEbirr.customerName ?? undefined,
+        payerAccountMasked: parsedEbirr.payerAccountMasked ?? undefined,
+        receiverName: parsedEbirr.receiverName ?? undefined,
+        receiverAccount: parsedEbirr.receiverAccount ?? undefined,
+        receiptUrl: parsedEbirr.receiptUrl ?? undefined,
+        rawSms: input.body,
+        direction: 'CREDIT',
+        statusHint: 'SUCCESS',
+        autoProcess: true,
+        parserVersion: parsedEbirr.parserVersion,
+        classification: parsedEbirr.classification,
+        parserTemplate: parsedEbirr.parserTemplate,
+        parserConfidence: parsedEbirr.parserConfidence,
+        parserReason: parsedEbirr.reason ?? undefined,
+        currency: parsedEbirr.currency ?? 'ETB',
+        deviceId: input.deviceId,
+      });
+    }
+
     const parsed = parsePaymentSms(
       input.sender,
       input.body,
-      input.receivedAt ?? new Date().toISOString(),
+      receivedAtIso,
     );
     const amount = input.amount ?? parsed?.amount;
     const txId = input.txId ?? parsed?.txId;

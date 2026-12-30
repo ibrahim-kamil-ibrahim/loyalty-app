@@ -255,6 +255,7 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
   it('holds for review when receiver evidence or trusted device is missing', async () => {
     const noDevice = await ingest({
       transactionRef: '803054471211',
+      receiverName: 'KAAFI',
       deviceId: undefined,
     }).expect(201);
     expect(noDevice.body.payment).toMatchObject({
@@ -289,7 +290,9 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     const ambiguous = await api()
       .post(`/api/v1/businesses/${businessB}/payments`)
       .set(as(owner2Token))
-      .send(payload({ transactionRef: '803054471213', deviceId: DEVICE_B }))
+      .send(
+        payload({ transactionRef: '803054471213', receiverName: 'KAAFI', deviceId: DEVICE_B }),
+      )
       .expect(201);
     expect(ambiguous.body.payment).toMatchObject({
       status: 'PENDING',
@@ -315,12 +318,14 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     const noAccount = await api()
       .post(`/api/v1/businesses/${businessB}/payments`)
       .set(as(owner2Token))
-      .send(payload({ transactionRef: '803054471220', deviceId: DEVICE_B }))
+      .send(
+        payload({ transactionRef: '803054471220', receiverName: 'KAAFI', deviceId: DEVICE_B }),
+      )
       .expect(201);
     expect(noAccount.body.payment).toMatchObject({
       status: 'PENDING',
       verificationStatus: 'UNVERIFIED',
-      failureReason: 'EBIRR_RECEIVER_ACCOUNT_NOT_CONFIGURED',
+      failureReason: 'RECEIVER_ACCOUNT_NOT_CONFIGURED',
     });
     expect(noAccount.body.rewardCoins).toBeNull();
     await prisma.paymentReceivingAccount.create({

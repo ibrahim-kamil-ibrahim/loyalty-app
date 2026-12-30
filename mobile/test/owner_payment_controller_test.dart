@@ -69,8 +69,26 @@ class _FakeOwnerApi extends OwnerApi {
   int failuresRemaining = 0;
   String failCode = 'CONNECTION_ERROR';
   final List<Map<String, dynamic>> calls = [];
+  final List<Map<String, dynamic>> reviewCalls = [];
   final List<Map<String, dynamic>> deviceRegistrations = [];
   int sequence = 0;
+
+  @override
+  Future<void> createSmsReview(
+    String businessId, {
+    required String senderId,
+    required String rawSms,
+    required DateTime receivedAt,
+    String? providerId,
+  }) async {
+    reviewCalls.add({
+      'businessId': businessId,
+      'senderId': senderId,
+      'rawSms': rawSms,
+      'receivedAt': receivedAt.toUtc().toIso8601String(),
+      'providerId': providerId,
+    });
+  }
 
   @override
   Future<void> registerPaymentDevice(
@@ -108,6 +126,11 @@ class _FakeOwnerApi extends OwnerApi {
     bool? smsDistinctive,
     String? parserVersion,
     String? deviceId,
+    String? classification,
+    String? parserTemplate,
+    double? parserConfidence,
+    String? parserReason,
+    String? currency,
     bool autoProcess = false,
   }) async {
     calls.add({
@@ -127,8 +150,14 @@ class _FakeOwnerApi extends OwnerApi {
       'receiptUrl': receiptUrl,
       'clientKey': clientKey,
       'smsFingerprint': smsFingerprint,
+      'transactionAt': transactionAt,
       'smsDistinctive': smsDistinctive,
       'deviceId': deviceId,
+      'classification': classification,
+      'parserTemplate': parserTemplate,
+      'parserConfidence': parserConfidence,
+      'parserReason': parserReason,
+      'currency': currency,
       'autoProcess': autoProcess,
     });
     if (failuresRemaining > 0) {
@@ -507,6 +536,62 @@ void main() {
       expect(api.calls.single['smsFingerprint'], hasLength(64));
     });
 
+    test('EBirr flexible SMS uploads parser classification/template/confidence metadata', () async {
+      final prefs = await enabledPrefs(providers: const ['ebirr']);
+      const body =
+          '[–EBIRR-KAAFI–] Ref:803054471133\n'
+          'Confirmed. ETB5 Received from Ibrahim kamil Ibrahim (980030903), Date: 30/12/26 18:14:35';
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(PaymentSms(
+          sender: '-EBIRR-KAAFI-',
+          body: body,
+          receivedAt: DateTime.utc(2026, 12, 30, 15, 14, 35),
+        ));
+      final api = _FakeOwnerApi();
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+
+      final call = api.calls.single;
+      expect(call['providerId'], 'ebirr');
+      expect(call['senderId'], '-EBIRR-KAAFI-');
+      expect(call['amountEtb'], '5');
+      expect(call['transactionRef'], '803054471133');
+      expect(call['customerName'], 'Ibrahim kamil Ibrahim');
+      expect(call['classification'], 'INCOMING_PAYMENT');
+      expect(call['parserTemplate'], 'ebirr-kaafi-ref-confirmed-v1');
+      expect(call['parserConfidence'] as double, greaterThanOrEqualTo(0.9));
+      expect(call['currency'], 'ETB');
+      final persisted = prefs.getString(PrefKeys.ownerPendingPaymentUploads)!;
+      expect(persisted, '[]');
+      expect(persisted, isNot(contains('Ibrahim kamil Ibrahim')));
+    });
+
+    test('unknown EBirr SMS goes to the server review queue and never enters payment ingest', () async {
+      final prefs = await enabledPrefs(providers: const ['ebirr']);
+      const body = 'EBIRR: Your EBirr balance is ETB 500.00. Visit our app for offers.';
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(PaymentSms(
+          sender: 'EBIRR',
+          body: body,
+          receivedAt: DateTime.utc(2026, 12, 30, 15, 20),
+        ));
+      final api = _FakeOwnerApi();
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+
+      expect(api.calls, isEmpty);
+      expect(api.reviewCalls, hasLength(1));
+      expect(api.reviewCalls.single['senderId'], 'EBIRR');
+      expect(api.reviewCalls.single['rawSms'], body);
+      expect(api.reviewCalls.single['providerId'], 'ebirr');
+      final state = container.read(ownerPaymentControllerProvider).value!;
+      expect(state.events.first.kind, 'unrecognized');
+    });
+
     test('permanent backend rejection removes item and records visible error event', () async {
       final prefs = await enabledPrefs();
       final sms = _FakeSmsService()
@@ -551,6 +636,11 @@ class _RejectingOwnerApi extends OwnerApi {
     bool? smsDistinctive,
     String? parserVersion,
     String? deviceId,
+    String? classification,
+    String? parserTemplate,
+    double? parserConfidence,
+    String? parserReason,
+    String? currency,
     bool autoProcess = false,
   }) async {
     throw ApiException(

@@ -73,6 +73,21 @@ Balance: ETB 9,999.00
       expect(draft.transactionAt, DateTime.utc(2026, 12, 29, 10, 45));
     });
 
+    test('parses inline CBE receipt date, names and party account last-4', () {
+      const raw =
+          'ETB 100.00 has been debited from TEST PAYER ETB-0000 for TEST OWNER ETB-1111 '
+          'on Dec 30, 2026 12:56 PM with transaction ID: FT00000TEST. Reason: MB Transfer';
+      final draft = PaymentReceiptOcrParser.parse(raw);
+      expect(draft.amountEtb, '100.00');
+      expect(draft.transactionRef, 'FT00000TEST');
+      // Dec 30, 2026 12:56 PM Addis Ababa = 09:56 UTC.
+      expect(draft.transactionAt, DateTime.utc(2026, 12, 30, 9, 56));
+      expect(draft.payerName, 'TEST PAYER');
+      expect(draft.payerAccountMasked, '****0000');
+      expect(draft.receiverName, 'TEST OWNER');
+      expect(draft.receiverAccountMasked, '****1111');
+    });
+
     test('masks full account numbers instead of keeping raw values', () {
       const raw = '''
 Telebirr

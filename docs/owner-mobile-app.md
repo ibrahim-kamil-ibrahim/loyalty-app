@@ -229,7 +229,7 @@ Errors use the standard WAFA envelope (`code`, `message`, `requestId`).
    (generic greetings like Customer/Cashier are ignored), and the server still
    requires an exact match to a registered business name.
 3b. Scan/SMS reconciliation cross-checks provider, reference, amount and
-   transaction time (15-minute tolerance; `SCAN_TIME_MISMATCH`) as well as
+   party evidence with no time limit between SMS and scan as well as
    receiver, customer and staff-earn conflicts. Date-only SMS (for example
    ZamZam) send `transactionDate` + `transactionTimeUnknown=true`; the server
    compares the Addis calendar date only and holds for owner review with
@@ -341,6 +341,7 @@ queued messages whenever it is resumed.
 | Provider id | Name | Kind | Parser version | Fixture tests |
 | --- | --- | --- | --- | --- |
 | `telebirr` | Telebirr | wallet | `telebirr-1` | ✅ |
+| `ebirr` | EBirr | wallet | `ebirr-2` | ✅ |
 | `cbe` | Commercial Bank of Ethiopia | bank | `cbe-1` | ✅ |
 | `awash` | Awash Bank | bank | `awash-1` | ✅ |
 | `dashen` | Dashen Bank | bank | `dashen-1` | ✅ |
@@ -369,6 +370,59 @@ type, language, or provider updates. Validate samples from authorized test
 devices/providers before enabling a provider for production rewards; the app's
 per-provider enable switch and manual review default exist for this reason.
 
+### EBirr flexible SMS parser (`ebirr-2`)
+
+The EBirr parser exists on both mobile (`domain/ebirr_sms_parser.dart`) and
+backend (`payments/ebirr-sms-parser.ts`). It is layered into normalization,
+classification, per-field extractors, an ordered template registry and
+confidence scoring. Supported classifications are `INCOMING_PAYMENT`,
+`OUTGOING_PAYMENT`, `PAYMENT_REVERSAL`, `PAYMENT_FAILED` and `UNKNOWN`; only
+`INCOMING_PAYMENT` can enter verification/rewards.
+
+Supported template ids:
+- `ebirr-kaafi-ref-confirmed-v1` — baseline `[–EBIRR-KAAFI–] Ref:... Confirmed. ETB5 Received from <name> (<phone>), Date: ...`.
+- `ebirr-credited-account-v1` — credited/deposited to an EBirr account (optionally with receiver name/account).
+- `ebirr-received-from-v1` — "You have received ... from ..." / "Birr received from" wording.
+- `ebirr-generic-incoming-v1` — other explicit incoming credit wording with an amount.
+- `ebirr-outgoing-transfer-v1`, `ebirr-payment-reversal-v1`, `ebirr-payment-failed-v1` — blocked from rewards.
+- `ebirr-unknown-v1` — unknown/ambiguous messages; routed to review only.
+
+Handled variations: upper/lower case, Unicode dashes, whitespace/punctuation,
+`ETB5` / `ETB 5` / `5.00 Birr` / `5,50 Birr` / `1,000.00`, balance/fee amount
+exclusion, phone formats `+2519...`, `09...`, `9...`, `251...` and spaced
+groups, reference labels `Ref`, `Reference`, `Transaction ID`, `Transaction
+No`, `RRN`, and date formats `dd/mm/yy[yy]`, ISO date/time, `Dec 30, 2026`,
+`30 Dec 2026` with optional 12-hour AM/PM, interpreted as Addis Ababa local
+time. Date-only messages never invent a time; invalid dates, missing dates and
+missing amounts are held/rejected to manual review. Missing transaction references are accepted
+only as pending manual review and never auto-rewarded. Missing receiver
+information is never fabricated from sender data.
+
+Verification rules specific to EBirr:
+- Trusted sender alias (`ebirr`, `e-birr`, `kaafi`) is required; the server
+  independently rejects non-incoming classifications with
+  `SMS_NOT_INCOMING_PAYMENT`.
+- Parser template/confidence/classification/currency are stored in payment
+  metadata and returned on payment responses. EBirr confidence below `0.75`
+  is held with `LOW_PARSER_CONFIDENCE`.
+- Receiver name/account must match an active registered receiving account for
+  the business/provider: missing evidence → `RECEIVER_NOT_IDENTIFIED`; mismatch
+  → `RECEIVER_ACCOUNT_MISMATCH` / `RECEIVER_NAME_MISMATCH`; masked account
+  matches are hints only; exact registered account/name evidence is required.
+- Duplicate references and duplicate rewards stay blocked by deterministic
+  idempotency keys/unique constraints.
+- Receipt links are extracted as opaque strings only, never fetched; the
+  existing receipt-host allowlist remains disabled.
+- Unknown/ambiguous SMS is queued server-side (`payment_sms_reviews`, migration
+  `20261230180000_add_payment_sms_reviews`) via
+  `POST /businesses/:id/payments/sms-reviews`; owners can list pending items
+  (`GET .../sms-reviews?status=PENDING`) and mark them `REVIEWED`/`IGNORED`
+  (`PATCH .../sms-reviews/:reviewId`). Queueing never creates a payment or
+  reward and always records an audit entry. The mobile Payment Settings screen
+  exposes the pending queue section.
+- Manual owner verification, customer match/registration for wallet-less
+  customers, and append-only reward processing remain unchanged.
+
 ## 6. Testing
 
 ```bash
@@ -389,6 +443,9 @@ New mobile tests:
   unknown-time flagging, reference extraction, Dashen manual review, `Dear`
   receiver-name extraction, receiver account extraction, `by <name>` sender
   hint and receipt link selection (not the onelink.to URL).
+- `test/ebirr_sms_parser_test.dart` — EBirr baseline and alternate templates,
+  amounts, phones, dates, receiver extraction, missing reference/receiver,
+  outgoing/reversal/failed/unknown/misleading cases and receipt URLs.
 - `test/owner_models_test.dart` — AppUser owned businesses parsing, business
   selection persistence, ETB/Addis formatting, customer/report/payment DTO
   mapping.
@@ -408,6 +465,9 @@ npm run test:e2e -- test/payments.e2e-spec.ts
 ```
 
 New backend tests:
+- `src/payments/ebirr-sms-parser.spec.ts` - 34 EBirr parser cases across
+  templates, classifications, formatting, dates, phones, references, receiver
+  evidence, duplicates/missing fields and malicious/misleading inputs.
 - `src/payments/payment-utils.spec.ts` - provider registry, sender trust,
   exact amount/ref/phone validation, deterministic idempotency keys, receiver
   matching (strong full account/name match, masked hint, mismatch, missing),
@@ -510,6 +570,7 @@ Device checklist for Smart Payment Rewards:
 
 ### Backend — added
 - `backend/src/payments/payment-providers.ts`
+- `backend/src/payments/ebirr-sms-parser.ts`
 - `backend/src/payments/payment-utils.ts`
 - `backend/src/payments/dto/payment.dto.ts`
 - `backend/src/payments/payments.service.ts`
@@ -518,6 +579,7 @@ Device checklist for Smart Payment Rewards:
 - `backend/src/payments/payment-utils.spec.ts`
 - `backend/test/payments.e2e-spec.ts`
 - `backend/prisma/migrations/20261228000000_add_payment_transactions/migration.sql`
+- `backend/prisma/migrations/20261230180000_add_payment_sms_reviews/migration.sql`
 
 ### Backend — changed
 - `backend/prisma/schema.prisma` — payment enums + `PaymentTransaction` model.
@@ -534,7 +596,8 @@ Device checklist for Smart Payment Rewards:
   models.
 - `domain/payment_models.dart` — normalized immutable payment models and
   monitoring settings/status.
-- `domain/payment_providers.dart` — provider registry + parsers.
+- `domain/ebirr_sms_parser.dart` - configurable EBirr template parser.
+- `domain/payment_providers.dart` - provider registry + parsers.
 - `data/owner_api.dart` — typed client for existing owner endpoints + new
   payment endpoints.
 - `data/sms_monitoring_service.dart` — Dart bridge to native `wafa/sms`.

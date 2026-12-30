@@ -17,7 +17,7 @@ export type PaymentProviderDef = {
 
 export const PAYMENT_PROVIDERS: readonly PaymentProviderDef[] = [
   { id: 'telebirr', name: 'Telebirr', kind: 'wallet', senderAliases: ['telebirr', '127'] },
-  { id: 'ebirr', name: 'Ebirr', kind: 'wallet', senderAliases: ['ebirr', 'e-birr'] },
+  { id: 'ebirr', name: 'Ebirr', kind: 'wallet', senderAliases: ['ebirr', 'e-birr', 'kaafi'] },
   { id: 'cbe', name: 'Commercial Bank of Ethiopia', kind: 'bank', senderAliases: ['cbe', 'commercial bank'] },
   { id: 'awash', name: 'Awash Bank', kind: 'bank', senderAliases: ['awash'] },
   { id: 'dashen', name: 'Dashen Bank', kind: 'bank', senderAliases: ['dashen'] },

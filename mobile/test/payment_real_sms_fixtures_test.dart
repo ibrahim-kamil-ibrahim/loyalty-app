@@ -137,6 +137,35 @@ Dashen Bank - Always one step ahead!''',
       expect(p.merchantInfo, isNull);
     });
 
+    test('CBE reference-less credit SMS extracts clean receiver and masked receiver account', () {
+      final receivedAt = DateTime.utc(2026, 12, 30, 9, 56);
+      final result = registry.parse(_sms(
+        'CBE',
+        '''Dear TEST OWNER You have received ETB 100.00 from account 1********0000 (TEST PAYER) to your account 1********1111. Your current balance is ETB 1,000.00. Thanks for Banking with CBE.
+https://mbreciept.cbe.com.et/v2-TESTTOKEN''',
+        receivedAt,
+      ));
+      expect(result.status, PaymentParseStatus.parsed);
+      final p = result.payment!;
+      expectCommon(
+        p,
+        providerId: 'cbe',
+        senderId: 'CBE',
+        amountEtb: '100.00',
+        receivedAt: receivedAt,
+        transactionAt: null,
+      );
+      expect(p.transactionRef, isNull);
+      expect(p.referenceMissing, isTrue);
+      expect(p.eligibleForAutoReward, isFalse);
+      expect(p.customerName, 'TEST PAYER');
+      expect(p.payerAccountMasked, '1********0000');
+      expect(p.receiverName, 'TEST OWNER');
+      expect(p.receiverAccount, '1********1111');
+      expect(p.receiptUrl, 'https://mbreciept.cbe.com.et/v2-TESTTOKEN');
+      expect(p.senderName, isNull);
+    });
+
     test('ZamZam credit SMS uses receipt reference and never treats business as customer', () {
       final receivedAt = DateTime.utc(2026, 12, 28, 8, 0);
       final result = registry.parse(_sms(

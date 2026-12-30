@@ -117,7 +117,7 @@ class SmsReceiver : BroadcastReceiver() {
             "verification\\s*code|redemption\\s*code"
         )
         private val OTP_CODE_REGEX = Regex("\\b(\\d{6})\\b")
-        private val CURRENCY_HINT_REGEX = Regex("\\b(etb|birr)\\b|ብር")
+        private val CURRENCY_HINT_REGEX = Regex("\\b(etb|birr)\\b|\\betb\\s*[0-9]|ብር")
         private val CREDIT_HINT_REGEX = Regex(
             "\\b(credited|received|deposited|deposit|transferred to you|sent you|added to your account)\\b"
         )
@@ -127,7 +127,7 @@ class SmsReceiver : BroadcastReceiver() {
         private val KNOWN_SENDERS = listOf(
             "cbe", "awash", "dashen", "abyssinia", "boa", "wegagen", "zemen",
             "hibret", "united bank", "bunna", "berhan", "coop", "oromia",
-            "enat", "ahadu", "telebirr", "ebirr", "e-birr", "coopay", "siinqee",
+            "enat", "ahadu", "telebirr", "ebirr", "e-birr", "kaafi", "coopay", "siinqee",
             "cbo", "zamzam", "zam zam", "127"
         )
     }

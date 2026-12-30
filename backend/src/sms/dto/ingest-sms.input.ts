@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsOptional, IsNumber, Min, IsUppercase, IsUUID } from 'class-validator';
+import {
+  IsString,
+  IsOptional,
+  IsNumber,
+  Min,
+  MinLength,
+  MaxLength,
+  IsUppercase,
+  IsUUID,
+} from 'class-validator';
 
 /**
  * POST /sms/ingest
@@ -54,4 +63,14 @@ export class IngestSmsInput {
   @IsUppercase()
   @IsString()
   txId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Registered owner-app device id (required for automatic EBirr verification).',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  deviceId?: string;
 }

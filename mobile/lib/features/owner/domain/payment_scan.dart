@@ -298,6 +298,17 @@ abstract final class PaymentReceiptOcrParser {
   static String? _cleanName(String raw) {
     var value = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
     value = value.replaceAll(RegExp(r'[\|]+'), ' ');
+    // Inline receipts append the currency/account marker to the party name,
+    // e.g. "TEST PAYER ETB-0000 for TEST OWNER ETB-1111".
+    value = value.replaceAll(
+      RegExp(r'\s+(?:ETB|BIRR|CBE|NBE)[-\s]?[0-9*Xx]{2,}\b.*$', caseSensitive: false),
+      '',
+    ).trim();
+    value = value.replaceAll(
+      RegExp(r'\s+(?:for|on|at|with|reason|transaction)\b.*$', caseSensitive: false),
+      '',
+    ).trim();
+    value = value.replaceAll(RegExp(r'\s+(?:ETB|BIRR)\s*$', caseSensitive: false), '').trim();
     value = value.replaceAll(RegExp(r'[0-9+()*]{4,}.*$'), '').trim();
     value = value.replaceAll(RegExp(r'[.,;:!?\-]+$'), '').trim();
     if (value.length < 2 || value.length > 80) return null;
@@ -319,9 +330,46 @@ abstract final class PaymentReceiptOcrParser {
       'transaction',
       'details',
       'receipt',
+      'payment',
     };
     if (stop.contains(value.toLowerCase())) return null;
     return value;
+  }
+
+  /// Extracts an inline party clause such as
+  /// `from TEST PAYER ETB-0000 for TEST OWNER ETB-1111 on ...`.
+  static ({String? name, String? accountMasked}) _extractInlineParty(
+    String text,
+    String keyword,
+  ) {
+    final start = RegExp('\\b$keyword\\s+', caseSensitive: false).firstMatch(text);
+    if (start == null) return (name: null, accountMasked: null);
+    var segment = text.substring(start.end);
+    final end = RegExp(
+      r'\s+(?:for|to|on|at|with|reason|transaction|ref(?:erence)?|id|via)\b|[.;\n]',
+      caseSensitive: false,
+    ).firstMatch(segment);
+    if (end != null) segment = segment.substring(0, end.start);
+    segment = segment.trim();
+    if (segment.isEmpty) return (name: null, accountMasked: null);
+
+    String? accountMasked;
+    var nameRaw = segment;
+    final accountMatch = RegExp(
+      r'^(.*?)(?:\s+(?:account(?:\s+no\.?|\s+number)?|acct|a/c))?\s+(?:(?:ETB|CBE|NBE)[-\s]?)?([0-9*Xx][0-9*Xx-]{3,39})\s*$',
+      caseSensitive: false,
+    ).firstMatch(segment);
+    if (accountMatch != null) {
+      final candidateName = accountMatch.group(1)!.trim();
+      final masked = _maskAccount(accountMatch.group(2)!);
+      if (masked != null &&
+          candidateName.isNotEmpty &&
+          RegExp(r'[A-Za-z]').hasMatch(candidateName)) {
+        nameRaw = candidateName;
+        accountMasked = masked;
+      }
+    }
+    return (name: _cleanName(nameRaw), accountMasked: accountMasked);
   }
 
   static String? _lineValue(String text, RegExp label) {
@@ -347,6 +395,8 @@ abstract final class PaymentReceiptOcrParser {
       final cleaned = _cleanName(value);
       if (cleaned != null) return cleaned;
     }
+    final inline = _extractInlineParty(text, 'from').name;
+    if (inline != null) return inline;
     return _cleanNameOrNull(BasePaymentParser.extractName(text));
   }
 
@@ -363,10 +413,16 @@ abstract final class PaymentReceiptOcrParser {
         caseSensitive: false,
       ),
     );
-    if (value == null) return null;
-    // A receiver line may contain "Name - account 1234"; keep just the name.
-    final cleaned = _cleanName(value.split(RegExp(r'\s[-|]\s')).first);
-    return cleaned;
+    if (value != null) {
+      // A receiver line may contain "Name - account 1234"; keep just the name.
+      final cleaned = _cleanName(value.split(RegExp(r'\s[-|]\s')).first);
+      if (cleaned != null) return cleaned;
+    }
+    final forParty = _extractInlineParty(text, 'for');
+    if (forParty.name != null) return forParty.name;
+    final toParty = _extractInlineParty(text, 'to');
+    if (toParty.name != null) return toParty.name;
+    return _cleanNameOrNull(BasePaymentParser.extractReceiverName(text));
   }
 
   static String? _maskAccount(String token) {
@@ -390,6 +446,8 @@ abstract final class PaymentReceiptOcrParser {
       final masked = _maskAccount(labelled);
       if (masked != null) return masked;
     }
+    final inline = _extractInlineParty(text, 'from').accountMasked;
+    if (inline != null) return inline;
     final fromMasked = BasePaymentParser.extractPayerAccountMasked(text);
     return fromMasked == null ? null : _maskAccount(fromMasked);
   }
@@ -429,6 +487,10 @@ abstract final class PaymentReceiptOcrParser {
         if (line.isEmpty || line.toLowerCase().contains('phone')) break;
       }
     }
+    final forParty = _extractInlineParty(text, 'for');
+    if (forParty.accountMasked != null) return forParty.accountMasked;
+    final toParty = _extractInlineParty(text, 'to');
+    if (toParty.accountMasked != null) return toParty.accountMasked;
     return null;
   }
 

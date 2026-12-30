@@ -99,6 +99,16 @@ earning, redemption, dashboards, campaigns, and fraud tooling.
    - API errors return stable machine-readable codes; clients localize messages.
    - Existing translations are **drafts** and need native-speaker review before launch.
 
+> **Owner income/expense manager (separate from coins):** OWNER-only PERSONAL
+> (one per owner) and BUSINESS (one per business) accounts live in
+> `income_expense_accounts` / `income_expense_entries` /
+> `income_expense_entry_history`. They never write `transactions` or
+> `coin_wallets`. Entries are manual only, use `numeric(12,2)` positive ETB and
+> Addis calendar dates; corrections/deletions are appended to the private
+> history table and never exposed in admin audit views. USER/STAFF/CLIENT/
+> SUPER_ADMIN are rejected on the server. Personal data is removed on account
+> deletion; business data follows the business.
+
 ---
 
 ## 3. Roles

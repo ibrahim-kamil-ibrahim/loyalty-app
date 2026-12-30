@@ -38,6 +38,7 @@ import '../../features/owner/presentation/owner_settings_screen.dart';
 import '../../features/owner/presentation/owner_shell.dart';
 import '../../features/owner/presentation/owner_staff_screen.dart';
 import '../../features/owner/presentation/owner_subscription_screen.dart';
+import '../../features/owner/presentation/owner_income_expense_screen.dart';
 import '../../features/owner/presentation/owner_transactions_screen.dart';
 import '../../features/owner/presentation/payment_scan_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
@@ -323,6 +324,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/owner/transactions',
         builder: (context, state) => const OwnerTransactionsScreen(),
+      ),
+      GoRoute(
+        path: '/owner/income-expense',
+        builder: (context, state) => const OwnerIncomeExpenseScreen(),
       ),
       GoRoute(
         path: '/owner/business-profile',

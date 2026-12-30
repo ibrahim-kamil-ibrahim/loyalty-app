@@ -19,6 +19,7 @@ import { TenantGuard } from './common/guards/tenant.guard.js';
 import { CustomersModule } from './customers/customers.module.js';
 import { FraudFlagsModule } from './fraud-flags/fraud-flags.module.js';
 import { HealthModule } from './health/health.module.js';
+import { IncomeExpenseModule } from './income-expense/income-expense.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { PrivacyModule } from './privacy/privacy.module.js';
@@ -63,6 +64,7 @@ import { TransactionsModule } from './transactions/transactions.module.js';
     ClientModule,
     PrivacyModule,
     PaymentsModule,
+    IncomeExpenseModule,
     HealthModule,
     TranslationsModule,
   ],

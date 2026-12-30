@@ -538,6 +538,7 @@ The owner portal lives at `/{locale}/owner`:
 | `/owner/transactions` | filters (type, date range) + CSV export |
 | `/owner/campaigns` | multipliers with presets (double coins, birthday bonus), date range |
 | `/owner/reports` | daily/weekly/monthly report + CSV export |
+| `/owner/income-expense` | owner-only personal/business income & expense manager: accounts, filters, monthly summary, categories, chart, CSV export, private correction/deletion history |
 | `/owner/subscription` | current plan and history |
 
 An owner only ever sees their own businesses: the ids come from `/me`, and the

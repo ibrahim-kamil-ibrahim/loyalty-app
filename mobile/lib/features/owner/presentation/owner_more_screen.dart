@@ -18,6 +18,7 @@ class OwnerMoreScreen extends ConsumerWidget {
       (Icons.campaign_outlined, l10n.ownerCampaignsTitle, '/owner/campaigns'),
       (Icons.credit_card_rounded, l10n.ownerCardsTitle, '/owner/cards'),
       (Icons.receipt_long_outlined, l10n.ownerTransactionsTitle, '/owner/transactions'),
+      (Icons.account_balance_wallet_outlined, l10n.ownerIncomeExpenseTitle, '/owner/income-expense'),
       (Icons.storefront_outlined, l10n.ownerBusinessProfileTitle, '/owner/business-profile'),
       (Icons.workspace_premium_outlined, l10n.ownerSubscriptionTitle, '/owner/subscription'),
       (Icons.auto_awesome_rounded, l10n.ownerPaymentSettings, '/owner/payment-settings'),

@@ -639,3 +639,153 @@ export function listBusinessSubscriptions(businessId: string): Promise<Subscript
     ),
   );
 }
+
+// --- owner income / expense manager ----------------------------------------
+
+export type IncomeExpenseAccount = {
+  id: string;
+  scope: 'PERSONAL' | 'BUSINESS';
+  name: string;
+  businessId: string | null;
+};
+
+export type IncomeExpenseEntry = {
+  id: string;
+  accountId: string;
+  type: 'INCOME' | 'EXPENSE';
+  amountEtb: string;
+  category: string;
+  note: string | null;
+  entryDate: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type IncomeExpenseEntryInput = {
+  accountId: string;
+  type: 'INCOME' | 'EXPENSE';
+  amountEtb: string;
+  category: string;
+  note?: string | null;
+  entryDate: string;
+};
+
+export type IncomeExpenseQuery = {
+  accountId: string;
+  type?: 'INCOME' | 'EXPENSE';
+  category?: string;
+  from?: string;
+  to?: string;
+  month?: string;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+};
+
+export type IncomeExpenseSummary = {
+  accountId: string;
+  month: string;
+  incomeEtb: string;
+  expenseEtb: string;
+  netEtb: string;
+  categories: Array<{
+    type: 'INCOME' | 'EXPENSE';
+    category: string;
+    totalEtb: string;
+    count: number;
+  }>;
+};
+
+export type IncomeExpenseHistory = {
+  id: string;
+  entryId: string;
+  action: 'CREATE' | 'UPDATE' | 'DELETE';
+  snapshot: Record<string, unknown>;
+  changedBy: string;
+  createdAt: string;
+};
+
+function incomeExpenseQueryString(query: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+async function incomeExpenseFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/owner/income-expense${path}`, {
+      ...init,
+      headers: {
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init.headers ?? {}),
+      },
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as T;
+  });
+}
+
+export function listIncomeExpenseAccounts(): Promise<IncomeExpenseAccount[]> {
+  return incomeExpenseFetch<IncomeExpenseAccount[]>('/accounts');
+}
+
+export function listIncomeExpenseEntries(
+  query: IncomeExpenseQuery,
+): Promise<Page<IncomeExpenseEntry>> {
+  return incomeExpenseFetch<Page<IncomeExpenseEntry>>(
+    `/entries${incomeExpenseQueryString(query)}`,
+  );
+}
+
+export function getIncomeExpenseSummary(
+  accountId: string,
+  month: string,
+): Promise<IncomeExpenseSummary> {
+  return incomeExpenseFetch<IncomeExpenseSummary>(
+    `/summary${incomeExpenseQueryString({ accountId, month })}`,
+  );
+}
+
+export function createIncomeExpenseEntry(
+  input: IncomeExpenseEntryInput,
+): Promise<IncomeExpenseEntry> {
+  return incomeExpenseFetch<IncomeExpenseEntry>('/entries', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateIncomeExpenseEntry(
+  entryId: string,
+  input: IncomeExpenseEntryInput,
+): Promise<IncomeExpenseEntry> {
+  return incomeExpenseFetch<IncomeExpenseEntry>(`/entries/${entryId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteIncomeExpenseEntry(entryId: string): Promise<{ deleted: true }> {
+  return incomeExpenseFetch<{ deleted: true }>(`/entries/${entryId}`, { method: 'DELETE' });
+}
+
+export function getIncomeExpenseHistory(entryId: string): Promise<IncomeExpenseHistory[]> {
+  return incomeExpenseFetch<IncomeExpenseHistory[]>(`/entries/${entryId}/history`);
+}
+
+export async function exportIncomeExpenseCsv(query: IncomeExpenseQuery): Promise<string> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/owner/income-expense/entries/export.csv${incomeExpenseQueryString(query)}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return response.text();
+  });
+}

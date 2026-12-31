@@ -36,8 +36,10 @@ import {
 import { PaymentEvidenceService } from './payment-evidence.service.js';
 
 /**
- * Optional customer-side EBirr RECEIVED-SMS screenshot evidence. These routes
- * never create payments and never change payment or reward status.
+ * Optional customer-side EBirr RECEIVED-SMS screenshot evidence.
+ * Owner/Admin-only: CLIENT and STAFF roles are rejected by RolesGuard before
+ * reaching the service. These routes never create payments and never change
+ * payment or reward status.
  */
 @ApiTags('payments')
 @ApiBearerAuth()
@@ -46,7 +48,7 @@ export class PaymentEvidenceController {
   constructor(private readonly evidence: PaymentEvidenceService) {}
 
   @Post(':paymentId/evidence')
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
@@ -79,7 +81,7 @@ export class PaymentEvidenceController {
   }
 
   @Get(':paymentId/evidence')
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @ApiOkResponse({ description: 'Evidence history and aggregate evidence status.' })
   list(
     @Req() request: AuthenticatedRequest,
@@ -90,7 +92,7 @@ export class PaymentEvidenceController {
   }
 
   @Post(':paymentId/evidence/process')
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ description: 'Runs OCR and comparison on the uploaded screenshot.' })
   process(
@@ -103,7 +105,7 @@ export class PaymentEvidenceController {
   }
 
   @Get(':paymentId/evidence/:evidenceId/image')
-  @Roles(Role.OWNER)
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
   @ApiOkResponse({ description: 'Authenticated private screenshot bytes.' })
   async image(
     @Req() request: AuthenticatedRequest,

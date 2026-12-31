@@ -40,6 +40,7 @@ const PASSWORD = 'EvidencePass1!';
 const OWNER1_EMAIL = 'evidence-owner1@e2e.et';
 const OWNER2_EMAIL = 'evidence-owner2@e2e.et';
 const ADMIN_EMAIL = 'evidence-admin@e2e.et';
+const CLIENT_EMAIL = 'evidence-client@e2e.et';
 const CLIENT_PHONE = '+251980030903';
 const DEVICE_ID = 'evidence-device-ebirr-0001';
 const ACCOUNT = '1000123456789';
@@ -64,6 +65,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
   let owner1Token: string;
   let owner2Token: string;
   let adminToken: string;
+  let clientToken: string;
   let clientId: string;
 
   const api = () => request(app.getHttpServer());
@@ -154,7 +156,13 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       data: { phone: '+251911600003', email: ADMIN_EMAIL, passwordHash, role: 'SUPER_ADMIN', fullName: 'Admin' },
     });
     const client = await prisma.user.create({
-      data: { phone: CLIENT_PHONE, email: 'evidence-client@e2e.et', role: 'CLIENT', fullName: 'Ibrahim Kamil Ibrahim' },
+      data: {
+        phone: CLIENT_PHONE,
+        email: CLIENT_EMAIL,
+        passwordHash,
+        role: 'CLIENT',
+        fullName: 'Ibrahim Kamil Ibrahim',
+      },
     });
     clientId = client.id;
     const bizA = await prisma.business.create({
@@ -206,6 +214,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     owner1Token = await login(OWNER1_EMAIL);
     owner2Token = await login(OWNER2_EMAIL);
     adminToken = await login(ADMIN_EMAIL);
+    clientToken = await login(CLIENT_EMAIL);
 
     await api()
       .post(`/api/v1/businesses/${businessA}/payments/devices`)
@@ -245,6 +254,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
     });
     const ledgerBefore = await prisma.transaction.count({ where: { businessId: businessA } });
+    const paymentCountBefore = await prisma.paymentTransaction.count();
 
     const uploaded = await uploadEvidence(paymentId).expect(201);
     expect(uploaded.body.duplicate).toBe(false);
@@ -290,6 +300,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(await prisma.transaction.count({ where: { businessId: businessA } })).toBe(
       ledgerBefore,
     );
+    expect(await prisma.paymentTransaction.count()).toBe(paymentCountBefore);
 
     const image = await api()
       .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/${uploaded.body.evidence.id}/image`)
@@ -494,6 +505,97 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       token: owner2Token,
       businessId: businessB,
     }).expect(404);
+  });
+
+  it('rejects unauthenticated requests with 401 and customer accounts with 403 on all evidence routes', async () => {
+    ocr.result.text = smsFor('803054471412');
+    const created = await createPayment('803054471412').expect(201);
+    const paymentId = created.body.payment.id as string;
+    const ownerUpload = await uploadEvidence(paymentId, { buffer: png(12) }).expect(201);
+    const evidenceId = ownerUpload.body.evidence.id as string;
+
+    // No JWT -> 401.
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .attach('file', png(13), { filename: 'evidence.png', contentType: 'image/png' })
+      .expect(401);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .expect(401);
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/process`)
+      .send({ evidenceId })
+      .expect(401);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/${evidenceId}/image`)
+      .expect(401);
+
+    // Customer JWT -> 403 on upload, list/review, OCR retry/processing, and private image.
+    await uploadEvidence(paymentId, { token: clientToken, buffer: png(14) }).expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .set(as(clientToken))
+      .expect(403);
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/process`)
+      .set(as(clientToken))
+      .send({ evidenceId })
+      .expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/${evidenceId}/image`)
+      .set(as(clientToken))
+      .expect(403);
+    await api()
+      .get(`/api/v1/admin/ebirr-payments/${paymentId}`)
+      .set(as(clientToken))
+      .expect(403);
+    await api()
+      .get(`/api/v1/admin/payment-evidence/${evidenceId}/image`)
+      .set(as(clientToken))
+      .expect(403);
+
+    // Nothing changed: one pending evidence row, verified/rewarded payment unchanged.
+    expect(await prisma.paymentEvidence.count({ where: { paymentId } })).toBe(1);
+    expect((await prisma.paymentEvidence.findUniqueOrThrow({ where: { id: evidenceId } }))
+      .evidenceMatchStatus).toBe('PENDING');
+    expect((await getPayment(paymentId)).body).toMatchObject({
+      status: 'REWARDED',
+      rewardStatus: 'REWARDED',
+      evidenceStatus: 'PENDING',
+    });
+  });
+
+  it('allows super admin to upload, process and review evidence for a business payment', async () => {
+    ocr.result.text = smsFor('803054471413');
+    const created = await createPayment('803054471413').expect(201);
+    const paymentId = created.body.payment.id as string;
+    const uploaded = await uploadEvidence(paymentId, {
+      token: adminToken,
+      buffer: png(15),
+    }).expect(201);
+    const evidenceId = uploaded.body.evidence.id as string;
+    const processed = await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/process`)
+      .set(as(adminToken))
+      .send({ evidenceId })
+      .expect(200);
+    expect(processed.body.evidenceMatchStatus).toBe('MATCHED');
+    expect((await getPayment(paymentId)).body).toMatchObject({
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      rewardStatus: 'REWARDED',
+      evidenceStatus: 'MATCHED',
+    });
+    const detail = await api()
+      .get(`/api/v1/admin/ebirr-payments/${paymentId}`)
+      .set(as(adminToken))
+      .expect(200);
+    expect(detail.body.evidence).toHaveLength(1);
+    expect(detail.body.evidence[0].evidenceMatchStatus).toBe('MATCHED');
+    await api()
+      .get(`/api/v1/admin/payment-evidence/${evidenceId}/image`)
+      .set(as(adminToken))
+      .expect(200);
   });
 
   it('supports admin evidence filter, detail comparison, image access and audit history', async () => {

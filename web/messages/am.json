@@ -492,7 +492,14 @@
         "MISMATCHED": "Mismatched",
         "MANUAL_REVIEW": "Manual Review",
         "OCR_FAILED": "OCR Failed"
-      }
+      },
+      "customerEvidenceNote": "Owner/admin only. Optional customer screenshot; it never changes payment or reward status.",
+      "uploadScreenshot": "Upload Customer SMS Screenshot",
+      "takePhoto": "Take Photo",
+      "uploadProcessing": "Uploading and running OCR...",
+      "uploadFailed": "Evidence upload or OCR failed.",
+      "runOcr": "Run OCR",
+      "retryOcr": "Retry OCR"
     }
   },
   "common": {

@@ -477,6 +477,54 @@ export function getEbirrPaymentDetail(paymentId: string): Promise<EbirrPaymentDe
   });
 }
 
+export function uploadAdminPaymentEvidence(
+  businessId: string,
+  paymentId: string,
+  file: File,
+): Promise<{ evidence: { id: string; evidenceMatchStatus: string }; duplicate: boolean }> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const form = new FormData();
+    form.append('file', file);
+    const response = await fetch(
+      `${API_URL}/api/v1/businesses/${businessId}/payments/${paymentId}/evidence`,
+      {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as {
+      evidence: { id: string; evidenceMatchStatus: string };
+      duplicate: boolean;
+    };
+  });
+}
+
+export function processAdminPaymentEvidence(
+  businessId: string,
+  paymentId: string,
+  evidenceId: string,
+): Promise<{ id: string; evidenceMatchStatus: string }> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(
+      `${API_URL}/api/v1/businesses/${businessId}/payments/${paymentId}/evidence/process`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ evidenceId }),
+      },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as { id: string; evidenceMatchStatus: string };
+  });
+}
+
 export function getAdminEvidenceBlob(imageUrl: string): Promise<Blob> {
   return withReauth(async () => {
     const token = getAccessToken();

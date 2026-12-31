@@ -492,7 +492,14 @@
         "MISMATCHED": "Wal Hin Simne",
         "MANUAL_REVIEW": "Gamaaggama Harkaa",
         "OCR_FAILED": "OCR Hin Milkin"
-      }
+      },
+      "customerEvidenceNote": "Abbaa daldalaa/admin qofa. Suuraa iskiriinii maamilaa filannoo; haala kaffaltii fi badhaasaa hin jijjiiru.",
+      "uploadScreenshot": "Suuraa Iskiriinii SMS Maamilaa Olkaai",
+      "takePhoto": "Suuraa Fudhadhu",
+      "uploadProcessing": "Olkaaa fi OCR hojjechaa jira...",
+      "uploadFailed": "Olkaaun ragaa yookaan OCR hin milkin.",
+      "runOcr": "OCR Hojjedhu",
+      "retryOcr": "OCR Irra Deebii"
     }
   },
   "common": {

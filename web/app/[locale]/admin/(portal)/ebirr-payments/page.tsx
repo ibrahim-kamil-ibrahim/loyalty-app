@@ -7,6 +7,8 @@ import {
   getEbirrPaymentDetail,
   getEbirrSummary,
   listEbirrPayments,
+  processAdminPaymentEvidence,
+  uploadAdminPaymentEvidence,
   type EbirrEvidenceDetail,
   type EbirrEvidenceStatus,
   type EbirrPaymentRow,
@@ -241,7 +243,14 @@ function EbirrPaymentsPage() {
       />
 
       {selectedId ? (
-        <EbirrPaymentDetailDrawer paymentId={selectedId} onClose={() => setSelectedId(null)} />
+        <EbirrPaymentDetailDrawer
+          paymentId={selectedId}
+          onClose={() => setSelectedId(null)}
+          onChanged={() => {
+            summary.reload();
+            paged.reload();
+          }}
+        />
       ) : null}
     </div>
   );
@@ -250,13 +259,58 @@ function EbirrPaymentsPage() {
 function EbirrPaymentDetailDrawer({
   paymentId,
   onClose,
+  onChanged,
 }: {
   paymentId: string;
   onClose: () => void;
+  onChanged: () => void;
 }) {
   const t = useTranslations('admin.ebirrPayments');
   const detail = useApi(() => getEbirrPaymentDetail(paymentId), paymentId);
   const item = detail.data;
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+
+  const uploadAndProcess = async (file: File | undefined) => {
+    if (!file || !item || evidenceBusy) return;
+    setEvidenceBusy(true);
+    setEvidenceError(null);
+    try {
+      const uploaded = await uploadAdminPaymentEvidence(
+        item.payment.businessId,
+        item.payment.id,
+        file,
+      );
+      if (!uploaded.duplicate || uploaded.evidence.evidenceMatchStatus === 'PENDING') {
+        await processAdminPaymentEvidence(
+          item.payment.businessId,
+          item.payment.id,
+          uploaded.evidence.id,
+        );
+      }
+      detail.reload();
+      onChanged();
+    } catch (caught) {
+      setEvidenceError(caught instanceof Error ? caught.message : t('uploadFailed'));
+    } finally {
+      setEvidenceBusy(false);
+    }
+  };
+
+  const retryEvidence = async (evidenceId: string) => {
+    if (!item || evidenceBusy) return;
+    setEvidenceBusy(true);
+    setEvidenceError(null);
+    try {
+      await processAdminPaymentEvidence(item.payment.businessId, item.payment.id, evidenceId);
+      detail.reload();
+      onChanged();
+    } catch (caught) {
+      setEvidenceError(caught instanceof Error ? caught.message : t('uploadFailed'));
+    } finally {
+      setEvidenceBusy(false);
+    }
+  };
 
   return (
     <Drawer
@@ -315,6 +369,44 @@ function EbirrPaymentDetailDrawer({
 
           <section>
             <h3 className="mb-2 text-sm font-semibold">{t('customerEvidence')}</h3>
+            <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs text-sky-800">
+              <p className="font-semibold">{t('customerEvidenceNote')}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <label className="inline-flex cursor-pointer items-center rounded-lg border border-brand/20 bg-white px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">
+                  {t('uploadScreenshot')}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    className="hidden"
+                    disabled={evidenceBusy}
+                    onChange={(event) => {
+                      void uploadAndProcess(event.target.files?.[0]);
+                      event.target.value = '';
+                    }}
+                  />
+                </label>
+                <label className="inline-flex cursor-pointer items-center rounded-lg border border-brand/20 bg-white px-3 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft">
+                  {t('takePhoto')}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    capture="environment"
+                    className="hidden"
+                    disabled={evidenceBusy}
+                    onChange={(event) => {
+                      void uploadAndProcess(event.target.files?.[0]);
+                      event.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {evidenceBusy ? (
+                <p className="mt-2 text-sky-700">{t('uploadProcessing')}</p>
+              ) : null}
+              {evidenceError ? (
+                <p className="mt-2 text-red-700">{evidenceError}</p>
+              ) : null}
+            </div>
             {item.evidence.length === 0 ? (
               <p className="rounded-lg border border-dashed border-brand/15 p-3 text-xs text-foreground/50">
                 {t('noEvidence')}
@@ -322,7 +414,12 @@ function EbirrPaymentDetailDrawer({
             ) : (
               <div className="space-y-4">
                 {item.evidence.map((evidence) => (
-                  <EvidenceCard key={evidence.id} evidence={evidence} />
+                  <EvidenceCard
+                    key={evidence.id}
+                    evidence={evidence}
+                    busy={evidenceBusy}
+                    onRetry={() => void retryEvidence(evidence.id)}
+                  />
                 ))}
               </div>
             )}
@@ -352,15 +449,34 @@ function EbirrPaymentDetailDrawer({
   );
 }
 
-function EvidenceCard({ evidence }: { evidence: EbirrEvidenceDetail }) {
+function EvidenceCard({
+  evidence,
+  busy,
+  onRetry,
+}: {
+  evidence: EbirrEvidenceDetail;
+  busy?: boolean;
+  onRetry?: () => void;
+}) {
   const t = useTranslations('admin.ebirrPayments');
   const extracted = evidence.ocrExtractedData ?? {};
+  const canRunOcr =
+    evidence.evidenceMatchStatus === 'PENDING' ||
+    evidence.evidenceMatchStatus === 'OCR_FAILED' ||
+    evidence.evidenceMatchStatus === 'MANUAL_REVIEW';
   return (
     <div className="rounded-xl border border-brand/10 p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <StatusBadge status={evidence.evidenceMatchStatus} />
         <span className="text-[11px] text-foreground/45">{formatDateTime(evidence.createdAt)}</span>
       </div>
+      {canRunOcr && onRetry ? (
+        <div className="mb-2">
+          <Button variant="secondary" onClick={onRetry} disabled={busy}>
+            {evidence.evidenceMatchStatus === 'PENDING' ? t('runOcr') : t('retryOcr')}
+          </Button>
+        </div>
+      ) : null}
       <EvidenceImage imageUrl={evidence.imageUrl} alt={t('customerEvidence')} />
       <p className="mt-2 text-[11px] text-foreground/50">
         {t('ocrConfidence')}:{' '}

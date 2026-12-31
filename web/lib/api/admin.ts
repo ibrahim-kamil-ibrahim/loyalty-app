@@ -340,6 +340,15 @@ export async function getReportCsv(query: {
 
 // --- EBirr automatic payment monitoring ------------------------------------
 
+export type EbirrEvidenceStatus =
+  | 'NOT_PROVIDED'
+  | 'PENDING'
+  | 'PROCESSING'
+  | 'MATCHED'
+  | 'MISMATCHED'
+  | 'MANUAL_REVIEW'
+  | 'OCR_FAILED';
+
 export type EbirrPaymentSummary = {
   autoVerified: number;
   autoRewarded: number;
@@ -349,6 +358,8 @@ export type EbirrPaymentSummary = {
   failed: number;
   noReward: number;
   rewardFailed: number;
+  evidenceMatched: number;
+  evidenceMismatched: number;
   totalRevenueEtb: string;
   totalCoinsDistributed: number;
 };
@@ -366,6 +377,8 @@ export type EbirrPaymentRow = {
   matchStatus: string;
   rewardStatus: string;
   rewardReason: string | null;
+  evidenceStatus: EbirrEvidenceStatus;
+  evidenceCount: number;
   failureReason: string | null;
   coinsAwarded: number;
   customerName: string | null;
@@ -387,9 +400,99 @@ export function getEbirrSummary(): Promise<EbirrPaymentSummary> {
   });
 }
 
+export type EbirrEvidenceDetail = {
+  id: string;
+  paymentId: string;
+  businessId: string;
+  evidenceMatchStatus: EbirrEvidenceStatus;
+  imageUrl: string;
+  imageMimeType: string;
+  imageSize: number;
+  imageHash: string;
+  ocrExtractedData: Record<string, unknown> | null;
+  ocrConfidence: number | null;
+  mismatchReasons: string[];
+  missingFields: string[];
+  comparisonResults: Array<{
+    field: string;
+    expected: string | null;
+    actual: string | null;
+    matched: boolean | null;
+    reason: string | null;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EbirrPaymentDetail = {
+  payment: {
+    id: string;
+    businessId: string;
+    businessName: string;
+    transactionRef: string | null;
+    amountEtb: string;
+    transactionAt: string;
+    receivedAt: string;
+    createdAt: string;
+    status: string;
+    verificationStatus: string;
+    matchStatus: string;
+    rewardStatus: string;
+    rewardReason: string | null;
+    evidenceStatus: EbirrEvidenceStatus;
+    coinsAwarded: number;
+    failureReason: string | null;
+    ownerSms: {
+      senderId: string;
+      customerPhone: string | null;
+      customerName: string | null;
+      receiverName: string | null;
+      receiverAccountMasked: string | null;
+      classification: string | null;
+      parserTemplate: string | null;
+      parserConfidence: number | null;
+      source: string;
+    };
+  };
+  evidence: EbirrEvidenceDetail[];
+  auditHistory: Array<{
+    id: string;
+    actorId: string | null;
+    action: string;
+    entity: string;
+    entityId: string | null;
+    metadata: Record<string, unknown>;
+    createdAt: string;
+  }>;
+};
+
+export function getEbirrPaymentDetail(paymentId: string): Promise<EbirrPaymentDetail> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/ebirr-payments/${paymentId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as EbirrPaymentDetail;
+  });
+}
+
+export function getAdminEvidenceBlob(imageUrl: string): Promise<Blob> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(
+      imageUrl.startsWith('http') ? imageUrl : `${API_URL}${imageUrl}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!response.ok) throw await errorFromResponse(response);
+    return response.blob();
+  });
+}
+
 export function listEbirrPayments(query: {
   tab?: string;
   status?: string;
+  evidenceStatus?: string;
   search?: string;
   cursor?: string;
   limit?: number;

@@ -458,7 +458,41 @@
       },
       "reward": "Badhaasa",
       "noReward": "Badhaasa hin jiru",
-      "rewardFailed": "Badhaasni hin milkin"
+      "rewardFailed": "Badhaasni hin milkin",
+      "evidence": "Ragaa",
+      "evidenceFilter": "Filannoo ragaa",
+      "evidenceMatched": "Ragaan wal simate",
+      "evidenceMismatched": "Ragaan wal hin simne",
+      "paymentDetail": "Balina kaffaltii",
+      "loading": "Feaa jira...",
+      "payment": "Kaffaltii",
+      "verification": "Mirkaneessa",
+      "primaryPaymentEvidence": "Ragaa kaffaltii jalqabaa",
+      "ownerSms": "SMS abbaa daldalaa",
+      "sender": "Ergaa",
+      "receiver": "Fudhataa",
+      "notProvided": "Hin kennamne",
+      "matchStatus": "Walsimsa maamilaa",
+      "customerEvidence": "Ragaa SMS fudhataa maamilaa",
+      "noEvidence": "Suuraan iskiriinii maamilaa hin olkaamne.",
+      "auditHistory": "Seenaa oditii",
+      "ocrConfidence": "Amanamummaa OCR",
+      "ocrExtracted": "Odeeffannoo OCR irraa bahe",
+      "field": "Dirree",
+      "screenshot": "Suuraa iskiriinii",
+      "result": "Bu'aa",
+      "match": "Walsimeera",
+      "mismatch": "Wal hin simne",
+      "imageLoadFailed": "Suuraa ragaa fidachuu hin dandeenye.",
+      "evidenceFilters": {
+        "ALL": "Ragaa Hunda",
+        "NOT_PROVIDED": "Hin Kennamne",
+        "PENDING": "Eegaa Jira",
+        "MATCHED": "Wal Simateera",
+        "MISMATCHED": "Wal Hin Simne",
+        "MANUAL_REVIEW": "Gamaaggama Harkaa",
+        "OCR_FAILED": "OCR Hin Milkin"
+      }
     }
   },
   "common": {
@@ -536,7 +570,11 @@
       "NOT_PROCESSED": "Hin hojjetamne",
       "PROCESSING": "Hojjetamaa jira",
       "NO_REWARD": "Badhaasa hin jiru",
-      "REWARD_FAILED": "Badhaasni hin milkin"
+      "REWARD_FAILED": "Badhaasni hin milkin",
+      "NOT_PROVIDED": "Hin kennamne",
+      "MISMATCHED": "Wal hin simne",
+      "MANUAL_REVIEW": "Gamaaggama harkaa",
+      "OCR_FAILED": "OCR hin milkin"
     },
     "optional": "Filannoo",
     "categories": {

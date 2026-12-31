@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,12 +12,33 @@ import 'package:loyalty/features/owner/presentation/owner_payment_detail_screen.
 import 'package:loyalty/l10n/generated/app_localizations.dart';
 
 class _FakeOwnerApi extends OwnerApi {
-  _FakeOwnerApi(this.item) : super(Dio());
+  _FakeOwnerApi(this.item, {this.evidence}) : super(Dio());
 
   final PaymentItem item;
+  final PaymentEvidenceSummary? evidence;
 
   @override
   Future<PaymentItem> payment(String businessId, String paymentId) async => item;
+
+  @override
+  Future<PaymentEvidenceSummary> paymentEvidence(String businessId, String paymentId) async =>
+      evidence ??
+      PaymentEvidenceSummary(
+        paymentId: paymentId,
+        evidenceStatus: 'NOT_PROVIDED',
+        items: const [],
+      );
+
+  @override
+  Future<Uint8List> paymentEvidenceImage(
+    String businessId,
+    String paymentId,
+    String evidenceId,
+  ) async {
+    return base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAumA+X4AAAAASUVORK5CYII=',
+    );
+  }
 }
 
 PaymentItem _payment({
@@ -46,12 +70,16 @@ PaymentItem _payment({
       'updatedAt': '2026-12-30T17:45:27.000Z',
     });
 
-Future<void> _pump(WidgetTester tester, PaymentItem item) async {
+Future<void> _pump(
+  WidgetTester tester,
+  PaymentItem item, {
+  PaymentEvidenceSummary? evidence,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         activeOwnerBusinessIdProvider.overrideWithValue('biz-1'),
-        ownerApiProvider.overrideWithValue(_FakeOwnerApi(item)),
+        ownerApiProvider.overrideWithValue(_FakeOwnerApi(item, evidence: evidence)),
       ],
       child: MaterialApp(
         locale: const Locale('en'),
@@ -104,5 +132,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Retry safe processing'), findsOneWidget);
     expect(find.text('Failed'), findsNothing);
+  });
+
+  testWidgets('shows optional customer evidence status separately from payment status',
+      (tester) async {
+    final evidence = PaymentEvidenceSummary.fromJson({
+      'paymentId': 'p1',
+      'evidenceStatus': 'MISMATCHED',
+      'data': [
+        {
+          'id': 'ev-1',
+          'paymentId': 'p1',
+          'businessId': 'biz-1',
+          'evidenceMatchStatus': 'MISMATCHED',
+          'imageUrl': '/api/v1/businesses/biz-1/payments/p1/evidence/ev-1/image',
+          'imageMimeType': 'image/png',
+          'imageSize': 68,
+          'ocrExtractedData': {
+            'transactionRef': '803055696585',
+            'amountEtb': '7.00',
+            'senderPhone': '+251980030903',
+            'receiverName': 'KAAFI',
+            'direction': 'RECEIVED',
+            'transactionStatus': 'CONFIRMED',
+          },
+          'ocrConfidence': 0.93,
+          'mismatchReasons': ['TRANSACTION_REFERENCE_MISMATCH', 'AMOUNT_MISMATCH'],
+          'missingFields': [],
+          'comparisonResults': [
+            {
+              'field': 'transactionRef',
+              'expected': '803055696584',
+              'actual': '803055696585',
+              'matched': false,
+              'reason': 'TRANSACTION_REFERENCE_MISMATCH',
+            },
+          ],
+          'createdAt': '2026-12-30T18:00:00.000Z',
+          'updatedAt': '2026-12-30T18:00:01.000Z',
+        },
+      ],
+    });
+
+    await _pump(
+      tester,
+      _payment(rewardStatus: 'NO_REWARD', rewardReason: 'AMOUNT_TOO_SMALL'),
+      evidence: evidence,
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Optional - Customer screenshot is not required for automatic payment verification.'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      find.text('Optional - Customer screenshot is not required for automatic payment verification.'),
+      findsOneWidget,
+    );
+    expect(find.text('Evidence status: Mismatched'), findsOneWidget);
+    expect(find.text('• Transaction reference differs from the owner SMS.'), findsOneWidget);
+    expect(find.text('• Amount differs from the owner SMS.'), findsOneWidget);
+    expect(find.text('Retry OCR'), findsNothing);
+    expect(find.text('Upload Customer SMS Screenshot'), findsOneWidget);
+    expect(find.text('Take Photo'), findsOneWidget);
+    expect(find.text('Review Evidence'), findsOneWidget);
   });
 }

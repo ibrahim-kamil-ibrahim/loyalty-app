@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -281,6 +282,26 @@ final ownerPaymentDetailProvider =
     ref.watch(ownerPaymentsRefreshProvider);
     ref.watch(ownerRefreshProvider);
     return ref.read(ownerApiProvider).payment(args.businessId, args.paymentId);
+  },
+);
+
+final ownerPaymentEvidenceProvider = FutureProvider.autoDispose
+    .family<PaymentEvidenceSummary, ({String businessId, String paymentId})>(
+  (ref, args) async {
+    ref.watch(ownerPaymentsRefreshProvider);
+    ref.watch(ownerRefreshProvider);
+    return ref.read(ownerApiProvider).paymentEvidence(args.businessId, args.paymentId);
+  },
+);
+
+final ownerPaymentEvidenceImageProvider = FutureProvider.autoDispose
+    .family<Uint8List, ({String businessId, String paymentId, String evidenceId})>(
+  (ref, args) async {
+    return ref.read(ownerApiProvider).paymentEvidenceImage(
+          args.businessId,
+          args.paymentId,
+          args.evidenceId,
+        );
   },
 );
 

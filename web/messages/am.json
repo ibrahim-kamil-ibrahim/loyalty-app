@@ -458,7 +458,41 @@
       },
       "reward": "????",
       "noReward": "???? ???",
-      "rewardFailed": "???? ??????"
+      "rewardFailed": "???? ??????",
+      "evidence": "Evidence",
+      "evidenceFilter": "Evidence filter",
+      "evidenceMatched": "Evidence matched",
+      "evidenceMismatched": "Evidence mismatched",
+      "paymentDetail": "Payment detail",
+      "loading": "Loading...",
+      "payment": "Payment",
+      "verification": "Verification",
+      "primaryPaymentEvidence": "Primary payment evidence",
+      "ownerSms": "Owner SMS",
+      "sender": "Sender",
+      "receiver": "Receiver",
+      "notProvided": "Not provided",
+      "matchStatus": "Customer match",
+      "customerEvidence": "Customer receiver SMS evidence",
+      "noEvidence": "No customer screenshot uploaded.",
+      "auditHistory": "Audit history",
+      "ocrConfidence": "OCR confidence",
+      "ocrExtracted": "OCR extracted information",
+      "field": "Field",
+      "screenshot": "Screenshot",
+      "result": "Result",
+      "match": "Match",
+      "mismatch": "Mismatch",
+      "imageLoadFailed": "Could not load evidence image.",
+      "evidenceFilters": {
+        "ALL": "All Evidence",
+        "NOT_PROVIDED": "Not Provided",
+        "PENDING": "Pending",
+        "MATCHED": "Matched",
+        "MISMATCHED": "Mismatched",
+        "MANUAL_REVIEW": "Manual Review",
+        "OCR_FAILED": "OCR Failed"
+      }
     }
   },
   "common": {
@@ -536,7 +570,11 @@
       "NOT_PROCESSED": "??????",
       "PROCESSING": "???? ??",
       "NO_REWARD": "???? ???",
-      "REWARD_FAILED": "???? ??????"
+      "REWARD_FAILED": "???? ??????",
+      "NOT_PROVIDED": "Not provided",
+      "MISMATCHED": "Mismatched",
+      "MANUAL_REVIEW": "Manual review",
+      "OCR_FAILED": "OCR failed"
     },
     "optional": "አማራጭ",
     "categories": {

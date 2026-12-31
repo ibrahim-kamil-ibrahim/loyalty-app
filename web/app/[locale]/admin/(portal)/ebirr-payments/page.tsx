@@ -1,16 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
+  getAdminEvidenceBlob,
+  getEbirrPaymentDetail,
   getEbirrSummary,
   listEbirrPayments,
+  type EbirrEvidenceDetail,
+  type EbirrEvidenceStatus,
   type EbirrPaymentRow,
 } from '@/lib/api/admin';
 import { useApi, usePaged } from '@/lib/hooks/use-api';
 import { formatDateTime, formatNumber } from '@/lib/utils';
-import { StatusBadge } from '@/components/admin/badge';
+import { Badge, StatusBadge } from '@/components/admin/badge';
 import { DataTable, type Column } from '@/components/admin/data-table';
+import { DetailRow, Drawer, JsonBlock } from '@/components/admin/drawer';
 import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { StatCard } from '@/components/admin/stat-card';
@@ -30,6 +35,16 @@ const TABS = [
   'REVERSED',
 ];
 
+const EVIDENCE_FILTERS: Array<'' | EbirrEvidenceStatus> = [
+  '',
+  'NOT_PROVIDED',
+  'PENDING',
+  'MATCHED',
+  'MISMATCHED',
+  'MANUAL_REVIEW',
+  'OCR_FAILED',
+];
+
 export default function Page() {
   return (
     <RequireAuth>
@@ -42,12 +57,21 @@ function EbirrPaymentsPage() {
   const t = useTranslations('admin.ebirrPayments');
   const summary = useApi(() => getEbirrSummary(), 'ebirr-summary');
   const [tab, setTab] = useState('');
+  const [evidenceFilter, setEvidenceFilter] = useState<'' | EbirrEvidenceStatus>('');
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const paged = usePaged(
-    (cursor) => listEbirrPayments({ tab: tab || undefined, search: search || undefined, cursor, limit: 10 }),
-    `${tab}|${search}`,
+    (cursor) =>
+      listEbirrPayments({
+        tab: tab || undefined,
+        evidenceStatus: evidenceFilter || undefined,
+        search: search || undefined,
+        cursor,
+        limit: 10,
+      }),
+    `${tab}|${evidenceFilter}|${search}`,
   );
 
   const columns: Column<EbirrPaymentRow>[] = [
@@ -96,6 +120,11 @@ function EbirrPaymentsPage() {
       render: (row) => <StatusBadge status={row.rewardStatus} />,
     },
     {
+      key: 'evidence',
+      header: t('evidence'),
+      render: (row) => <StatusBadge status={row.evidenceStatus} />,
+    },
+    {
       key: 'reason',
       header: t('reason'),
       render: (row) => (
@@ -136,6 +165,8 @@ function EbirrPaymentsPage() {
         <StatCard label={t('failed')} value={data?.failed ?? 0} tone="rose" />
         <StatCard label={t('noReward')} value={data?.noReward ?? 0} tone="accent" />
         <StatCard label={t('rewardFailed')} value={data?.rewardFailed ?? 0} tone="rose" />
+        <StatCard label={t('evidenceMatched')} value={data?.evidenceMatched ?? 0} tone="sky" />
+        <StatCard label={t('evidenceMismatched')} value={data?.evidenceMismatched ?? 0} tone="rose" />
         <StatCard
           label={t('revenue')}
           value={`ETB ${formatNumber(Number(data?.totalRevenueEtb ?? 0))}`}
@@ -153,6 +184,19 @@ function EbirrPaymentsPage() {
             {TABS.map((value) => (
               <option key={value || 'all'} value={value}>
                 {value ? t(`tabs.${value}`) : t('tabs.ALL')}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={t('evidenceFilter')} htmlFor="ebirr-evidence" className="w-56">
+          <Select
+            id="ebirr-evidence"
+            value={evidenceFilter}
+            onChange={(event) => setEvidenceFilter(event.target.value as '' | EbirrEvidenceStatus)}
+          >
+            {EVIDENCE_FILTERS.map((value) => (
+              <option key={value || 'all-evidence'} value={value}>
+                {value ? t(`evidenceFilters.${value}`) : t('evidenceFilters.ALL')}
               </option>
             ))}
           </Select>
@@ -184,6 +228,7 @@ function EbirrPaymentsPage() {
         loading={paged.loading}
         error={paged.error}
         onRetry={paged.reload}
+        onRowClick={(row) => setSelectedId(row.id)}
         emptyMessage={t('empty')}
       />
       <PaginationBar
@@ -194,6 +239,224 @@ function EbirrPaymentsPage() {
         onNext={paged.next}
         count={paged.data?.data.length}
       />
+
+      {selectedId ? (
+        <EbirrPaymentDetailDrawer paymentId={selectedId} onClose={() => setSelectedId(null)} />
+      ) : null}
     </div>
   );
+}
+
+function EbirrPaymentDetailDrawer({
+  paymentId,
+  onClose,
+}: {
+  paymentId: string;
+  onClose: () => void;
+}) {
+  const t = useTranslations('admin.ebirrPayments');
+  const detail = useApi(() => getEbirrPaymentDetail(paymentId), paymentId);
+  const item = detail.data;
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      title={item?.payment.transactionRef ?? t('paymentDetail')}
+      subtitle={item?.payment.businessName}
+    >
+      {detail.loading ? <p className="text-sm text-foreground/50">{t('loading')}</p> : null}
+      {detail.error ? <Alert tone="error">{detail.error}</Alert> : null}
+      {item ? (
+        <div className="space-y-5">
+          <div className="flex flex-wrap gap-2">
+            <Badge tone="success">
+              {t('payment')}: {item.payment.status === 'REWARDED' ? 'VERIFIED' : item.payment.status}
+            </Badge>
+            <Badge tone="info">
+              {t('verification')}: {item.payment.verificationStatus}
+            </Badge>
+            <StatusBadge status={item.payment.rewardStatus} />
+            <StatusBadge status={item.payment.evidenceStatus} />
+          </div>
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">{t('primaryPaymentEvidence')}</h3>
+            <dl>
+              <DetailRow label={t('ownerSms')}>
+                {item.payment.ownerSms.senderId} · {item.payment.ownerSms.source}
+              </DetailRow>
+              <DetailRow label={t('reference')}>
+                <span className="font-mono text-xs">{item.payment.transactionRef ?? '—'}</span>
+              </DetailRow>
+              <DetailRow label={t('amount')}>ETB {formatNumber(Number(item.payment.amountEtb))}</DetailRow>
+              <DetailRow label={t('sender')}>
+                {item.payment.ownerSms.customerName ?? '—'}
+                {item.payment.ownerSms.customerPhone
+                  ? ` · ${item.payment.ownerSms.customerPhone}`
+                  : ''}
+              </DetailRow>
+              <DetailRow label={t('receiver')}>
+                {item.payment.ownerSms.receiverName ?? t('notProvided')}
+                {item.payment.ownerSms.receiverAccountMasked
+                  ? ` · ${item.payment.ownerSms.receiverAccountMasked}`
+                  : ''}
+              </DetailRow>
+              <DetailRow label={t('matchStatus')}>{item.payment.matchStatus}</DetailRow>
+              <DetailRow label={t('date')}>{formatDateTime(item.payment.transactionAt)}</DetailRow>
+              <DetailRow label={t('reason')}>
+                {item.payment.rewardReason ??
+                  item.payment.failureReason ??
+                  item.payment.ownerSms.parserTemplate ??
+                  '—'}
+              </DetailRow>
+            </dl>
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">{t('customerEvidence')}</h3>
+            {item.evidence.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-brand/15 p-3 text-xs text-foreground/50">
+                {t('noEvidence')}
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {item.evidence.map((evidence) => (
+                  <EvidenceCard key={evidence.id} evidence={evidence} />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">{t('auditHistory')}</h3>
+            <div className="space-y-2">
+              {item.auditHistory.map((entry) => (
+                <div key={entry.id} className="rounded-lg border border-brand/10 p-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{entry.action}</span>
+                    <span className="text-foreground/45">{formatDateTime(entry.createdAt)}</span>
+                  </div>
+                  {Object.keys(entry.metadata ?? {}).length > 0 ? (
+                    <div className="mt-1 text-[11px] text-foreground/55">
+                      {JSON.stringify(entry.metadata)}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </Drawer>
+  );
+}
+
+function EvidenceCard({ evidence }: { evidence: EbirrEvidenceDetail }) {
+  const t = useTranslations('admin.ebirrPayments');
+  const extracted = evidence.ocrExtractedData ?? {};
+  return (
+    <div className="rounded-xl border border-brand/10 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <StatusBadge status={evidence.evidenceMatchStatus} />
+        <span className="text-[11px] text-foreground/45">{formatDateTime(evidence.createdAt)}</span>
+      </div>
+      <EvidenceImage imageUrl={evidence.imageUrl} alt={t('customerEvidence')} />
+      <p className="mt-2 text-[11px] text-foreground/50">
+        {t('ocrConfidence')}:{' '}
+        {evidence.ocrConfidence != null ? `${Math.round(evidence.ocrConfidence * 100)}%` : '—'}
+      </p>
+      {evidence.mismatchReasons.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {evidence.mismatchReasons.map((reason) => (
+            <Badge key={reason} tone="danger">
+              {reason}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+      {evidence.missingFields.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {evidence.missingFields.map((reason) => (
+            <Badge key={reason} tone="warning">
+              {reason}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+      <div className="mt-3">
+        <p className="mb-1 text-xs font-semibold">{t('ocrExtracted')}</p>
+        <JsonBlock value={extracted} />
+      </div>
+      {evidence.comparisonResults.length > 0 ? (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-[11px]">
+            <thead className="text-foreground/45">
+              <tr>
+                <th className="py-1 pe-2">{t('field')}</th>
+                <th className="py-1 pe-2">{t('payment')}</th>
+                <th className="py-1 pe-2">{t('screenshot')}</th>
+                <th className="py-1">{t('result')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {evidence.comparisonResults.map((field) => (
+                <tr key={field.field} className="border-t border-brand/5">
+                  <td className="py-1 pe-2 font-medium">{field.field}</td>
+                  <td className="py-1 pe-2 break-all">{field.expected ?? '—'}</td>
+                  <td className="py-1 pe-2 break-all">{field.actual ?? '—'}</td>
+                  <td className="py-1">
+                    {field.matched === true ? (
+                      <span className="text-emerald-700">{t('match')}</span>
+                    ) : field.matched === false ? (
+                      <span className="text-red-700">{field.reason ?? t('mismatch')}</span>
+                    ) : (
+                      <span className="text-amber-700">{t('notProvided')}</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function EvidenceImage({ imageUrl, alt }: { imageUrl: string; alt: string }) {
+  const t = useTranslations('admin.ebirrPayments');
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    setError(null);
+    getAdminEvidenceBlob(imageUrl)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch((caught: unknown) => {
+        if (active) setError(caught instanceof Error ? caught.message : t('imageLoadFailed'));
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [imageUrl, t]);
+
+  if (error) return <Alert tone="error">{error}</Alert>;
+  if (!url) {
+    return (
+      <div className="grid h-32 place-items-center rounded-lg bg-slate-50 text-xs text-foreground/50">
+        {t('loading')}
+      </div>
+    );
+  }
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt={alt} className="max-h-72 w-full rounded-lg object-contain" />;
 }

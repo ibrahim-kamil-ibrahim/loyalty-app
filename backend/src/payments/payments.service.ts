@@ -5392,6 +5392,7 @@ export class PaymentsService {
       matchStatus: row.matchStatus,
       rewardStatus: row.rewardStatus,
       rewardReason: row.rewardReason,
+      evidenceStatus: row.evidenceStatus,
       customerId: row.customerId,
       customerCode: extras?.customerCode ?? null,
       walletBalance: extras?.walletBalance ?? null,

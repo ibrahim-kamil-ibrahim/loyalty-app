@@ -145,12 +145,26 @@ class OwnerBadge extends StatelessWidget {
         'PENDING_CUSTOMER_MATCH' ||
         'UNVERIFIED' ||
         'NO_REWARD' ||
+        'MANUAL_REVIEW' ||
         'DRAFT' ||
         'GENERATED' =>
           AppPalette.warning,
-        'FAILED' || 'REWARD_FAILED' || 'REJECTED' || 'SUSPENDED' || 'DISABLED' || 'CANCELLED' =>
+        'FAILED' ||
+        'REWARD_FAILED' ||
+        'MISMATCHED' ||
+        'OCR_FAILED' ||
+        'REJECTED' ||
+        'SUSPENDED' ||
+        'DISABLED' ||
+        'CANCELLED' =>
           AppPalette.danger,
-        'IGNORED' || 'DUPLICATE' || 'EXPIRED' || 'ENDED' || 'NOT_PROCESSED' || 'PROCESSING' =>
+        'IGNORED' ||
+        'DUPLICATE' ||
+        'EXPIRED' ||
+        'ENDED' ||
+        'NOT_PROCESSED' ||
+        'NOT_PROVIDED' ||
+        'PROCESSING' =>
           AppPalette.info,
         _ => AppPalette.primary,
       };

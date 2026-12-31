@@ -79,6 +79,60 @@ String rewardStatusLabel(AppLocalizations l10n, String status) =>
       _ => status,
     };
 
+String evidenceStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status.toUpperCase()) {
+      'NOT_PROVIDED' => l10n.ownerEvidenceNotProvided,
+      'PENDING' => l10n.ownerEvidencePending,
+      'PROCESSING' => l10n.ownerEvidenceProcessingStatus,
+      'MATCHED' => l10n.ownerEvidenceMatched,
+      'MISMATCHED' => l10n.ownerEvidenceMismatched,
+      'MANUAL_REVIEW' => l10n.ownerEvidenceManualReview,
+      'OCR_FAILED' => l10n.ownerEvidenceOcrFailed,
+      _ => status,
+    };
+
+String evidenceReasonLabel(AppLocalizations l10n, String code) =>
+    switch (code.toUpperCase()) {
+      'OCR_FAILED' || 'OCR_ENGINE_FAILED' || 'OCR_EMPTY_TEXT' || 'OCR_ENGINE_UNAVAILABLE' =>
+        l10n.evidenceReasonOcrFailed,
+      'LOW_OCR_CONFIDENCE' => l10n.evidenceReasonLowConfidence,
+      'TRANSACTION_REFERENCE_MISMATCH' => l10n.evidenceReasonReferenceMismatch,
+      'TRANSACTION_REFERENCE_MISSING' ||
+      'PAYMENT_TRANSACTION_REFERENCE_MISSING' =>
+        l10n.evidenceReasonReferenceMissing,
+      'AMOUNT_MISMATCH' => l10n.evidenceReasonAmountMismatch,
+      'AMOUNT_MISSING' => l10n.evidenceReasonAmountMissing,
+      'SENDER_PHONE_MISMATCH' => l10n.evidenceReasonSenderPhoneMismatch,
+      'SENDER_NAME_MISMATCH' => l10n.evidenceReasonSenderNameMismatch,
+      'RECEIVER_ACCOUNT_MISMATCH' ||
+      'RECEIVER_NAME_MISMATCH' ||
+      'RECEIVER_MISMATCH' =>
+        l10n.evidenceReasonReceiverMismatch,
+      'DIRECTION_NOT_RECEIVED' => l10n.evidenceReasonDirection,
+      'TRANSACTION_STATUS_NOT_CONFIRMED' => l10n.evidenceReasonStatus,
+      'TRANSACTION_DATE_MISMATCH' => l10n.evidenceReasonDateMismatch,
+      'RECEIVER_EVIDENCE' ||
+      'RECEIVER_EVIDENCE_MISSING' =>
+        l10n.evidenceReasonReceiverMissing,
+      'SENDER_PHONE' ||
+      'SENDER_NAME' ||
+      'SENDER_PHONE_MISSING' ||
+      'SENDER_NAME_MISSING' ||
+      'PAYMENT_SENDER_PHONE_MISSING' =>
+        l10n.evidenceReasonSenderMissing,
+      'TRANSACTION_DATE' ||
+      'TRANSACTION_DATE_MISSING' ||
+      'PAYMENT_TRANSACTION_DATE_MISSING' =>
+        l10n.evidenceReasonDateMissing,
+      'TRANSACTION_STATUS' ||
+      'TRANSACTION_STATUS_MISSING' ||
+      'DIRECTION' ||
+      'DIRECTION_MISSING' =>
+        l10n.evidenceReasonStatusMissing,
+      'RECEIVER_ACCOUNT_NOT_CONFIGURED' => l10n.evidenceReasonReceiverNotConfigured,
+      _ => code.replaceAll('_', ' '),
+    };
+
 String paymentSourceLabel(AppLocalizations l10n, String source) =>
     switch (source.toUpperCase()) {
       'SMS' => l10n.scanSourceSms,

@@ -142,6 +142,16 @@ enum PaymentRewardStatus {
   REVERSED
 }
 
+enum PaymentEvidenceStatus {
+  NOT_PROVIDED
+  PENDING
+  PROCESSING
+  MATCHED
+  MISMATCHED
+  MANUAL_REVIEW
+  OCR_FAILED
+}
+
 enum PaymentPayerAliasStatus {
   ACTIVE
   AMBIGUOUS
@@ -200,6 +210,7 @@ model User {
   paymentPayerAliases  PaymentPayerAlias[]
   paymentSmsReviewsCreated  PaymentSmsReview[] @relation("PaymentSmsReviewCreator")
   paymentSmsReviewsReviewed PaymentSmsReview[] @relation("PaymentSmsReviewer")
+  paymentEvidenceUploaded   PaymentEvidence[]  @relation("PaymentEvidenceUploader")
   incomeExpenseAccounts IncomeExpenseAccount[] @relation("IncomeExpenseOwner")
 
   @@index([status, role])
@@ -252,6 +263,7 @@ model Business {
   payerAliases  PaymentPayerAlias[]
   paymentReceivingAccounts PaymentReceivingAccount[]
   paymentSmsReviews PaymentSmsReview[]
+  paymentEvidence  PaymentEvidence[]
   incomeExpenseAccounts IncomeExpenseAccount[]
 
   @@index([ownerId])
@@ -605,11 +617,13 @@ model PaymentTransaction {
   receiverAccountMasked String?                @map("receiver_account_masked") @db.VarChar(80)
   smsMatchedAt       DateTime?                 @map("sms_matched_at")
   staffEarns         Transaction[]             @relation("StaffEarnPayment")
+  evidence           PaymentEvidence[]
   status             PaymentStatus             @default(PENDING)
   verificationStatus PaymentVerificationStatus @default(UNVERIFIED) @map("verification_status")
   matchStatus        PaymentMatchStatus        @default(UNMATCHED) @map("match_status")
   rewardStatus       PaymentRewardStatus       @default(NOT_PROCESSED) @map("reward_status")
   rewardReason       String?                   @map("reward_reason") @db.VarChar(300)
+  evidenceStatus     PaymentEvidenceStatus      @default(NOT_PROVIDED) @map("evidence_status")
   customerId         String?                   @map("customer_id") @db.Uuid
   customer           User?                     @relation("PaymentCustomer", fields: [customerId], references: [id], onDelete: SetNull)
   createdById        String?                   @map("created_by_id") @db.Uuid
@@ -716,6 +730,35 @@ model PaymentSmsReview {
   @@unique([businessId, smsHash], map: "payment_sms_reviews_business_sms_hash_key")
   @@index([businessId, status, receivedAt], map: "payment_sms_reviews_business_status_received_idx")
   @@map("payment_sms_reviews")
+}
+
+// Optional customer-side EBirr RECEIVED-SMS screenshot evidence for an existing
+// payment. This never creates a payment and never changes payment/reward status.
+model PaymentEvidence {
+  id                 String                @id @default(uuid()) @db.Uuid
+  paymentId          String                @map("payment_id") @db.Uuid
+  payment            PaymentTransaction    @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  businessId         String                @map("business_id") @db.Uuid
+  business           Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  uploadedById       String?               @map("uploaded_by_id") @db.Uuid
+  uploadedBy         User?                 @relation("PaymentEvidenceUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  originalImagePath  String                @map("original_image_path") @db.VarChar(255)
+  imageMimeType      String                @map("image_mime_type") @db.VarChar(60)
+  imageSize          Int                   @map("image_size")
+  imageHash          String                @map("image_hash") @db.VarChar(64)
+  ocrExtractedData   Json?                 @map("ocr_extracted_data")
+  ocrConfidence      Float?                @map("ocr_confidence")
+  evidenceMatchStatus PaymentEvidenceStatus @default(PENDING) @map("evidence_match_status")
+  mismatchReasons    Json?                 @map("mismatch_reasons")
+  missingFields      Json?                 @map("missing_fields")
+  comparisonResults  Json?                 @map("comparison_results")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  @@unique([paymentId, imageHash], map: "payment_evidence_payment_image_hash_key")
+  @@index([businessId, evidenceMatchStatus, createdAt], map: "payment_evidence_business_status_created_idx")
+  @@index([paymentId, createdAt], map: "payment_evidence_payment_created_idx")
+  @@map("payment_evidence")
 }
 
 // Owner-only income/expense manager. Separate from the coin ledger: nothing

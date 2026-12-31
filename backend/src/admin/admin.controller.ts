@@ -11,7 +11,12 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
+import { createReadStream } from 'node:fs';
+import type { Response } from 'express';
+import { PaymentEvidenceService } from '../payments/payment-evidence.service.js';
 import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -38,7 +43,10 @@ import { UserResponse } from '../auth/dto/user.response.js';
 @ApiTags('admin')
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly paymentEvidence: PaymentEvidenceService,
+  ) {}
 
   @Get('stats')
   @Roles(Role.SUPER_ADMIN)
@@ -186,6 +194,7 @@ export class AdminController {
   ebirrPayments(
     @Query('tab') tab?: string,
     @Query('status') status?: string,
+    @Query('evidenceStatus') evidenceStatus?: string,
     @Query('search') search?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
@@ -193,9 +202,33 @@ export class AdminController {
     return this.admin.ebirrPayments({
       tab,
       status,
+      evidenceStatus,
       search,
       cursor,
       limit: limit ? Number(limit) : undefined,
     });
+  }
+
+  @Get('ebirr-payments/:paymentId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'EBirr payment detail with optional SMS evidence and audit history.' })
+  ebirrPaymentDetail(@Param('paymentId', ParseUUIDPipe) paymentId: string) {
+    return this.admin.ebirrPaymentDetail(paymentId);
+  }
+
+  @Get('payment-evidence/:evidenceId/image')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Authenticated private customer screenshot evidence image.' })
+  async evidenceImage(
+    @Param('evidenceId', ParseUUIDPipe) evidenceId: string,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<StreamableFile> {
+    const image = await this.paymentEvidence.getImageForAdmin(evidenceId);
+    response.setHeader('Content-Type', image.mimeType);
+    response.setHeader('Content-Length', String(image.size));
+    response.setHeader('Content-Disposition', `inline; filename="${image.filename}"`);
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(createReadStream(image.streamPath));
   }
 }

@@ -688,6 +688,7 @@ export class PaymentResponse {
   @ApiProperty() matchStatus!: string;
   @ApiProperty() rewardStatus!: string;
   @ApiPropertyOptional({ nullable: true }) rewardReason!: string | null;
+  @ApiProperty() evidenceStatus!: string;
   @ApiPropertyOptional({ nullable: true }) customerId!: string | null;
   @ApiPropertyOptional({ nullable: true }) customerCode!: string | null;
   @ApiPropertyOptional({ nullable: true }) walletBalance!: number | null;

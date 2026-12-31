@@ -228,6 +228,7 @@ class PaymentItem {
     required this.rewardStatus,
     required this.coinsAwarded,
     this.rewardReason,
+    this.evidenceStatus = 'NOT_PROVIDED',
     required this.createdAt,
     required this.updatedAt,
     this.transactionRef,
@@ -279,6 +280,7 @@ class PaymentItem {
   final String matchStatus;
   final String rewardStatus;
   final String? rewardReason;
+  final String evidenceStatus;
   final String? customerId;
   final String? customerCode;
   final int? walletBalance;
@@ -345,6 +347,7 @@ class PaymentItem {
         matchStatus: json['matchStatus'] as String? ?? 'UNMATCHED',
         rewardStatus: json['rewardStatus'] as String? ?? 'NOT_PROCESSED',
         rewardReason: json['rewardReason'] as String?,
+        evidenceStatus: json['evidenceStatus'] as String? ?? 'NOT_PROVIDED',
         customerId: json['customerId'] as String?,
         customerCode: json['customerCode'] as String?,
         walletBalance: (json['walletBalance'] as num?)?.toInt(),
@@ -385,6 +388,102 @@ class PaymentItem {
             DateTime.now().toUtc(),
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
             DateTime.now().toUtc(),
+      );
+}
+
+class PaymentEvidenceItem {
+  const PaymentEvidenceItem({
+    required this.id,
+    required this.paymentId,
+    required this.businessId,
+    required this.evidenceMatchStatus,
+    required this.imageUrl,
+    required this.imageMimeType,
+    required this.imageSize,
+    required this.ocrExtractedData,
+    required this.ocrConfidence,
+    required this.mismatchReasons,
+    required this.missingFields,
+    required this.comparisonResults,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String paymentId;
+  final String businessId;
+  final String evidenceMatchStatus;
+  final String imageUrl;
+  final String imageMimeType;
+  final int imageSize;
+  final Map<String, dynamic>? ocrExtractedData;
+  final double? ocrConfidence;
+  final List<String> mismatchReasons;
+  final List<String> missingFields;
+  final List<Map<String, dynamic>> comparisonResults;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  bool get isPending => evidenceMatchStatus == 'PENDING' || evidenceMatchStatus == 'PROCESSING';
+  bool get isProcessing => evidenceMatchStatus == 'PROCESSING';
+  bool get isMatched => evidenceMatchStatus == 'MATCHED';
+  bool get isMismatched => evidenceMatchStatus == 'MISMATCHED';
+  bool get isManualReview => evidenceMatchStatus == 'MANUAL_REVIEW';
+  bool get isOcrFailed => evidenceMatchStatus == 'OCR_FAILED';
+  bool get canRetryOcr =>
+      evidenceMatchStatus == 'PENDING' ||
+      evidenceMatchStatus == 'OCR_FAILED' ||
+      evidenceMatchStatus == 'MANUAL_REVIEW';
+
+  factory PaymentEvidenceItem.fromJson(Map<String, dynamic> json) => PaymentEvidenceItem(
+        id: json['id'] as String,
+        paymentId: json['paymentId'] as String,
+        businessId: json['businessId'] as String,
+        evidenceMatchStatus: json['evidenceMatchStatus'] as String? ?? 'PENDING',
+        imageUrl: json['imageUrl'] as String? ?? '',
+        imageMimeType: json['imageMimeType'] as String? ?? 'image/png',
+        imageSize: (json['imageSize'] as num?)?.toInt() ?? 0,
+        ocrExtractedData: json['ocrExtractedData'] is Map
+            ? Map<String, dynamic>.from(json['ocrExtractedData'] as Map)
+            : null,
+        ocrConfidence: (json['ocrConfidence'] as num?)?.toDouble(),
+        mismatchReasons: ((json['mismatchReasons'] as List<dynamic>?) ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+        missingFields: ((json['missingFields'] as List<dynamic>?) ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+        comparisonResults: ((json['comparisonResults'] as List<dynamic>?) ?? const [])
+            .whereType<Map>()
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList(growable: false),
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+      );
+}
+
+class PaymentEvidenceSummary {
+  const PaymentEvidenceSummary({
+    required this.paymentId,
+    required this.evidenceStatus,
+    required this.items,
+  });
+
+  final String paymentId;
+  final String evidenceStatus;
+  final List<PaymentEvidenceItem> items;
+
+  PaymentEvidenceItem? get latest => items.isEmpty ? null : items.first;
+
+  factory PaymentEvidenceSummary.fromJson(Map<String, dynamic> json) => PaymentEvidenceSummary(
+        paymentId: json['paymentId'] as String? ?? '',
+        evidenceStatus: json['evidenceStatus'] as String? ?? 'NOT_PROVIDED',
+        items: ((json['data'] as List<dynamic>?) ?? const [])
+            .whereType<Map>()
+            .map((row) => PaymentEvidenceItem.fromJson(Map<String, dynamic>.from(row)))
+            .toList(growable: false),
       );
 }
 

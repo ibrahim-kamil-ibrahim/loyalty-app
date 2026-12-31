@@ -471,6 +471,8 @@ export class AdminService {
     failed: number;
     noReward: number;
     rewardFailed: number;
+    evidenceMatched: number;
+    evidenceMismatched: number;
     totalRevenueEtb: string;
     totalCoinsDistributed: number;
   }> {
@@ -492,6 +494,8 @@ export class AdminService {
       failed,
       noReward,
       rewardFailed,
+      evidenceMatched,
+      evidenceMismatched,
       revenue,
       coins,
     ] = await Promise.all([
@@ -513,6 +517,12 @@ export class AdminService {
       this.prisma.paymentTransaction.count({
         where: { ...base, rewardStatus: 'REWARD_FAILED' },
       }),
+      this.prisma.paymentTransaction.count({
+        where: { ...base, evidenceStatus: 'MATCHED' },
+      }),
+      this.prisma.paymentTransaction.count({
+        where: { ...base, evidenceStatus: 'MISMATCHED' },
+      }),
       this.prisma.paymentTransaction.aggregate({
         where: { ...base, rewardStatus: 'REWARDED' },
         _sum: { amountEtb: true },
@@ -531,6 +541,8 @@ export class AdminService {
       failed,
       noReward,
       rewardFailed,
+      evidenceMatched,
+      evidenceMismatched,
       totalRevenueEtb: revenue._sum.amountEtb?.toFixed(2) ?? '0.00',
       totalCoinsDistributed: coins._sum.coinsAwarded ?? 0,
     };
@@ -539,6 +551,7 @@ export class AdminService {
   async ebirrPayments(query: {
     tab?: string;
     status?: string;
+    evidenceStatus?: string;
     search?: string;
     cursor?: string;
     limit?: number;
@@ -561,6 +574,23 @@ export class AdminService {
         HttpStatus.BAD_REQUEST,
         'INVALID_PAYMENT_STATUS',
         'Unsupported EBirr payment status filter.',
+      );
+    }
+    const allowedEvidenceStatuses = new Set([
+      'NOT_PROVIDED',
+      'PENDING',
+      'PROCESSING',
+      'MATCHED',
+      'MISMATCHED',
+      'MANUAL_REVIEW',
+      'OCR_FAILED',
+    ]);
+    const evidenceStatus = query.evidenceStatus?.trim().toUpperCase() || undefined;
+    if (evidenceStatus && !allowedEvidenceStatuses.has(evidenceStatus)) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'INVALID_EVIDENCE_STATUS',
+        'Unsupported EBirr evidence status filter.',
       );
     }
     const tab = query.tab?.toUpperCase();
@@ -591,6 +621,11 @@ export class AdminService {
       where: {
         providerId: 'ebirr',
         ...(query.status ? { status: query.status.toUpperCase() as never } : {}),
+        ...(evidenceStatus
+          ? evidenceStatus === 'PENDING'
+            ? { evidenceStatus: { in: ['PENDING', 'PROCESSING'] } }
+            : { evidenceStatus: evidenceStatus as never }
+          : {}),
         ...(tabWhere as object),
         ...(search
           ? {
@@ -609,6 +644,7 @@ export class AdminService {
       include: {
         business: { select: { name: true } },
         customer: { select: { fullName: true, phone: true } },
+        _count: { select: { evidence: true } },
       },
     });
     return toPage(rows, limit, (row) => {
@@ -633,6 +669,8 @@ export class AdminService {
         matchStatus: row.matchStatus,
         rewardStatus: row.rewardStatus,
         rewardReason: row.rewardReason,
+        evidenceStatus: row.evidenceStatus,
+        evidenceCount: row._count.evidence,
         failureReason: row.failureReason,
         coinsAwarded: row.coinsAwarded,
         customerName: row.customer?.fullName ?? row.customerName,
@@ -646,5 +684,94 @@ export class AdminService {
             : row.failureReason,
       };
     }) as Page<Record<string, unknown>>;
+  }
+
+  async ebirrPaymentDetail(paymentId: string): Promise<Record<string, unknown>> {
+    const row = await this.prisma.paymentTransaction.findFirst({
+      where: { id: paymentId, providerId: 'ebirr' },
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { fullName: true, phone: true } },
+        evidence: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] },
+      },
+    });
+    if (!row) {
+      throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'EBirr payment not found.');
+    }
+    const auditHistory = await this.prisma.auditLog.findMany({
+      where: { entity: 'payment', entityId: row.id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 100,
+    });
+    const asStrings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    return {
+      payment: {
+        id: row.id,
+        businessId: row.businessId,
+        businessName: row.business.name,
+        transactionRef: row.transactionRef,
+        amountEtb: row.amountEtb.toFixed(2),
+        transactionAt: row.transactionAt.toISOString(),
+        receivedAt: row.receivedAt.toISOString(),
+        createdAt: row.createdAt.toISOString(),
+        status: row.status,
+        verificationStatus: row.verificationStatus,
+        matchStatus: row.matchStatus,
+        rewardStatus: row.rewardStatus,
+        rewardReason: row.rewardReason,
+        evidenceStatus: row.evidenceStatus,
+        coinsAwarded: row.coinsAwarded,
+        failureReason: row.failureReason,
+        ownerSms: {
+          senderId: row.senderId,
+          transactionRef: row.transactionRef,
+          amountEtb: row.amountEtb.toFixed(2),
+          customerPhone: row.customerPhone,
+          customerName: row.customer?.fullName ?? row.customerName,
+          receiverName: row.receiverName,
+          receiverAccountMasked: row.receiverAccountMasked,
+          classification:
+            typeof (row.metadata as Record<string, unknown>)?.classification === 'string'
+              ? (row.metadata as Record<string, unknown>).classification
+              : null,
+          parserTemplate:
+            typeof (row.metadata as Record<string, unknown>)?.parserTemplate === 'string'
+              ? (row.metadata as Record<string, unknown>).parserTemplate
+              : null,
+          parserConfidence:
+            typeof (row.metadata as Record<string, unknown>)?.parserConfidence === 'number'
+              ? (row.metadata as Record<string, unknown>).parserConfidence
+              : null,
+          source: row.source,
+        },
+      },
+      evidence: row.evidence.map((item) => ({
+        id: item.id,
+        paymentId: item.paymentId,
+        businessId: item.businessId,
+        evidenceMatchStatus: item.evidenceMatchStatus,
+        imageUrl: `/api/v1/admin/payment-evidence/${item.id}/image`,
+        imageMimeType: item.imageMimeType,
+        imageSize: item.imageSize,
+        imageHash: item.imageHash,
+        ocrExtractedData: item.ocrExtractedData,
+        ocrConfidence: item.ocrConfidence,
+        mismatchReasons: asStrings(item.mismatchReasons),
+        missingFields: asStrings(item.missingFields),
+        comparisonResults: Array.isArray(item.comparisonResults) ? item.comparisonResults : [],
+        createdAt: item.createdAt.toISOString(),
+        updatedAt: item.updatedAt.toISOString(),
+      })),
+      auditHistory: auditHistory.map((entry) => ({
+        id: entry.id,
+        actorId: entry.actorId,
+        action: entry.action,
+        entity: entry.entity,
+        entityId: entry.entityId,
+        metadata: entry.metadata,
+        createdAt: entry.createdAt.toISOString(),
+      })),
+    };
   }
 }

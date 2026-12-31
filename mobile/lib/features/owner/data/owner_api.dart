@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -694,6 +696,71 @@ class OwnerApi {
       ),
     );
     return PaymentItem.fromJson(response.data!);
+  }
+
+  Future<PaymentEvidenceSummary> paymentEvidence(
+    String businessId,
+    String paymentId,
+  ) async {
+    final data = await mapDioErrors(
+      () => _getMap('${_base(businessId)}/payments/$paymentId/evidence'),
+    );
+    return PaymentEvidenceSummary.fromJson(data);
+  }
+
+  Future<({PaymentEvidenceItem evidence, bool duplicate})> uploadPaymentEvidence(
+    String businessId,
+    String paymentId,
+    String filePath,
+  ) async {
+    final lower = filePath.toLowerCase();
+    final isJpeg = lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+    final file = await MultipartFile.fromFile(
+      filePath,
+      filename: isJpeg ? 'evidence.jpg' : 'evidence.png',
+      contentType: DioMediaType('image', isJpeg ? 'jpeg' : 'png'),
+    );
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/$paymentId/evidence',
+        data: FormData.fromMap({'file': file}),
+      ),
+    );
+    final body = response.data!;
+    return (
+      evidence: PaymentEvidenceItem.fromJson(
+        Map<String, dynamic>.from(body['evidence'] as Map),
+      ),
+      duplicate: body['duplicate'] == true,
+    );
+  }
+
+  Future<PaymentEvidenceItem> processPaymentEvidence(
+    String businessId,
+    String paymentId,
+    String evidenceId,
+  ) async {
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/$paymentId/evidence/process',
+        data: {'evidenceId': evidenceId},
+      ),
+    );
+    return PaymentEvidenceItem.fromJson(response.data!);
+  }
+
+  Future<Uint8List> paymentEvidenceImage(
+    String businessId,
+    String paymentId,
+    String evidenceId,
+  ) async {
+    final response = await mapDioErrors(
+      () => _dio.get<List<int>>(
+        '${_base(businessId)}/payments/$paymentId/evidence/$evidenceId/image',
+        options: Options(responseType: ResponseType.bytes),
+      ),
+    );
+    return Uint8List.fromList(response.data ?? const []);
   }
 
   Future<PaymentScanResult> scanPayment(

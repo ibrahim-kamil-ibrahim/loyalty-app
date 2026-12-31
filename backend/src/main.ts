@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import type { NextFunction, Request, Response } from 'express';
 import { mkdirSync } from 'node:fs';
 import { AppModule } from './app.module.js';
-import { UPLOADS_DIR } from './uploads.js';
+import { EVIDENCE_PRIVATE_DIR, UPLOADS_DIR } from './uploads.js';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -44,6 +44,12 @@ async function bootstrap(): Promise<void> {
   // Uploaded service images (see services controller) are served outside the
   // API prefix: http://localhost:3001/uploads/<file>.
   mkdirSync(UPLOADS_DIR, { recursive: true });
+  mkdirSync(EVIDENCE_PRIVATE_DIR, { recursive: true });
+  // Private payment evidence must only be served through authenticated
+  // owner/admin endpoints, never through the public /uploads static route.
+  app.use('/uploads/private-evidence', (_request: Request, response: Response) => {
+    response.status(404).end();
+  });
   app.useStaticAssets(UPLOADS_DIR, { prefix: '/uploads', maxAge: '1d' });
   app.useGlobalPipes(
     new ValidationPipe({

@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_design.dart';
@@ -28,7 +31,11 @@ class OwnerPaymentDetailScreen extends ConsumerStatefulWidget {
 
 class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScreen> {
   bool _busy = false;
+  bool _evidenceBusy = false;
+  String? _evidenceProgress;
+  String? _evidenceError;
   String? _removedAliasId;
+  final ImagePicker _evidencePicker = ImagePicker();
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) return;
@@ -100,6 +107,342 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
         );
       }
     });
+  }
+
+  void _invalidateEvidence() {
+    ref.read(ownerPaymentsRefreshProvider.notifier).state++;
+    ref.invalidate(ownerPaymentDetailProvider);
+    ref.invalidate(ownerPaymentEvidenceProvider);
+    ref.invalidate(ownerPaymentEvidenceImageProvider);
+  }
+
+  String _evidenceResultMessage(
+    AppLocalizations l10n,
+    PaymentEvidenceItem evidence,
+    bool duplicate,
+  ) {
+    if (duplicate) return l10n.ownerEvidenceDuplicate;
+    return switch (evidence.evidenceMatchStatus) {
+      'MATCHED' => l10n.ownerEvidenceUploadSuccessMatched,
+      'MISMATCHED' => l10n.ownerEvidenceUploadSuccessMismatched,
+      'MANUAL_REVIEW' => l10n.ownerEvidenceUploadSuccessReview,
+      'OCR_FAILED' => l10n.ownerEvidenceUploadSuccessOcrFailed,
+      _ => l10n.ownerEvidencePaymentNotChanged,
+    };
+  }
+
+  Future<void> _pickEvidence(PaymentItem item, ImageSource source) async {
+    if (_evidenceBusy) return;
+    final l10n = AppLocalizations.of(context);
+    XFile? picked;
+    try {
+      picked = await _evidencePicker.pickImage(
+        source: source,
+        maxWidth: 1800,
+        imageQuality: 90,
+      );
+    } catch (_) {
+      if (mounted) ownerSnack(context, l10n.ownerEvidenceCaptureFailed, error: true);
+      return;
+    }
+    if (picked == null || !mounted) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    if (bytes.isEmpty) {
+      ownerSnack(context, l10n.ownerEvidenceCaptureFailed, error: true);
+      return;
+    }
+    final confirmed = await _showEvidencePreview(bytes);
+    if (confirmed != true || !mounted) return;
+    await _uploadEvidence(item, picked.path);
+  }
+
+  Future<bool?> _showEvidencePreview(Uint8List bytes) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.ownerEvidenceUploadPreviewTitle),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: Image.memory(bytes, fit: BoxFit.contain),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                l10n.ownerEvidenceOptionalNotice,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppPalette.info,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(l10n.ownerEvidenceUploadPreviewBody, style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.commonCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n.ownerEvidenceUploadConfirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _uploadEvidence(PaymentItem item, String filePath) async {
+    if (_evidenceBusy) return;
+    final businessId = ref.read(activeOwnerBusinessIdProvider);
+    final l10n = AppLocalizations.of(context);
+    if (businessId == null) return;
+    setState(() {
+      _evidenceBusy = true;
+      _evidenceError = null;
+      _evidenceProgress = l10n.ownerEvidenceUploading;
+    });
+    try {
+      final api = ref.read(ownerApiProvider);
+      final uploaded = await api.uploadPaymentEvidence(businessId, item.id, filePath);
+      var result = uploaded.evidence;
+      if (!uploaded.duplicate || result.evidenceMatchStatus == 'PENDING') {
+        if (mounted) {
+          setState(() => _evidenceProgress = l10n.ownerEvidenceProcessingStage);
+        }
+        result = await api.processPaymentEvidence(businessId, item.id, result.id);
+      }
+      _invalidateEvidence();
+      if (mounted) {
+        ownerSnack(
+          context,
+          _evidenceResultMessage(l10n, result, uploaded.duplicate),
+          error: !uploaded.duplicate &&
+              (result.isMismatched || result.isOcrFailed || result.isManualReview),
+        );
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        final message = error.isNetworkError ? l10n.commonOffline : error.message;
+        setState(() => _evidenceError = message);
+        ownerSnack(context, message, error: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _evidenceError = l10n.ownerEvidenceUploadFailed);
+        ownerSnack(context, l10n.ownerEvidenceUploadFailed, error: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _evidenceBusy = false;
+          _evidenceProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _retryEvidenceOcr(PaymentItem item, PaymentEvidenceItem evidence) async {
+    if (_evidenceBusy) return;
+    final businessId = ref.read(activeOwnerBusinessIdProvider);
+    final l10n = AppLocalizations.of(context);
+    if (businessId == null) return;
+    setState(() {
+      _evidenceBusy = true;
+      _evidenceError = null;
+      _evidenceProgress = l10n.ownerEvidenceProcessingStage;
+    });
+    try {
+      final result = await ref
+          .read(ownerApiProvider)
+          .processPaymentEvidence(businessId, item.id, evidence.id);
+      _invalidateEvidence();
+      if (mounted) {
+        ownerSnack(
+          context,
+          _evidenceResultMessage(l10n, result, false),
+          error: result.isMismatched || result.isOcrFailed || result.isManualReview,
+        );
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        final message = error.isNetworkError ? l10n.commonOffline : error.message;
+        setState(() => _evidenceError = message);
+        ownerSnack(context, message, error: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _evidenceError = l10n.ownerEvidenceUploadFailed);
+        ownerSnack(context, l10n.ownerEvidenceUploadFailed, error: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _evidenceBusy = false;
+          _evidenceProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _viewEvidenceImage(PaymentItem item, PaymentEvidenceItem evidence) {
+    final l10n = AppLocalizations.of(context);
+    final businessId = ref.read(activeOwnerBusinessIdProvider);
+    if (businessId == null) return Future.value();
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _EvidenceImagePreview(
+                args: (
+                  businessId: businessId,
+                  paymentId: item.id,
+                  evidenceId: evidence.id,
+                ),
+                height: 420,
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(l10n.commonClose),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _reviewEvidence(PaymentEvidenceItem evidence) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final extracted = evidence.ocrExtractedData ?? const <String, dynamic>{};
+    final comparison = evidence.comparisonResults;
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.ownerEvidenceReview),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OwnerBadge(
+                      '${l10n.ownerEvidenceStatus}: ${evidenceStatusLabel(l10n, evidence.evidenceMatchStatus)}',
+                      color: OwnerBadge.colorFor(evidence.evidenceMatchStatus),
+                    ),
+                    if (evidence.ocrConfidence != null)
+                      OwnerBadge(
+                        'OCR ${(evidence.ocrConfidence! * 100).round()}%',
+                        color: AppPalette.info,
+                      ),
+                  ],
+                ),
+                if (evidence.mismatchReasons.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(l10n.ownerEvidenceMismatchReasons,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  ...evidence.mismatchReasons.map(
+                    (reason) => Text(
+                      '• ${evidenceReasonLabel(l10n, reason)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+                    ),
+                  ),
+                ],
+                if (evidence.missingFields.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(l10n.ownerEvidenceMissingFields,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  ...evidence.missingFields.map(
+                    (reason) => Text(
+                      '• ${evidenceReasonLabel(l10n, reason)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.warning),
+                    ),
+                  ),
+                ],
+                if (extracted.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(l10n.ownerEvidenceExtracted,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  ...extracted.entries
+                      .where((entry) => entry.value != null && '${entry.value}'.isNotEmpty)
+                      .map(
+                        (entry) => Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Text(
+                            '${entry.key}: ${entry.value}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ),
+                ],
+                if (comparison.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(l10n.ownerEvidenceComparison,
+                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  ...comparison.map((row) {
+                    final matched = row['matched'];
+                    final reason = row['reason'] as String?;
+                    final label = matched == true
+                        ? l10n.ownerEvidenceMatched
+                        : matched == false
+                            ? evidenceReasonLabel(l10n, reason ?? 'MISMATCHED')
+                            : l10n.ownerEvidenceNotProvided;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        '${row['field']}: $label',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: matched == true
+                              ? AppPalette.success
+                              : matched == false
+                                  ? AppPalette.danger
+                                  : AppPalette.warning,
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.commonClose),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _verify(PaymentItem item) async {
@@ -844,6 +1187,19 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+              _PaymentEvidenceSection(
+                item: item,
+                businessId: businessId,
+                busy: _evidenceBusy,
+                progress: _evidenceProgress,
+                error: _evidenceError,
+                onPickGallery: () => _pickEvidence(item, ImageSource.gallery),
+                onPickCamera: () => _pickEvidence(item, ImageSource.camera),
+                onRetry: (evidence) => _retryEvidenceOcr(item, evidence),
+                onViewImage: (evidence) => _viewEvidenceImage(item, evidence),
+                onReview: _reviewEvidence,
+              ),
               if (item.source != 'SMS' &&
                   !item.smsMatched &&
                   !item.isRewarded &&
@@ -1135,6 +1491,346 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
           ),
         ),
       ),
+    );
+  }
+}
+
+class _EvidenceImagePreview extends ConsumerWidget {
+  const _EvidenceImagePreview({required this.args, this.height = 180});
+
+  final ({String businessId, String paymentId, String evidenceId}) args;
+  final double height;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final bytesAsync = ref.watch(ownerPaymentEvidenceImageProvider(args));
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: Container(
+        height: height,
+        width: double.infinity,
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        child: bytesAsync.when(
+          data: (bytes) => Image.memory(bytes, fit: BoxFit.contain),
+          loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          error: (_, _) => Center(
+            child: Text(
+              l10n.ownerEvidenceImageFailed,
+              style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentEvidenceSection extends ConsumerWidget {
+  const _PaymentEvidenceSection({
+    required this.item,
+    required this.businessId,
+    required this.busy,
+    required this.progress,
+    required this.error,
+    required this.onPickGallery,
+    required this.onPickCamera,
+    required this.onRetry,
+    required this.onViewImage,
+    required this.onReview,
+  });
+
+  final PaymentItem item;
+  final String businessId;
+  final bool busy;
+  final String? progress;
+  final String? error;
+  final VoidCallback onPickGallery;
+  final VoidCallback onPickCamera;
+  final void Function(PaymentEvidenceItem evidence) onRetry;
+  final void Function(PaymentEvidenceItem evidence) onViewImage;
+  final void Function(PaymentEvidenceItem evidence) onReview;
+
+  String? _text(Map<String, dynamic>? data, String key) {
+    final value = data?[key];
+    if (value == null) return null;
+    final text = '$value'.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final evidenceAsync = ref.watch(
+      ownerPaymentEvidenceProvider((businessId: businessId, paymentId: item.id)),
+    );
+    final summary = evidenceAsync.value;
+    final latest = summary?.latest;
+    final sender = [
+      if (item.customerName != null) item.customerName!,
+      if (item.customerPhone != null) OwnerFormat.phone(item.customerPhone),
+    ].join('\n');
+    final receiver = [
+      if (item.receiverName != null) item.receiverName!,
+      if (item.receiverAccountMasked != null) item.receiverAccountMasked!,
+    ].join('\n');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OwnerSectionTitle(l10n.ownerEvidenceSectionTitle),
+        OwnerCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.sms_outlined, size: 18, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.ownerEvidencePrimaryTitle,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                l10n.ownerEvidenceOwnerSms,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                ),
+              ),
+              const SizedBox(height: 8),
+              _Row(
+                label: l10n.ownerPaymentStatus,
+                value: paymentStatusLabel(l10n, item.status),
+              ),
+              _Row(
+                label: l10n.ownerVerificationStatus,
+                value: item.verificationStatus,
+              ),
+              _Row(
+                label: l10n.ownerTransactionRef,
+                value: item.transactionRef ?? l10n.scanNoReference,
+              ),
+              _Row(label: l10n.ownerPaymentAmount, value: OwnerFormat.etb(item.amountEtb)),
+              _Row(
+                label: l10n.ownerEvidenceSender,
+                value: sender.isEmpty ? l10n.ownerUnknownCustomer : sender,
+              ),
+              _Row(
+                label: l10n.ownerEvidenceReceiver,
+                value: receiver.isEmpty ? l10n.ownerEvidenceNotProvided : receiver,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        OwnerCard(
+          color: AppPalette.info.withValues(alpha: 0.04),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.photo_camera_front_outlined,
+                      size: 18, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.ownerEvidenceCustomerTitle,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  OwnerBadge(
+                    '${l10n.ownerEvidenceStatus}: ${evidenceStatusLabel(l10n, summary?.evidenceStatus ?? item.evidenceStatus)}',
+                    color: OwnerBadge.colorFor(summary?.evidenceStatus ?? item.evidenceStatus),
+                  ),
+                  if (latest != null && latest.ocrConfidence != null)
+                    OwnerBadge(
+                      'OCR ${(latest.ocrConfidence! * 100).round()}%',
+                      color: AppPalette.info,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                l10n.ownerEvidenceOptionalNotice,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppPalette.info,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (busy) ...[
+                const LinearProgressIndicator(),
+                const SizedBox(height: 6),
+                Text(
+                  progress ?? l10n.ownerEvidenceUploading,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (error != null) ...[
+                Text(
+                  error!,
+                  style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (evidenceAsync.isLoading && summary == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: LinearProgressIndicator(),
+                )
+              else if (evidenceAsync.hasError && summary == null)
+                Text(
+                  l10n.ownerEvidenceImageFailed,
+                  style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+                )
+              else if (latest == null)
+                Text(
+                  l10n.ownerEvidenceNoEvidence,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                  ),
+                )
+              else ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  onTap: busy ? null : () => onViewImage(latest),
+                  child: _EvidenceImagePreview(
+                    args: (
+                      businessId: businessId,
+                      paymentId: item.id,
+                      evidenceId: latest.id,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _EvidenceExtractedSummary(evidence: latest, textOf: _text),
+                if (latest.mismatchReasons.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ...latest.mismatchReasons.map(
+                    (reason) => Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        '• ${evidenceReasonLabel(l10n, reason)}',
+                        style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
+                      ),
+                    ),
+                  ),
+                ],
+                if (latest.missingFields.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  ...latest.missingFields.map(
+                    (reason) => Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(
+                        '• ${evidenceReasonLabel(l10n, reason)}',
+                        style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.warning),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: busy ? null : onPickGallery,
+                    icon: const Icon(Icons.upload_file_rounded, size: 18),
+                    label: Text(l10n.ownerEvidenceUploadScreenshot),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : onPickCamera,
+                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                    label: Text(l10n.ownerEvidenceTakePhoto),
+                  ),
+                  if (latest != null)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => onViewImage(latest),
+                      icon: const Icon(Icons.image_outlined, size: 18),
+                      label: Text(l10n.ownerEvidenceViewUploaded),
+                    ),
+                  if (latest != null && latest.canRetryOcr)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => onRetry(latest),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(l10n.ownerEvidenceRetryOcr),
+                    ),
+                  if (latest != null)
+                    TextButton.icon(
+                      onPressed: busy ? null : () => onReview(latest),
+                      icon: const Icon(Icons.fact_check_outlined, size: 18),
+                      label: Text(l10n.ownerEvidenceReview),
+                    ),
+                ],
+              ),
+              if (latest != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${OwnerFormat.dateTime(latest.createdAt)} · ${evidenceStatusLabel(l10n, latest.evidenceMatchStatus)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _EvidenceExtractedSummary extends StatelessWidget {
+  const _EvidenceExtractedSummary({required this.evidence, required this.textOf});
+
+  final PaymentEvidenceItem evidence;
+  final String? Function(Map<String, dynamic>? data, String key) textOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final data = evidence.ocrExtractedData;
+    final rows = <(String, String?)>[
+      (l10n.ownerTransactionRef, textOf(data, 'transactionRef')),
+      (l10n.ownerPaymentAmount, textOf(data, 'amountEtb')),
+      (l10n.ownerEvidenceSender, textOf(data, 'senderName')),
+      (l10n.ownerEvidenceSenderPhone, textOf(data, 'senderPhone')),
+      (l10n.ownerEvidenceReceiver, textOf(data, 'receiverName')),
+      (l10n.ownerEvidenceReceiverAccount, textOf(data, 'receiverAccount')),
+      (l10n.ownerTransactionDate, textOf(data, 'transactionDate') ?? textOf(data, 'transactionAt')),
+      (l10n.ownerEvidenceDirection, textOf(data, 'direction')),
+      (l10n.ownerEvidenceTransactionStatus, textOf(data, 'transactionStatus')),
+    ].where((row) => row.$2 != null).toList(growable: false);
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.ownerEvidenceExtracted,
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 4),
+        ...rows.map((row) => _Row(label: row.$1, value: row.$2!)),
+      ],
     );
   }
 }

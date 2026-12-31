@@ -187,11 +187,11 @@ function normalizeAmount(raw: string): string | null {
 function stripNonTransactionAmounts(text: string): string {
   return text
     .replace(
-      /\b(?:your\s+)?(?:current\s+)?balance(?:\s+is)?\s*[:=]?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*/gi,
+      /\b(?:your\s+)?(?:new\s+|available\s+|current\s+)?(?:(?:a\/c|account|wallet)\s+)?balance(?:\s+is)?\s*[:=]?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*/gi,
       ' ',
     )
     .replace(
-      /\b(?:service\s+charge|charge|fee|vat|tax|commission|discount)(?:\s*\([^)]*\))?\s*(?:of|=|:)?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*/gi,
+      /\b(?:service\s+charge|charge|fee|vat|tax|commission|discount|tip)(?:\s*\([^)]*\))?\s*(?:of|=|:)?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*/gi,
       ' ',
     );
 }
@@ -226,13 +226,13 @@ export function extractEbirrReference(body: string): string | null {
     /\b(?:transaction\s*id|tx\s*id)\b\s*[:#=-]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
   ];
   for (const pattern of patterns) {
-    const match = pattern.exec(text);
-    if (!match) continue;
-    const ref = match[1].toUpperCase();
-    if (!PAYMENT_REF_PATTERN.test(ref)) continue;
-    if (!/\d/.test(ref)) continue;
-    if (INVALID_REFERENCE_WORDS.has(ref)) continue;
-    return ref;
+    for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+      const ref = match[1].toUpperCase();
+      if (!PAYMENT_REF_PATTERN.test(ref)) continue;
+      if (!/\d/.test(ref)) continue;
+      if (INVALID_REFERENCE_WORDS.has(ref)) continue;
+      return ref;
+    }
   }
   return null;
 }

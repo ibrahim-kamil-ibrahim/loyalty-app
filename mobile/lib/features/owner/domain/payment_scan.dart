@@ -1,7 +1,10 @@
 import 'dart:convert';
 
 import '../../../core/utils/phone.dart';
+import 'ebirr_sms_parser.dart';
 import 'payment_providers.dart';
+import 'reference_ambiguity.dart';
+import 'telebirr_sms_parser.dart';
 
 /// Reference format accepted by the WAFA payments API.
 final paymentRefPattern = RegExp(r'^[A-Z0-9][A-Z0-9_-]{3,39}$');
@@ -181,18 +184,30 @@ class ReceiptOcrDraft {
     this.transactionRef,
     this.amountEtb,
     this.transactionAt,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     this.payerName,
     this.payerPhone,
     this.payerAccountMasked,
     this.receiverName,
     this.receiverAccountMasked,
     this.receiptUrl,
+    this.referenceAmbiguity,
   });
 
   final String? providerId;
   final String? transactionRef;
+
+  /// O/0 OCR ambiguity metadata. The raw reference is never silently corrected.
+  final ReferenceAmbiguity? referenceAmbiguity;
+
+  bool get referenceNeedsConfirmation => referenceAmbiguity != null;
   final String? amountEtb;
   final DateTime? transactionAt;
+
+  /// Addis calendar date `YYYY-MM-DD` when OCR only found a date with no time.
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
   final String? payerName;
   final String? payerPhone;
   final String? payerAccountMasked;
@@ -233,18 +248,60 @@ abstract final class PaymentReceiptOcrParser {
     final text = rawText.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
     if (text.isEmpty) return const ReceiptOcrDraft();
     final bounded = text.length > 6000 ? text.substring(0, 6000) : text;
+    final providerId = _detectProvider(bounded);
+    // OCR often breaks a date/time or REF label with newlines or repeated
+    // spaces. Transactional fields are extracted from one normalized line.
+    final compact = bounded.replaceAll(RegExp(r'[ \t\r\n]+'), ' ').trim();
+
+    String? transactionRef = _validRef(BasePaymentParser.extractReference(compact));
+    String? amountEtb = _extractAmount(compact);
+    final genericDate = BasePaymentParser.extractDateInfo(compact);
+    DateTime? transactionAt = genericDate.instant;
+    String? transactionDate =
+        transactionAt == null ? genericDate.dateOnly : null;
+    if (providerId == 'ebirr') {
+      transactionRef =
+          _validRef(extractEbirrReference(compact)) ?? transactionRef;
+      amountEtb = extractEbirrAmount(compact)?.amountEtb ?? amountEtb;
+      final dateInfo = extractEbirrDateInfo(compact);
+      if (dateInfo.instant != null) {
+        transactionAt = dateInfo.instant;
+        transactionDate = null;
+      } else if (transactionAt == null && dateInfo.dateOnly != null) {
+        transactionDate = dateInfo.dateOnly;
+      }
+    } else if (providerId == 'telebirr') {
+      transactionRef =
+          _validRef(extractTelebirrReference(compact)) ?? transactionRef;
+      amountEtb = extractTelebirrAmount(compact)?.amountEtb ?? amountEtb;
+      final dateInfo = extractTelebirrDateInfo(compact);
+      if (dateInfo.instant != null) {
+        transactionAt = dateInfo.instant;
+        transactionDate = null;
+      } else if (transactionAt == null && dateInfo.dateOnly != null) {
+        transactionDate = dateInfo.dateOnly;
+      }
+    }
+    final transactionTimeUnknown =
+        transactionAt == null && transactionDate != null;
 
     return ReceiptOcrDraft(
-      providerId: _detectProvider(bounded),
-      transactionRef: _validRef(BasePaymentParser.extractReference(bounded)),
-      amountEtb: _extractAmount(bounded),
-      transactionAt: BasePaymentParser.extractDate(bounded),
+      providerId: providerId,
+      transactionRef: transactionRef,
+      amountEtb: amountEtb,
+      transactionAt: transactionAt,
+      transactionDate: transactionDate,
+      transactionTimeUnknown: transactionTimeUnknown,
       payerName: _extractPayerName(bounded),
-      payerPhone: BasePaymentParser.extractPhone(bounded),
+      payerPhone: BasePaymentParser.extractPhone(compact),
       payerAccountMasked: _extractPayerAccount(bounded),
       receiverName: _extractReceiverName(bounded),
       receiverAccountMasked: _extractReceiverAccount(bounded),
       receiptUrl: BasePaymentParser.extractReceiptUrl(bounded),
+      referenceAmbiguity: analyzeReferenceAmbiguity(
+        transactionRef,
+        providerId: providerId ?? '',
+      ),
     );
   }
 
@@ -275,24 +332,30 @@ abstract final class PaymentReceiptOcrParser {
   }
 
   static String? _extractAmount(String text) {
-    // Remove lines that are obviously not the payment total.
-    final lines = text.split('\n');
-    final candidates = <String>[];
-    for (final line in lines) {
-      final lower = line.toLowerCase();
-      if (RegExp(r'\b(balance|fee|charge|vat|tax|commission|discount)\b').hasMatch(lower)) {
-        continue;
-      }
-      candidates.add(line);
-    }
-    final source = candidates.isEmpty ? text : candidates.join('\n');
+    // Remove balance/fee clauses without discarding the rest of the line, so
+    // balance-first and single-line receipts still yield the transaction amount.
+    final source = text
+        .replaceAll(
+          RegExp(
+            r'\b(?:your\s+)?(?:new\s+|available\s+|current\s+)?(?:(?:a/c|account|wallet)\s+)?balance(?:\s+is)?\s*[:=]?\s*(?:ETB|Birr|ብር)?\s*[0-9][0-9,.]*',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:service\s+charge|charge|fee|vat|tax|commission|discount|tip)(?:\s*\([^)]*\))?\s*(?:of|=|:)?\s*(?:ETB|Birr|ብር)?\s*[0-9][0-9,.]*',
+            caseSensitive: false,
+          ),
+          ' ',
+        );
     final patterns = <RegExp>[
       RegExp(
-        r'(?:total(?:\s+amount)?|amount|credited(?:\s+amount)?|received|transferred|paid)\s*(?:\(ETB\))?\s*[:#\-]?\s*(?:ETB|Birr)?\s*[:#\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+        r'(?:total(?:\s+amount)?|amount|credited(?:\s+amount)?|received|transferred|paid)\s*(?:\(ETB\))?\s*[:#\-]?\s*(?:ETB|Birr|ብር)?\s*[:#\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
         caseSensitive: false,
       ),
-      RegExp(r'(?:ETB|Birr)\s*[:#]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false),
-      RegExp(r'([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr)', caseSensitive: false),
+      RegExp(r'(?:ETB|Birr|ብር)\s*[:#-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false),
+      RegExp(r'([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)', caseSensitive: false),
     ];
     for (final pattern in patterns) {
       for (final match in pattern.allMatches(source)) {
@@ -344,6 +407,7 @@ abstract final class PaymentReceiptOcrParser {
       'account',
       'account number',
       'bank',
+      'banking',
       'wallet',
       'mobile',
       'number',
@@ -357,8 +421,27 @@ abstract final class PaymentReceiptOcrParser {
       'details',
       'receipt',
       'payment',
+      'thank',
+      'thanks',
+      'you',
+      'us',
+      'app',
+      'download',
+      'please',
+      'more',
+      'information',
+      'help',
+      'support',
+      'your account',
+      'my account',
+      'the account',
+      'your wallet',
     };
-    if (stop.contains(value.toLowerCase())) return null;
+    final lower = value.toLowerCase();
+    if (stop.contains(lower)) return null;
+    if (RegExp(r'^(?:your|you|the|my|our|account|wallet)\b').hasMatch(lower)) {
+      return null;
+    }
     return value;
   }
 
@@ -444,11 +527,16 @@ abstract final class PaymentReceiptOcrParser {
       final cleaned = _cleanName(value.split(RegExp(r'\s[-|]\s')).first);
       if (cleaned != null) return cleaned;
     }
+    // Prefer explicit greeting/label extraction (e.g. "Dear <business>")
+    // before generic "for <...>" clauses that can match marketing text such
+    // as "Thank you for banking with us".
+    final base = _cleanNameOrNull(BasePaymentParser.extractReceiverName(text));
+    if (base != null) return base;
     final forParty = _extractInlineParty(text, 'for');
     if (forParty.name != null) return forParty.name;
     final toParty = _extractInlineParty(text, 'to');
     if (toParty.name != null) return toParty.name;
-    return _cleanNameOrNull(BasePaymentParser.extractReceiverName(text));
+    return null;
   }
 
   static String? _maskAccount(String token) {
@@ -517,7 +605,8 @@ abstract final class PaymentReceiptOcrParser {
     if (forParty.accountMasked != null) return forParty.accountMasked;
     final toParty = _extractInlineParty(text, 'to');
     if (toParty.accountMasked != null) return toParty.accountMasked;
-    return null;
+    final base = BasePaymentParser.extractReceiverAccount(text);
+    return base == null ? null : _maskAccount(base);
   }
 
   /// Normalizes a phone entered/extracted by OCR to E.164 when valid.

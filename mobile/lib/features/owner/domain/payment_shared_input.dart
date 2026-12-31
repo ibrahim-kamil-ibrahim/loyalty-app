@@ -1,5 +1,7 @@
 import 'payment_models.dart';
 import 'payment_providers.dart';
+import 'payment_scan.dart';
+import 'reference_ambiguity.dart';
 
 /// Hard limits for untrusted shared/pasted input. Native Android also enforces
 /// these before copying or passing content to Dart.
@@ -34,10 +36,17 @@ class SharedPaymentPrefill {
     this.receiverName,
     this.receiverAccountMasked,
     this.receiptUrl,
+    this.referenceAmbiguity,
   });
 
   final String providerId;
   final String? transactionRef;
+
+  /// O/0 OCR ambiguity metadata. The extracted reference is never rewritten
+  /// automatically; the user must confirm before submission.
+  final ReferenceAmbiguity? referenceAmbiguity;
+
+  bool get referenceNeedsConfirmation => referenceAmbiguity != null;
   final String? amountEtb;
 
   /// Null when the shared/pasted text has no date. Never defaults to "now".
@@ -135,10 +144,14 @@ abstract final class SharedTextPaymentParser {
         // Change A: never fall back to "now". Only use a date actually found
         // in the shared/pasted text, otherwise leave null for bad-date review.
         final parsedDate = payment.transactionAt ?? BasePaymentParser.extractDate(text);
+        // Provider parsers own extraction, but tolerate OCR/paste whitespace by
+        // falling back to the shared reference extractor when a value is absent.
+        final rawRef = payment.transactionRef ??
+            normalizeScanReference(BasePaymentParser.extractReference(text));
         return SharedTextParseResult.parsed(
           SharedPaymentPrefill(
             providerId: payment.providerId,
-            transactionRef: payment.transactionRef,
+            transactionRef: rawRef,
             amountEtb: payment.amountEtb,
             transactionAt: parsedDate,
             transactionDate: payment.transactionDate,
@@ -149,6 +162,10 @@ abstract final class SharedTextPaymentParser {
             receiverName: payment.receiverName,
             receiverAccountMasked: payment.receiverAccount,
             receiptUrl: payment.receiptUrl,
+            referenceAmbiguity: analyzeReferenceAmbiguity(
+              rawRef,
+              providerId: payment.providerId,
+            ),
           ),
           providerId: payment.providerId,
         );

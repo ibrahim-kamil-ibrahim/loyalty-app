@@ -614,6 +614,24 @@ export class ReceiptVerificationService {
         ...meta,
         receiptVerification: verification as unknown as Record<string, unknown>,
       };
+      const dateOnlyProvided =
+        transactionTimeUnknown && transactionDate != null && !transactionAtIso;
+      const existingScanConflicts = stringArray(existingScan.conflicts);
+      const adjustedScanConflicts = dateOnlyProvided
+        ? existingScanConflicts.filter((code) => code !== 'SCAN_DATE_MISSING')
+        : existingScanConflicts;
+      if (Object.keys(existingScan).length > 0 && (outcome === 'VERIFIED' || dateOnlyProvided)) {
+        nextMeta.scan = {
+          ...existingScan,
+          ...(transactionDate
+            ? { transactionDate, transactionTimeUnknown }
+            : {}),
+          conflicts: outcome === 'VERIFIED' ? [] : adjustedScanConflicts,
+          ...(dateOnlyProvided && existingScan.dateIssue === 'MISSING'
+            ? { dateIssue: null }
+            : {}),
+        };
+      }
       if (outcome === 'VERIFIED') {
         nextMeta.receipt = {
           status: 'PARSED',
@@ -622,9 +640,6 @@ export class ReceiptVerificationService {
           sourceKey: receiptMeta.sourceKey,
           conflicts: [],
         };
-        if (Object.keys(existingScan).length > 0) {
-          nextMeta.scan = { ...existingScan, conflicts: [] };
-        }
       }
 
       const updateData: Prisma.PaymentTransactionUpdateInput = {

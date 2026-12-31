@@ -776,6 +776,12 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) parserReason!: string | null;
   @ApiPropertyOptional({ nullable: true }) currency!: string | null;
   @ApiProperty() scanStatus!: string;
+  @ApiPropertyOptional({ nullable: true, description: 'MISSING | FUTURE | TOO_OLD for scan date issues.' })
+  scanDateIssue?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Addis calendar date YYYY-MM-DD for date-only scans.' })
+  transactionDate?: string | null;
+  @ApiPropertyOptional({ description: 'True when the payment message only had a calendar date.' })
+  transactionTimeUnknown?: boolean;
   @ApiPropertyOptional({
     description:
       'Last official-receipt verification result (outcome, reasons, receipt host/hash metadata).',

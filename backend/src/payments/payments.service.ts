@@ -5727,6 +5727,11 @@ export class PaymentsService {
           ? metadata.receiverMatchStatus
           : null;
     const smsMatched = row.source === 'SMS' || row.smsMatchedAt != null;
+    const scanDateIssue = typeof scan.dateIssue === 'string' ? scan.dateIssue : null;
+    const transactionDate = typeof scan.transactionDate === 'string' ? scan.transactionDate : null;
+    const transactionTimeUnknown =
+      scan.transactionTimeUnknown === true ||
+      (transactionDate != null && scanDateIssue === 'MISSING');
     const rawReceiptVerification = this.objectValue(metadata.receiptVerification);
     const receiptVerification =
       typeof rawReceiptVerification.outcome === 'string'
@@ -5816,6 +5821,9 @@ export class PaymentsService {
       parserReason,
       currency,
       scanStatus: opts.scanStatus ?? this.computeScanStatus(row),
+      scanDateIssue,
+      transactionDate,
+      transactionTimeUnknown,
       ...(receiptVerification ? { receiptVerification } : {}),
       ...(opts.similarPayments !== undefined ? { similarPayments: opts.similarPayments } : {}),
       ...(opts.priorRewardedPayments !== undefined

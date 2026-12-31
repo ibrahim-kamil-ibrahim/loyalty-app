@@ -229,14 +229,14 @@ String? _normalizeAmount(String raw) {
 String _stripNonTransactionAmounts(String text) => text
     .replaceAll(
       RegExp(
-        r'\b(?:your\s+)?(?:current\s+)?balance(?:\s+is)?\s*[:=]?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*',
+        r'\b(?:your\s+)?(?:new\s+|available\s+|current\s+)?(?:(?:a/c|account|wallet)\s+)?balance(?:\s+is)?\s*[:=]?\s*(?:ETB|Birr|ብር)?\s*[0-9][0-9,.]*',
         caseSensitive: false,
       ),
       ' ',
     )
     .replaceAll(
       RegExp(
-        r'\b(?:service\s+charge|charge|fee|vat|tax|commission|discount)(?:\s*\([^)]*\))?\s*(?:of|=|:)?\s*(?:ETB|Birr)?\s*[0-9][0-9,.]*',
+        r'\b(?:service\s+charge|charge|fee|vat|tax|commission|discount|tip)(?:\s*\([^)]*\))?\s*(?:of|=|:)?\s*(?:ETB|Birr|ብር)?\s*[0-9][0-9,.]*',
         caseSensitive: false,
       ),
       ' ',
@@ -281,13 +281,13 @@ String? extractEbirrReference(String body) {
     ),
   ];
   for (final pattern in patterns) {
-    final match = pattern.firstMatch(text);
-    if (match == null) continue;
-    final ref = match.group(1)!.toUpperCase();
-    if (!RegExp(r'^[A-Z0-9][A-Z0-9_-]{3,39}$').hasMatch(ref)) continue;
-    if (!RegExp(r'\d').hasMatch(ref)) continue;
-    if (_invalidReferenceWords.contains(ref)) continue;
-    return ref;
+    for (final match in pattern.allMatches(text)) {
+      final ref = match.group(1)!.toUpperCase();
+      if (!RegExp(r'^[A-Z0-9][A-Z0-9_-]{3,39}$').hasMatch(ref)) continue;
+      if (!RegExp(r'\d').hasMatch(ref)) continue;
+      if (_invalidReferenceWords.contains(ref)) continue;
+      return ref;
+    }
   }
   return null;
 }

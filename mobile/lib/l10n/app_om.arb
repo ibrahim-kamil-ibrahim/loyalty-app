@@ -1042,5 +1042,10 @@
   "receiptReasonLowConfidence": "Suuraan ykn skriinishootiin ifa miti. Harkaan ilaalaa.",
   "receiptReasonProviderUnsupported": "Tajaajilli kun mirkaneessa suuraatiin ammallee hin deeggaru. Harkaan ilaalaa.",
   "receiptReasonProviderMismatch": "Tajaajilli filatame suuraa waliin hin walsu. Harkaan ilaalaa.",
-  "receiptReasonGeneric": "Kaffaltii kana harkaan ilaalaa."
+  "receiptReasonGeneric": "Kaffaltii kana harkaan ilaalaa.",
+  "scanRefAmbiguousBody": "Lakkoofsa \"{ref}\" dubbifne. OCR qubee O fi lakkoofsa 0 walitti makuu danda'a. Lakkoofsi yaadame: \"{suggestion}\". Hin ergin dura mirkaneessi.",
+  "scanRefConfirmTitle": "Lakkoofsa daldalaa mirkaneessi",
+  "scanRefUseSuggested": "Yaadame fayyadami",
+  "scanRefKeepAsRead": "Akka dubbifametti eeyyi",
+  "scanDateOnly": "{date} (yeroon hin ibsamne)"
 }

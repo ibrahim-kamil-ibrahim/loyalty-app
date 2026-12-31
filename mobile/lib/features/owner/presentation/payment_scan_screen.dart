@@ -25,6 +25,7 @@ import '../domain/owner_models.dart';
 import '../domain/payment_models.dart';
 import '../domain/payment_scan.dart';
 import '../domain/payment_shared_input.dart';
+import '../domain/reference_ambiguity.dart';
 import 'payment_scan_labels.dart';
 import 'widgets/owner_widgets.dart';
 
@@ -63,6 +64,10 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   String? _receiptUrl;
   String? _pendingImagePath;
   bool _prefilledFromShared = false;
+
+  /// Exact reference value the user explicitly confirmed when OCR reports a
+  /// possible O/0 ambiguity. Never populated by automatic correction.
+  String? _confirmedReferenceValue;
 
   String? _customerId;
   String? _customerLabel;
@@ -232,6 +237,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _prefilledFromShared = false;
       _receiptUrl = parsed.receiptLink;
       if (parsed.reference != null) _refCtrl.text = parsed.reference!;
+      _confirmedReferenceValue = null;
       _formError = null;
     });
     ownerSnack(
@@ -321,7 +327,10 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
         final qr = PaymentQrParser.parse(qrRaw);
         if (qr.hasResult) {
           setState(() {
-            if (qr.reference != null) _refCtrl.text = qr.reference!;
+            if (qr.reference != null) {
+              _refCtrl.text = qr.reference!;
+              _confirmedReferenceValue = null;
+            }
             if (qr.receiptLink != null) _receiptUrl = qr.receiptLink;
           });
         }
@@ -360,6 +369,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _prefilledFromShared = inputSource == 'SHARE';
       _formError = null;
       _refCtrl.text = draft.transactionRef ?? '';
+      _confirmedReferenceValue = null;
       _amountCtrl.text = draft.amountEtb ?? '';
       _payerNameCtrl.text = draft.payerName ?? '';
       _payerPhoneCtrl.text = draft.payerPhone ?? '';
@@ -372,8 +382,8 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       // Change A: never default to "now"; missing date stays empty for the
       // backend bad-date owner-review rule.
       _transactionAt = draft.transactionAt?.toUtc();
-      _transactionDate = null;
-      _transactionTimeUnknown = false;
+      _transactionDate = draft.transactionDate;
+      _transactionTimeUnknown = draft.transactionTimeUnknown;
       if (draft.providerId != null && registry.parserById(draft.providerId!) != null) {
         _providerId = draft.providerId!;
       }
@@ -473,6 +483,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     _transactionDate = prefill.transactionDate;
     _transactionTimeUnknown = prefill.transactionTimeUnknown;
     _refCtrl.text = prefill.transactionRef ?? '';
+    _confirmedReferenceValue = null;
     _amountCtrl.text = prefill.amountEtb ?? '';
     _payerNameCtrl.text = prefill.payerName ?? '';
     _payerPhoneCtrl.text = prefill.payerPhone ?? '';
@@ -693,6 +704,59 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     );
   }
 
+  ReferenceAmbiguity? _currentReferenceAmbiguity() =>
+      analyzeReferenceAmbiguity(_refCtrl.text, providerId: _providerId);
+
+  bool get _needsReferenceConfirmation {
+    final ambiguity = _currentReferenceAmbiguity();
+    return ambiguity != null && _confirmedReferenceValue != ambiguity.raw;
+  }
+
+  Future<bool> _confirmAmbiguousReferenceIfNeeded() async {
+    final ambiguity = _currentReferenceAmbiguity();
+    if (ambiguity == null) return true;
+    if (_confirmedReferenceValue == ambiguity.raw) return true;
+    final l10n = AppLocalizations.of(context);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.scanRefConfirmTitle),
+        content: Text(l10n.scanRefAmbiguousBody(ambiguity.raw, ambiguity.suggestion)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.commonCancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(ambiguity.raw),
+            child: Text(l10n.scanRefKeepAsRead),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(ambiguity.suggestion),
+            child: Text(l10n.scanRefUseSuggested),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return false;
+    setState(() {
+      _refCtrl.text = choice;
+      _confirmedReferenceValue = choice;
+    });
+    return true;
+  }
+
+  ({bool valid, String? reference}) _parseReferenceField(AppLocalizations l10n) {
+    final refText = _refCtrl.text.trim();
+    if (refText.isEmpty) return (valid: true, reference: null);
+    final reference = normalizeScanReference(refText);
+    if (reference == null) {
+      setState(() => _formError = l10n.scanRefInvalid);
+      return (valid: false, reference: null);
+    }
+    return (valid: true, reference: reference);
+  }
+
   Future<void> _submit() async {
     final l10n = AppLocalizations.of(context);
     final businessId = _businessId();
@@ -711,15 +775,15 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       return;
     }
 
-    final refText = _refCtrl.text.trim();
-    String? reference;
-    if (refText.isNotEmpty) {
-      reference = normalizeScanReference(refText);
-      if (reference == null) {
-        setState(() => _formError = l10n.scanRefInvalid);
-        return;
-      }
+    var referenceResult = _parseReferenceField(l10n);
+    if (!referenceResult.valid) return;
+    if (referenceResult.reference != null && _needsReferenceConfirmation) {
+      final confirmed = await _confirmAmbiguousReferenceIfNeeded();
+      if (!confirmed || !mounted) return;
+      referenceResult = _parseReferenceField(l10n);
+      if (!referenceResult.valid) return;
     }
+    final reference = referenceResult.reference;
 
     final amountText = _amountCtrl.text.trim();
     final whole = amountText.split('.').first.replaceFirst(RegExp(r'^0+'), '');
@@ -884,6 +948,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _receiptUrl = null;
       _pendingImagePath = null;
       _prefilledFromShared = false;
+      _confirmedReferenceValue = null;
       _customerId = null;
       _customerLabel = null;
       _idempotencyKey = null;
@@ -989,6 +1054,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     });
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
+    final referenceAmbiguity = _currentReferenceAmbiguity();
+    final pendingReferenceAmbiguity = referenceAmbiguity != null &&
+            _confirmedReferenceValue != referenceAmbiguity.raw
+        ? referenceAmbiguity
+        : null;
     final ownerBusiness = ref.watch(activeOwnerBusinessProvider);
     final ownerBusinessId = ownerBusiness?.id;
     final shift = ref.watch(staffShiftControllerProvider);
@@ -1177,7 +1247,10 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                               ? null
                               : (value) {
                                   if (value != null) {
-                                    setState(() => _providerId = value);
+                                    setState(() {
+                                      _providerId = value;
+                                      _confirmedReferenceValue = null;
+                                    });
                                   }
                                 },
                         ),
@@ -1186,11 +1259,86 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                           controller: _refCtrl,
                           enabled: !_submitting,
                           textCapitalization: TextCapitalization.characters,
+                          onChanged: (_) {
+                            setState(() {
+                              if (_confirmedReferenceValue != null &&
+                                  _confirmedReferenceValue !=
+                                      _refCtrl.text.trim().toUpperCase()) {
+                                _confirmedReferenceValue = null;
+                              }
+                            });
+                          },
                           decoration: InputDecoration(
                             labelText: l10n.scanRefLabel,
                             hintText: l10n.scanRefHint,
                           ),
                         ),
+                        if (pendingReferenceAmbiguity != null) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppPalette.warning.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: AppPalette.warning.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 18,
+                                      color: AppPalette.warning,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        l10n.scanRefAmbiguousBody(
+                                          pendingReferenceAmbiguity.raw,
+                                          pendingReferenceAmbiguity.suggestion,
+                                        ),
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  children: [
+                                    TextButton(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () => setState(() {
+                                                _confirmedReferenceValue =
+                                                    pendingReferenceAmbiguity.raw;
+                                              }),
+                                      child: Text(l10n.scanRefKeepAsRead),
+                                    ),
+                                    FilledButton.tonal(
+                                      onPressed: _submitting
+                                          ? null
+                                          : () => setState(() {
+                                                _refCtrl.text =
+                                                    pendingReferenceAmbiguity.suggestion;
+                                                _confirmedReferenceValue =
+                                                    pendingReferenceAmbiguity.suggestion;
+                                              }),
+                                      child: Text(l10n.scanRefUseSuggested),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                         TextField(
                           controller: _amountCtrl,
@@ -1211,9 +1359,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
                               onPressed: _submitting ? null : _pickDateTime,
                               icon: const Icon(Icons.schedule_rounded, size: 18),
                               label: Text(
-                                _transactionAt == null
-                                    ? l10n.scanTimeNotSet
-                                    : OwnerFormat.dateTime(_transactionAt),
+                                _transactionAt != null
+                                    ? OwnerFormat.dateTime(_transactionAt)
+                                    : _transactionDate != null
+                                        ? l10n.scanDateOnly(_transactionDate!)
+                                        : l10n.scanTimeNotSet,
                               ),
                             ),
                           ],

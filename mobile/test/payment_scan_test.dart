@@ -43,6 +43,38 @@ void main() {
     });
   });
 
+  group('PaymentReceiptOcrParser ZamZam date-only regression', () {
+    const zamzam = '''
+Dear TEST HOTEL, your account *******000000 has been credited with ETB 4,930.00 on 28/12/2026 by TEST HOTEL. Your current balance is ETB 20,000.00.
+https://receipt.zamzambank.com.et/receipt/000000000
+Make your transactions faster, safer, and easier with the ZamZam Digital App.
+Download the app and activate your account. Link:
+https://onelink.to/vr2rfd
+Thank you for banking with us!''';
+
+    test('keeps date-only, reference, receiver and receipt link from a ZamZam SMS screenshot', () {
+      final draft = PaymentReceiptOcrParser.parse(zamzam);
+      expect(draft.providerId, 'zamzam');
+      expect(draft.amountEtb, '4930.00');
+      expect(draft.transactionRef, '000000000');
+      expect(draft.transactionAt, isNull);
+      expect(draft.transactionDate, '2026-12-28');
+      expect(draft.transactionTimeUnknown, isTrue);
+      expect(draft.receiverName, 'TEST HOTEL');
+      expect(draft.receiverAccountMasked, '*******000000');
+      expect(draft.receiptUrl, 'https://receipt.zamzambank.com.et/receipt/000000000');
+    });
+
+    test('does not treat "Thank you for banking with us" as the receiver name', () {
+      final draft = PaymentReceiptOcrParser.parse(
+        'ZamZam Bank: ETB 4,930.00 has been credited to your account on 28/12/2026. '
+        'Thank you for banking with us!',
+      );
+      expect(draft.providerId, 'zamzam');
+      expect(draft.receiverName, isNull);
+    });
+  });
+
   group('PaymentReceiptOcrParser (on-device prefill only)', () {
     const receipt = '''
 CBE Birr

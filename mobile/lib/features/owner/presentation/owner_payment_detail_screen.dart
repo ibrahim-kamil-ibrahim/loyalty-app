@@ -1106,7 +1106,14 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       label: l10n.ownerTransactionRef,
                       value: item.transactionRef ?? l10n.scanNoReference,
                     ),
-                    _Row(label: l10n.ownerTransactionDate, value: OwnerFormat.dateTime(item.transactionAt)),
+                    _Row(
+                      label: l10n.ownerTransactionDate,
+                      value: item.transactionDate != null && item.transactionTimeUnknown
+                          ? l10n.scanDateOnly(item.transactionDate!)
+                          : item.scanDateIssue == 'MISSING'
+                              ? l10n.scanTimeNotSet
+                              : OwnerFormat.dateTime(item.transactionAt),
+                    ),
                     _Row(label: l10n.ownerReceivedDate, value: OwnerFormat.dateTime(item.receivedAt)),
                     if (item.scannedByName != null)
                       _Row(label: l10n.scanScannedBy, value: item.scannedByName!),

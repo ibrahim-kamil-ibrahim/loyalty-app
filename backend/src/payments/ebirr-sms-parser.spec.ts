@@ -139,6 +139,20 @@ describe('EBirr SMS parser — flexible templates', () => {
     expect(extractEbirrAmount('You have received ETB 0.00 from A B (0980030903)')).toBeNull();
   });
 
+  it('ignores a new A/C balance before the transaction amount and keeps reference exact', () => {
+    const parsed = parseEbirrSms(
+      'EBIRR',
+      'Your new A/C balance is ETB24175.00. Confirmed. ETB1000 Received from ' +
+        'Roba Abdala Sanii (251934109489), Date: 30/12/26 18:14:35 Ref:3064671383',
+    );
+    expect(parsed.amountEtb).toBe('1000');
+    expect(parsed.transactionRef).toBe('3064671383');
+    expect(parsed.transactionAt).toBe('2026-12-30T15:14:35.000Z');
+    expect(extractEbirrAmount('Your new A/C balance is ETB24175.00. ETB1000 Received'))
+      .toEqual({ amountEtb: '1000', currency: 'ETB' });
+    expect(extractEbirrReference('Transaction Receipt Ref: 3064671383')).toBe('3064671383');
+  });
+
   it.each([
     ['+251980030903', '+251980030903'],
     ['251980030903', '+251980030903'],

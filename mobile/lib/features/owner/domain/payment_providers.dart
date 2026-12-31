@@ -166,14 +166,14 @@ abstract class BasePaymentParser implements PaymentSmsParser {
   /// Extracts an exact ETB decimal string (never a double).
   static String? extractAmount(String body) {
     final patterns = <RegExp>[
-      RegExp(r'(?:ETB|Birr|ብር)\s*[:#]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false),
+      RegExp(r'(?:ETB|Birr|ብር)\s*[:#-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false),
       RegExp(r'([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)', caseSensitive: false),
     ];
     for (final pattern in patterns) {
-      final match = pattern.firstMatch(body);
-      if (match == null) continue;
-      final normalized = _normalizeAmount(match.group(1)!);
-      if (normalized != null) return normalized;
+      for (final match in pattern.allMatches(body)) {
+        final normalized = _normalizeAmount(match.group(1)!);
+        if (normalized != null) return normalized;
+      }
     }
     return null;
   }
@@ -226,15 +226,15 @@ abstract class BasePaymentParser implements PaymentSmsParser {
       ),
     ];
     for (final pattern in patterns) {
-      final match = pattern.firstMatch(body);
-      if (match == null) continue;
-      final ref = match.group(1)!.toUpperCase();
-      // Require a digit so words like "SUCCESS" are not mistaken for refs.
-      if (!RegExp(r'\d').hasMatch(ref)) continue;
+      for (final match in pattern.allMatches(body)) {
+        final ref = match.group(1)!.toUpperCase();
+        // Require a digit so words like "SUCCESS" are not mistaken for refs.
+        if (!RegExp(r'\d').hasMatch(ref)) continue;
 
-      // Avoid capturing common trailing words.
-      if (const {'SUCCESS', 'FAILED', 'COMPLETED', 'PAYMENT'}.contains(ref)) continue;
-      return ref;
+        // Avoid capturing common trailing words.
+        if (const {'SUCCESS', 'FAILED', 'COMPLETED', 'PAYMENT'}.contains(ref)) continue;
+        return ref;
+      }
     }
     return null;
   }
@@ -548,10 +548,17 @@ abstract class BasePaymentParser implements PaymentSmsParser {
   /// calendar date (`YYYY-MM-DD`) with `instant = null` — never a fabricated
   /// 00:00 time.
   static ({DateTime? instant, String? dateOnly}) extractDateInfo(String body) {
+    // OCR text often separates date/time with a newline, several spaces, or a
+    // separate "Time:" label.
     final iso = RegExp(
-      r'(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?',
+      r'(\d{4})-(\d{1,2})-(\d{1,2})(?:[T,\s]+(?:(?:at|time)\s*:?\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      caseSensitive: false,
     ).firstMatch(body);
     if (iso != null) {
+      final dateOnly = _formatDateOnly(iso.group(1), iso.group(2), iso.group(3));
+      if (iso.group(4) == null) {
+        return (instant: null, dateOnly: dateOnly);
+      }
       return (
         instant: _addisToUtc(
           iso.group(1),
@@ -560,14 +567,14 @@ abstract class BasePaymentParser implements PaymentSmsParser {
           iso.group(4),
           iso.group(5),
           iso.group(6),
-          null,
+          iso.group(7),
         ),
         dateOnly: null,
       );
     }
 
     final slash = RegExp(
-      r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:at)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      r'(\d{1,2})/(\d{1,2})/(\d{4})(?:\s*(?:(?:at|time)\s*:?\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
       caseSensitive: false,
     ).firstMatch(body);
     if (slash != null) {
@@ -590,7 +597,7 @@ abstract class BasePaymentParser implements PaymentSmsParser {
     }
 
     final mdy = RegExp(
-      r'\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:\s*(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      r'\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:\s*(?:(?:at|time)\s*:?\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
       caseSensitive: false,
     ).firstMatch(body);
     if (mdy != null) {
@@ -614,7 +621,7 @@ abstract class BasePaymentParser implements PaymentSmsParser {
     }
 
     final dmy = RegExp(
-      r'(\d{1,2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\s+(\d{4})(?:\s*(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
+      r'(\d{1,2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Za-z]*\s+(\d{4})(?:\s*(?:(?:at|time)\s*:?\s*)?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?)?',
       caseSensitive: false,
     ).firstMatch(body);
     if (dmy != null) {

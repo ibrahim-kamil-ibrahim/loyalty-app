@@ -1,7 +1,7 @@
 name: loyalty
 description: "Loyalty Coin mobile client and staff app."
 publish_to: "none"
-version: 0.1.0+3
+version: 0.1.0+4
 
 environment:
   sdk: ^3.13.0

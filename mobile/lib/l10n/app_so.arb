@@ -1197,5 +1197,10 @@
   "receiptReasonLowConfidence": "Sawirka ama screenshot-ku ma cadda. Gacanta ku eeg.",
   "receiptReasonProviderUnsupported": "Bixiyahan lama taageero xaqiijinta sawirka weli. Gacanta ku eeg.",
   "receiptReasonProviderMismatch": "Bixiyaha la doortay ma haysto sawirka. Gacanta ku eeg.",
-  "receiptReasonGeneric": "Lacag-bixintan gacanta ku eeg."
+  "receiptReasonGeneric": "Lacag-bixintan gacanta ku eeg.",
+  "scanRefAmbiguousBody": "We read \"{ref}\". OCR can confuse letter O and digit 0. Suggested reference: \"{suggestion}\". Confirm before submitting.",
+  "scanRefConfirmTitle": "Confirm transaction reference",
+  "scanRefUseSuggested": "Use suggested",
+  "scanRefKeepAsRead": "Keep as read",
+  "scanDateOnly": "{date} (waqtiga lama sheegin)"
 }

@@ -1,3 +1,5 @@
+import 'reference_ambiguity.dart';
+
 // Domain models for WAFA Smart Payment Rewards.
 //
 // All models are immutable. Money is kept as exact decimal strings — never
@@ -130,6 +132,12 @@ class ParsedPayment {
       successful &&
       transactionRef != null &&
       classification == PaymentSmsClassification.incomingPayment;
+
+  /// Possible OCR O/0 ambiguity; the reference itself is never auto-corrected.
+  ReferenceAmbiguity? get referenceAmbiguity =>
+      analyzeReferenceAmbiguity(transactionRef, providerId: providerId);
+
+  bool get referenceNeedsConfirmation => referenceAmbiguity != null;
 }
 
 class PaymentParseResult {
@@ -265,6 +273,9 @@ class PaymentItem {
     this.parserReason,
     this.currency,
     this.scanStatus = 'NEEDS_OWNER_REVIEW',
+    this.scanDateIssue,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     this.receiptVerification,
     this.similarPayments = const [],
     this.priorRewardedPayments = const [],
@@ -313,6 +324,13 @@ class PaymentItem {
   final String? parserReason;
   final String? currency;
   final String scanStatus;
+
+  /// MISSING | FUTURE | TOO_OLD for scans whose date needs review.
+  final String? scanDateIssue;
+
+  /// Addis calendar date YYYY-MM-DD when the payment message only had a date.
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
   final ReceiptVerification? receiptVerification;
   final List<PaymentCandidate> similarPayments;
   final List<PaymentCandidate> priorRewardedPayments;
@@ -383,6 +401,9 @@ class PaymentItem {
         parserReason: json['parserReason'] as String?,
         currency: json['currency'] as String?,
         scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
+        scanDateIssue: json['scanDateIssue'] as String?,
+        transactionDate: json['transactionDate'] as String?,
+        transactionTimeUnknown: json['transactionTimeUnknown'] as bool? ?? false,
         receiptVerification: json['receiptVerification'] is Map
             ? ReceiptVerification.fromJson(
                 Map<String, dynamic>.from(json['receiptVerification'] as Map),

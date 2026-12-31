@@ -41,6 +41,11 @@ describe('payment parsing helpers', () => {
     expect(normalizeTransactionRef(null)).toBeNull();
   });
 
+  it('never silently corrects visually ambiguous O/0 references', () => {
+    expect(normalizeTransactionRef('FT26357MOMZ8')).toBe('FT26357MOMZ8');
+    expect(normalizeTransactionRef('ft26357m0mz8')).toBe('FT26357M0MZ8');
+  });
+
   it('validates exact ETB amounts without float math', () => {
     expect(normalizePaymentAmount('500')).toEqual({ ok: true, amount: '500', santim: 50000n });
     expect(normalizePaymentAmount('500.50')).toMatchObject({ ok: true, santim: 50050n });

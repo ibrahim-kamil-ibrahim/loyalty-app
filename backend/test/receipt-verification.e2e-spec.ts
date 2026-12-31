@@ -89,6 +89,13 @@ const testReceiptVerifier = new ReceiptLinkVerifier({
       enabled: true,
       allowedContentTypes: ['text/html'],
     },
+    {
+      providerId: 'zamzam',
+      host: 'receipt.zamzambank.com.et',
+      port: 443,
+      enabled: false,
+      allowedContentTypes: ['text/html'],
+    },
   ],
   parsers: [receiptParser],
   resolveDns: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -466,6 +473,43 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.payment.coinsAwarded).toBe(0);
     expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
   });
+
+  it('keeps a ZamZam date-only OCR SMS as date-only and Manual review (host disabled), never scan-date-missing', async () => {
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Dear ${RECEIVER_NAME}, your account *******000000 has been credited with ETB 4,930.00 ` +
+        'on 28/12/2026 by TEST HOTEL. Your current balance is ETB 20,000.00.\n' +
+        'https://receipt.zamzambank.com.et/receipt/000000000\n' +
+        'Make your transactions faster, safer, and easier with the ZamZam Digital App.\n' +
+        'Download the app and activate your account. Link:\n' +
+        'https://onelink.to/vr2rfd\n' +
+        'Thank you for banking with us!',
+    };
+    ocr.error = null;
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'zamzam')
+      .field('amountEtb', '4930.00')
+      .field('idempotencyKey', 'verify-photo-zamzam-0001')
+      .attach('file', png(4), { filename: 'zamzam.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_SOURCE_DISABLED');
+    expect(response.body.payment.failureReason).toBe('RECEIPT_SOURCE_DISABLED');
+    expect(response.body.payment.transactionRef).toBe('000000000');
+    expect(response.body.payment.transactionDate).toBe('2026-12-28');
+    expect(response.body.payment.transactionTimeUnknown).toBe(true);
+    expect(response.body.payment.scanDateIssue).toBeNull();
+    expect(response.body.payment.receiverName).toBe(RECEIVER_NAME);
+    expect(response.body.payment.receiverAccountMasked).toBe('*******000000');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+  }, 30_000);
 
   it('lets staff submit verification, but keeps tenant isolation and owner-only reward', async () => {
     const ref = 'TSTSTAFF09';

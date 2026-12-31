@@ -1281,5 +1281,21 @@
   "receiptReasonLowConfidence": "The photo or screenshot is unclear. Review manually.",
   "receiptReasonProviderUnsupported": "This provider is not supported by photo verification yet. Review manually.",
   "receiptReasonProviderMismatch": "The selected provider does not match the photo. Review manually.",
-  "receiptReasonGeneric": "Review this payment manually."
+  "receiptReasonGeneric": "Review this payment manually.",
+  "scanRefAmbiguousBody": "We read \"{ref}\". OCR can confuse letter O and digit 0. Suggested reference: \"{suggestion}\". Confirm before submitting.",
+  "@scanRefAmbiguousBody": {
+    "placeholders": {
+      "ref": {"type": "String"},
+      "suggestion": {"type": "String"}
+    }
+  },
+  "scanRefConfirmTitle": "Confirm transaction reference",
+  "scanRefUseSuggested": "Use suggested",
+  "scanRefKeepAsRead": "Keep as read",
+  "scanDateOnly": "{date} (time not provided)",
+  "@scanDateOnly": {
+    "placeholders": {
+      "date": {"type": "String"}
+    }
+  }
 }

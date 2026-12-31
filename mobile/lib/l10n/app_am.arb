@@ -1042,5 +1042,10 @@
   "receiptReasonLowConfidence": "ፎቶው ወይም ስክሪንሾቱ ግልጽ አይደለም። በእጅ ይመልከቱ።",
   "receiptReasonProviderUnsupported": "ይህ አገልግሎት በፎቶ ማረጋገጫ ገና አይደገፍም። በእጅ ይመልከቱ።",
   "receiptReasonProviderMismatch": "የተመረጠው አገልግሎት ከፎቶው ጋር አይዛመድም። በእጅ ይመልከቱ።",
-  "receiptReasonGeneric": "ይህን ክፍያ በእጅ ይመልከቱ።"
+  "receiptReasonGeneric": "ይህን ክፍያ በእጅ ይመልከቱ።",
+  "scanRefAmbiguousBody": "We read \"{ref}\". OCR can confuse letter O and digit 0. Suggested reference: \"{suggestion}\". Confirm before submitting.",
+  "scanRefConfirmTitle": "Confirm transaction reference",
+  "scanRefUseSuggested": "Use suggested",
+  "scanRefKeepAsRead": "Keep as read",
+  "scanDateOnly": "{date} (ሰዓቱ አልተገለጸም)"
 }

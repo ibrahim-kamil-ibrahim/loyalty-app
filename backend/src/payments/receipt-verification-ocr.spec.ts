@@ -52,6 +52,39 @@ describe('receipt verification OCR extraction', () => {
     expect(result.receiptUrl).toBe('https://mbreciept.cbe.com.et/v2-TESTTOKEN');
   });
 
+  it('extracts a ZamZam date-only SMS with receiver, reference, account and receipt link', () => {
+    const result = extractReceiptFieldsFromOcr(
+      'Dear TEST HOTEL, your account *******000000 has been credited with ETB 4,930.00 ' +
+        'on 28/12/2026 by TEST HOTEL. Your current balance is ETB 20,000.00.\n' +
+        'https://receipt.zamzambank.com.et/receipt/000000000\n' +
+        'Make your transactions faster, safer, and easier with the ZamZam Digital App.\n' +
+        'Download the app and activate your account. Link:\n' +
+        'https://onelink.to/vr2rfd\n' +
+        'Thank you for banking with us!',
+    );
+    expect(result.providerId).toBe('zamzam');
+    expect(result.classification).toBe('INCOMING_PAYMENT');
+    expect(result.amountEtb).toBe('4930.00');
+    expect(result.transactionRef).toBe('000000000');
+    expect(result.transactionAt).toBeNull();
+    expect(result.transactionDate).toBe('2026-12-28');
+    expect(result.transactionTimeUnknown).toBe(true);
+    expect(result.receiverName).toBe('TEST HOTEL');
+    expect(result.receiverAccount).toBe('*******000000');
+    expect(result.receiptUrl).toBe('https://receipt.zamzambank.com.et/receipt/000000000');
+    expect(result.reason).toBeNull();
+  });
+
+  it('never treats marketing text as the receiver name', () => {
+    const result = extractReceiptFieldsFromOcr(
+      'ZamZam Bank: ETB 4,930.00 has been credited to your account on 28/12/2026. ' +
+        'Thank you for banking with us!',
+    );
+    expect(result.providerId).toBe('zamzam');
+    expect(result.classification).toBe('INCOMING_PAYMENT');
+    expect(result.receiverName).toBeNull();
+  });
+
   it('classifies debit/outgoing messages so they never earn coins', () => {
     const cbeDebit = extractReceiptFieldsFromOcr(
       'CBE: Dear TEST OWNER your Account 1*******4375 has been Debited with ETB700.00 ' +

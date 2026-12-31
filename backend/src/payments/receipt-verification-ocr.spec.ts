@@ -101,6 +101,26 @@ describe('receipt verification OCR extraction', () => {
     expect(telebirrDebit.classification).toBe('OUTGOING_PAYMENT');
   });
 
+  it('extracts EBirr Id reference and wrapped link from an outgoing screenshot but classifies it outgoing', () => {
+    const result = extractReceiptFieldsFromOcr(
+      'EBIRR-KAAFI->\n' +
+        'Id:803059335437\n' +
+        'ETB25,Charges:ETB0.15\n' +
+        'VAT:ETB0 sent to TEST RECIPIENT(901234567)\n' +
+        'at 31/12/26 14:50:12, Your\n' +
+        'balance is ETB401.11.\n' +
+        'https://receipt\n' +
+        '.ebirr.com/kaafimf\n' +
+        '/TESTTOKEN123',
+    );
+    expect(result.providerId).toBe('ebirr');
+    expect(result.classification).toBe('OUTGOING_PAYMENT');
+    expect(result.transactionRef).toBe('803059335437');
+    expect(result.amountEtb).toBe('25');
+    expect(result.transactionAt).toBe('2026-12-31T11:50:12.000Z');
+    expect(result.receiptUrl).toBe('https://receipt.ebirr.com/kaafimf/TESTTOKEN123');
+  });
+
   it('marks empty or unreadable OCR as unknown/unreadable, never incoming', () => {
     expect(extractReceiptFieldsFromOcr('   ').classification).toBe('UNKNOWN');
     const garbage = extractReceiptFieldsFromOcr('lorem ipsum dolor sit amet');

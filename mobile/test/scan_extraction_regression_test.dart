@@ -124,6 +124,42 @@ void main() {
     });
   });
 
+  group('EBirr outgoing sender screenshot (fake fixture)', () {
+    const outgoingScreenshot = '''EBIRR-KAAFI->
+Id:803059335437
+ETB25,Charges:ETB0.15
+VAT:ETB0 sent to TEST RECIPIENT(901234567)
+at 31/12/26 14:50:12, Your
+balance is ETB401.11.
+https://receipt
+.ebirr.com/kaafimf
+/TESTTOKEN123''';
+
+    test('OCR reads Id reference, amount, date and wrapped receipt link', () {
+      final draft = PaymentReceiptOcrParser.parse(outgoingScreenshot);
+      expect(draft.providerId, 'ebirr');
+      expect(draft.transactionRef, '803059335437');
+      expect(draft.amountEtb, '25');
+      expect(draft.transactionAt, DateTime.utc(2026, 12, 31, 11, 50, 12));
+      expect(
+        draft.receiptUrl,
+        'https://receipt.ebirr.com/kaafimf/TESTTOKEN123',
+      );
+    });
+
+    test('EBirr parser classifies the sender-side screenshot as outgoing, never incoming', () {
+      final result = registry.parse(PaymentSms(
+        sender: 'EBIRR',
+        body: outgoingScreenshot,
+        receivedAt: DateTime.utc(2026, 12, 31, 11, 51),
+      ));
+      expect(result.status, PaymentParseStatus.ignored);
+      expect(result.reason, 'OUTGOING_PAYMENT');
+      expect(result.payment, isNull);
+      expect(extractEbirrReference('EBIRR-KAAFI-> Id:803059335437'), '803059335437');
+    });
+  });
+
   group('EBirr amount and reference extraction regression (fake fixture)', () {
     test('OCR balance-first EBirr receipt extracts the transaction amount, not balance', () {
       final draft = PaymentReceiptOcrParser.parse(

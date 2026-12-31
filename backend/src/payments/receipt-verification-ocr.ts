@@ -94,8 +94,27 @@ export function detectProviderFromOcrText(text: string): string | null {
   return bestId;
 }
 
+function repairWrappedUrls(raw: string): string {
+  let value = raw;
+  const joinFragment = /(https?:\/\/[^\s"'<>]+)\s+(?=[./][A-Za-z0-9])/gi;
+  const joinScheme = /(https?:\/\/)\s+(?=[A-Za-z0-9])/gi;
+  for (let pass = 0; pass < 8; pass++) {
+    const next = value
+      .replace(joinFragment, (_match, url: string) => url)
+      .replace(joinScheme, (_match, scheme: string) => scheme);
+    if (next === value) break;
+    value = next;
+  }
+  return value;
+}
+
 function cleanText(raw: string): string {
-  return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00a0/g, ' ').trim().slice(0, 6000);
+  return repairWrappedUrls(raw)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .slice(0, 6000);
 }
 
 function extractReceiptUrl(text: string): string | null {

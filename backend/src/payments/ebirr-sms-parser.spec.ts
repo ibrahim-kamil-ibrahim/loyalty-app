@@ -178,6 +178,16 @@ describe('EBirr SMS parser — flexible templates', () => {
     expect(parsed.amountEtb).toBe('5');
   });
 
+  it('extracts Id references and classifies KAAFI arrow/sent-to messages as outgoing', () => {
+    const body =
+      'EBIRR-KAAFI-> Id:803059335437 ETB25,Charges:ETB0.15 VAT:ETB0 sent to ' +
+      'TEST RECIPIENT(901234567) at 31/12/26 14:50:12, Your balance is ETB401.11.';
+    const parsed = parseEbirrSms('EBIRR', body);
+    expect(parsed.classification).toBe('OUTGOING_PAYMENT');
+    expect(parsed.transactionRef).toBe('803059335437');
+    expect(extractEbirrReference('Id: 803059335437')).toBe('803059335437');
+  });
+
   it('extracts multiple date/time formats as Addis Ababa time', () => {
     const cases: Array<[string, string]> = [
       ['30/12/26 18:14:35', '2026-12-30T15:14:35.000Z'],

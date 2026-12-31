@@ -249,9 +249,11 @@ abstract final class PaymentReceiptOcrParser {
     if (text.isEmpty) return const ReceiptOcrDraft();
     final bounded = text.length > 6000 ? text.substring(0, 6000) : text;
     final providerId = _detectProvider(bounded);
-    // OCR often breaks a date/time or REF label with newlines or repeated
-    // spaces. Transactional fields are extracted from one normalized line.
-    final compact = bounded.replaceAll(RegExp(r'[ \t\r\n]+'), ' ').trim();
+    // OCR often breaks a date/time, REF label or receipt URL with newlines or
+    // repeated spaces. Repair wrapped URLs first, then extract transactional
+    // fields from one normalized line.
+    final repaired = _repairWrappedUrls(bounded);
+    final compact = repaired.replaceAll(RegExp(r'[ \t\r\n]+'), ' ').trim();
 
     String? transactionRef = _validRef(BasePaymentParser.extractReference(compact));
     String? amountEtb = _extractAmount(compact);
@@ -292,17 +294,37 @@ abstract final class PaymentReceiptOcrParser {
       transactionAt: transactionAt,
       transactionDate: transactionDate,
       transactionTimeUnknown: transactionTimeUnknown,
-      payerName: _extractPayerName(bounded),
+      payerName: _extractPayerName(repaired),
       payerPhone: BasePaymentParser.extractPhone(compact),
-      payerAccountMasked: _extractPayerAccount(bounded),
-      receiverName: _extractReceiverName(bounded),
-      receiverAccountMasked: _extractReceiverAccount(bounded),
-      receiptUrl: BasePaymentParser.extractReceiptUrl(bounded),
+      payerAccountMasked: _extractPayerAccount(repaired),
+      receiverName: _extractReceiverName(repaired),
+      receiverAccountMasked: _extractReceiverAccount(repaired),
+      receiptUrl: BasePaymentParser.extractReceiptUrl(compact),
       referenceAmbiguity: analyzeReferenceAmbiguity(
         transactionRef,
         providerId: providerId ?? '',
       ),
     );
+  }
+
+  static String _repairWrappedUrls(String text) {
+    var value = text;
+    final joinFragment = RegExp(
+      r'(https?://[^\s<>"\x27]+)\s+(?=[./][A-Za-z0-9])',
+      caseSensitive: false,
+    );
+    final joinScheme = RegExp(
+      r'(https?://)\s+(?=[A-Za-z0-9])',
+      caseSensitive: false,
+    );
+    for (var pass = 0; pass < 8; pass++) {
+      final next = value
+          .replaceAllMapped(joinFragment, (match) => match.group(1)!)
+          .replaceAllMapped(joinScheme, (match) => match.group(1)!);
+      if (next == value) break;
+      value = next;
+    }
+    return value;
   }
 
   static String? _detectProvider(String text) {

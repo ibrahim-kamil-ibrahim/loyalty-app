@@ -135,7 +135,15 @@ final _reversalPatterns = <RegExp>[
 
 final _outgoingPatterns = <RegExp>[
   RegExp(r'\byou\s+have\s+(?:successfully\s+)?(?:sent|paid|transferred|withdrawn)\b', caseSensitive: false),
+  RegExp(r'\byou\s+sent\b', caseSensitive: false),
   RegExp(r'\b(?:sent|transferred|paid)\s+(?:etb|birr)?\s*[0-9][0-9,.]*\s*(?:etb|birr)?\s+to\b', caseSensitive: false),
+  // EBirr KAAFI outgoing SMS orders the amount before "sent to" and may
+  // include Charges/VAT clauses in between.
+  RegExp(
+    r'\b(?:etb|birr)\s*[0-9][0-9,.]*(?:\s*,?\s*charges?\s*[:=]?\s*(?:etb|birr)?\s*[0-9][0-9,.]*)?(?:\s*,?\s*vat\s*[:=]?\s*(?:etb|birr)?\s*[0-9][0-9,.]*)?\s+sent\s+to\s+(?!you\b)',
+    caseSensitive: false,
+  ),
+  RegExp(r'\bebirr[^a-z0-9]+(?:kaafi[^a-z0-9]+)?->', caseSensitive: false),
   RegExp(r'\b(?:etb|birr)\s*[0-9][0-9,.]*\s+(?:has\s+been\s+)?(?:debited|withdrawn|sent|transferred|paid)\b', caseSensitive: false),
   RegExp(r'\bdebited\s+(?:from|with|your)\b', caseSensitive: false),
   RegExp(r'\bwithdrawal\b', caseSensitive: false),
@@ -277,6 +285,11 @@ String? extractEbirrReference(String body) {
     ),
     RegExp(
       r'\b(?:transaction\s*id|tx\s*id)\b\s*[:#=-]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})',
+      caseSensitive: false,
+    ),
+    // EBirr KAAFI SMS often labels the transaction reference as "Id: ...".
+    RegExp(
+      r'\bid\b\s*[:#=-]\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})',
       caseSensitive: false,
     ),
   ];

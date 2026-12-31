@@ -85,7 +85,12 @@ const REVERSAL_PATTERNS = [
 
 const OUTGOING_PATTERNS = [
   /\byou\s+have\s+(?:successfully\s+)?(?:sent|paid|transferred|withdrawn)\b/i,
+  /\byou\s+sent\b/i,
   /\b(?:sent|transferred|paid)\s+(?:etb|birr)?\s*[0-9][0-9,.]*\s*(?:etb|birr)?\s+to\b/i,
+  // EBirr KAAFI outgoing SMS orders the amount before "sent to" and may
+  // include Charges/VAT clauses in between.
+  /\b(?:etb|birr)\s*[0-9][0-9,.]*(?:\s*,?\s*charges?\s*[:=]?\s*(?:etb|birr)?\s*[0-9][0-9,.]*)?(?:\s*,?\s*vat\s*[:=]?\s*(?:etb|birr)?\s*[0-9][0-9,.]*)?\s+sent\s+to\s+(?!you\b)/i,
+  /\bebirr[^a-z0-9]+(?:kaafi[^a-z0-9]+)?->/i,
   /\b(?:etb|birr)\s*[0-9][0-9,.]*\s+(?:has\s+been\s+)?(?:debited|withdrawn|sent|transferred|paid)\b/i,
   /\bdebited\s+(?:from|with|your)\b/i,
   /\bwithdrawal\b/i,
@@ -224,6 +229,8 @@ export function extractEbirrReference(body: string): string | null {
     /\b(?:transaction|txn|trx|trans|transfer)\s*\.?\s*(?:id|no\.?|number|ref(?:erence)?|code)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\b(?:ref(?:erence)?|rrn)\b\s*\.?\s*(?:no\.?|number|id|code)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\b(?:transaction\s*id|tx\s*id)\b\s*[:#=-]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
+    // EBirr KAAFI SMS often labels the transaction reference as "Id: ...".
+    /\bid\b\s*[:#=-]\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
   ];
   for (const pattern of patterns) {
     for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {

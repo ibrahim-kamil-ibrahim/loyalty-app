@@ -57,6 +57,14 @@ String receiptReasonLabel(AppLocalizations l10n, String code) =>
         l10n.receiptReasonReceiverUnclear,
       'RECEIPT_LINK_MISSING' => l10n.receiptReasonLinkMissing,
       'MISSING_DATE' => l10n.receiptReasonDateMissing,
+      'MISSING_REFERENCE' => l10n.receiptReasonReferenceMissing,
+      'PAYMENT_TOO_OLD' => l10n.receiptReasonPaymentOld,
+      'PAYMENT_DATE_IN_FUTURE' => l10n.receiptReasonPaymentFuture,
+      'PAYMENT_NOT_SUCCESSFUL' => l10n.receiptReasonPaymentNotSuccessful,
+      'PAYER_NOT_IDENTIFIED' ||
+      'PAYER_NOT_MATCHED' ||
+      'PAYER_AMBIGUOUS' =>
+        l10n.receiptReasonPayerReview,
       'DUPLICATE_REFERENCE' => l10n.receiptReasonDuplicateReference,
       'RECEIPT_HOST_NOT_ALLOWED' ||
       'RECEIPT_URL_INVALID' ||
@@ -132,6 +140,14 @@ String scanConflictLabel(AppLocalizations l10n, String code) =>
       'TELEBIRR_REQUIRES_MANUAL_REVIEW' => l10n.scanConflictTelebirrManualReview,
       'TELEBIRR_DUPLICATE_TRANSACTION' => l10n.scanConflictTelebirrDuplicate,
       'TELEBIRR_AMOUNT_MISMATCH' => l10n.scanConflictTelebirrAmount,
+      'PAYER_NOT_IDENTIFIED' ||
+      'PAYER_NOT_MATCHED' ||
+      'PAYER_AMBIGUOUS' =>
+        l10n.receiptReasonPayerReview,
+      'PAYMENT_TOO_OLD' => l10n.receiptReasonPaymentOld,
+      'PAYMENT_DATE_IN_FUTURE' => l10n.receiptReasonPaymentFuture,
+      'PAYMENT_NOT_SUCCESSFUL' => l10n.receiptReasonPaymentNotSuccessful,
+      'MISSING_REFERENCE' => l10n.receiptReasonReferenceMissing,
       _ => l10n.scanConflictGeneric,
     };
 

@@ -682,10 +682,14 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       return value.isEmpty ? null : value;
     }
 
+    final autoProcess = widget.isOwner
+        ? (ref.read(ownerPaymentControllerProvider).value?.settings.autoProcessTrusted ?? false)
+        : false;
     return PaymentScanRequest(
       captureType: _captureType,
       providerId: _providerId,
       amountEtb: amount,
+      autoProcess: autoProcess,
       transactionAt: _transactionAt,
       transactionDate: _transactionDate,
       transactionTimeUnknown: _transactionTimeUnknown,
@@ -1644,7 +1648,12 @@ class _ScanResultCard extends StatelessWidget {
         ? receiptOutcomeLabel(l10n, verification.outcome)
         : scanStatusLabel(l10n, result.scanStatus);
     final conflictCodes = hasVerification
-        ? verification.reasons
+        ? <String>[
+            ...verification.reasons,
+            if (payment.failureReason != null &&
+                !verification.reasons.contains(payment.failureReason))
+              payment.failureReason!,
+          ]
         : <String>[
             ...result.conflicts,
             if (payment.failureReason != null &&

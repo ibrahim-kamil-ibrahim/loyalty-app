@@ -262,6 +262,26 @@ export function normalizeTransactionRef(raw: string | null | undefined): string 
   return PAYMENT_REF_PATTERN.test(value) ? value : null;
 }
 
+/**
+ * Validate and preserve the exact receipt link for owner display. This is only
+ * storage validation; it does not authorize the backend to fetch the link or
+ * the mobile app to open it. Official-host checks remain separate.
+ */
+export function normalizeReceiptUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim();
+  if (!value || value.length > 2048) return null;
+  if (/[\u0000-\u0020\u007f<>"'\\]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (!url.hostname) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 /** Validate an exact decimal ETB amount string and return it normalized for Prisma. */
 export function normalizePaymentAmount(raw: string): { ok: true; amount: string; santim: bigint } | { ok: false } {
   const value = raw.trim();

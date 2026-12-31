@@ -41,6 +41,7 @@ import {
   normalizeFullPayerName,
   normalizePaymentAmount,
   normalizePayerAccountMasked,
+  normalizeReceiptUrl,
   normalizeReceiverName,
   normalizeSmsFingerprint,
   normalizeTransactionRef,
@@ -216,6 +217,7 @@ type ScanContext = {
   payerAccountMasked: string | null;
   receiverName: string | null;
   receiverAccountMasked: string | null;
+  receiptUrl: string | null;
   receiverMatchStatus: 'MATCHED_HINT' | 'MISMATCH' | 'MISSING_ACCOUNT' | 'NOT_CONFIGURED';
   scanDateIssue: 'MISSING' | 'FUTURE' | 'TOO_OLD' | null;
   inputSource: 'SHARE' | 'PASTE' | null;
@@ -229,7 +231,7 @@ type DbClient = PrismaService | Prisma.TransactionClient;
 type PaymentExtras = { customerCode?: string | null; walletBalance?: number | null };
 
 type ReceiptAssessment = {
-  /** Minimal metadata safe to persist; never contains the raw URL or page body. */
+  /** Minimal verification metadata; never contains the fetched page body. */
   metadata: Record<string, unknown> | null;
   conflicts: string[];
   /** True only when a link was present, fetched, parsed and matched every check. */
@@ -896,6 +898,7 @@ export class PaymentsService {
     const receiverAccountRaw = input.receiverAccount?.trim() || null;
     const receiverAccount = normalizeAccountIdentifier(receiverAccountRaw);
     const receiverAccountMasked = receiverAccount?.masked ?? null;
+    const receiptUrl = normalizeReceiptUrl(input.receiptUrl);
 
     let selectedCustomerId: string | null = null;
     if (input.customerId) {
@@ -1025,6 +1028,7 @@ export class PaymentsService {
               payerAccountMasked,
               receiverName,
               receiverAccountMasked,
+              receiptUrl,
               receiverMatchStatus,
               scanDateIssue,
               inputSource: input.inputSource ?? null,
@@ -1680,6 +1684,7 @@ export class PaymentsService {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'INVALID_PAYMENT_AMOUNT', 'Invalid payment amount.');
     }
     const ref = normalizeTransactionRef(input.transactionRef);
+    const receiptUrl = normalizeReceiptUrl(input.receiptUrl);
     const phone = normalizeCustomerPhone(input.customerPhone);
     const transactionAt = new Date(input.transactionAt);
     const receivedAt = input.receivedAt ? new Date(input.receivedAt) : new Date();
@@ -1973,6 +1978,7 @@ export class PaymentsService {
             createdById: actor.sub,
             metadata: {
               parserVersion: input.parserVersion ?? null,
+              ...(receiptUrl ? { receiptUrl } : {}),
               ...(isEbirr
                 ? {
                     ebirr: {
@@ -2068,6 +2074,7 @@ export class PaymentsService {
       ...(transactionDate ? { transactionDate } : {}),
       ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
       ...(senderName ? { senderName } : {}),
+      ...(receiptUrl ? { receiptUrl } : {}),
       receiverMatchStatus: receiverMatch.status,
       smsReceiver: {
         status: receiverMatch.status,
@@ -3701,7 +3708,8 @@ export class PaymentsService {
 
   /**
    * Server-only receipt link assessment. The raw URL is sent to the verifier
-   * and never logged, audited or persisted; only host/hash/outcome are stored.
+   * and never logged or audited; verification stores only host/hash/outcome.
+   * The validated receipt link itself is stored separately for owner display.
    * Fetch/parse failure and every evidence conflict keep the payment pending.
    */
   private async assessReceiptLink(params: {
@@ -4790,6 +4798,7 @@ export class PaymentsService {
         receiverAccountMasked: ctx.receiverAccountMasked ?? existing.receiverAccountMasked,
         metadata: {
           ...existingMeta,
+          ...(ctx.receiptUrl && !existingMeta.receiptUrl ? { receiptUrl: ctx.receiptUrl } : {}),
           scan: {
             ...existingScan,
             captureType: ctx.captureType,
@@ -4905,6 +4914,7 @@ export class PaymentsService {
 
     const metadata = {
       parserVersion: null,
+      ...(ctx.receiptUrl ? { receiptUrl: ctx.receiptUrl } : {}),
       scan: {
         captureType: ctx.captureType,
         receiverMatchStatus: ctx.receiverMatchStatus,
@@ -5116,12 +5126,74 @@ export class PaymentsService {
     ) {
       return { payment: scan, shouldAutoProcess: false, duplicate: true };
     }
-    if (scan.rewardStatus === 'REWARDED' || scan.status === 'REWARDED' || scan.smsMatchedAt != null) {
+    if (scan.smsMatchedAt != null) {
       return { payment: scan, shouldAutoProcess: false, duplicate: true };
+    }
+    if (scan.rewardStatus === 'REWARDED' || scan.status === 'REWARDED') {
+      // The photo/receipt flow already rewarded this payment. Attach the later
+      // owner SMS to the same record for audit/evidence, preserving the single
+      // reward and all ledger/status fields.
+      const rewardMeta = this.metadataObject(scan.metadata);
+      const smsReceiptUrl = normalizeReceiptUrl(input.receiptUrl);
+      const matchedAt = new Date();
+      const linked = await tx.paymentTransaction.update({
+        where: { id: scan.id },
+        data: {
+          senderId: input.senderId.trim(),
+          rawSms: input.rawSms ?? scan.rawSms,
+          customerPhone: scan.customerPhone ?? phone ?? input.customerPhone?.trim() ?? null,
+          customerName: input.customerName?.trim() || scan.customerName,
+          payerAccountMasked:
+            scan.payerAccountMasked ?? normalizePayerAccountMasked(input.payerAccountMasked),
+          receiverName: scan.receiverName ?? input.receiverName?.trim() ?? null,
+          receiverAccountMasked:
+            scan.receiverAccountMasked ??
+            normalizeAccountIdentifier(input.receiverAccount)?.masked ??
+            null,
+          smsMatchedAt: matchedAt,
+          metadata: {
+            ...rewardMeta,
+            ...(smsReceiptUrl ? { receiptUrl: smsReceiptUrl } : {}),
+            ...(input.classification ? { classification: input.classification } : {}),
+            ...(input.parserTemplate?.trim()
+              ? { parserTemplate: input.parserTemplate.trim() }
+              : {}),
+            ...(typeof input.parserConfidence === 'number'
+              ? { parserConfidence: input.parserConfidence }
+              : {}),
+            ...(input.parserReason?.trim() ? { parserReason: input.parserReason.trim() } : {}),
+            ...(input.currency?.trim()
+              ? { currency: input.currency.trim().toUpperCase() }
+              : {}),
+            smsMatch: {
+              matchedAt: matchedAt.toISOString(),
+              senderId: input.senderId.trim(),
+              transactionRef: ref,
+              amountEtb,
+              linkedToRewardedPayment: true,
+              rewardPreserved: true,
+              conflicts: [],
+            },
+          } as Prisma.InputJsonValue,
+        },
+        include: {
+          customer: { select: { id: true, fullName: true, phone: true } },
+          scannedBy: { select: { id: true, fullName: true, phone: true } },
+        },
+      });
+      await this.auditScanTx(tx, actor, businessId, linked.id, 'payment.scan_linked', {
+        providerId: linked.providerId,
+        source: linked.source,
+        smsMatched: true,
+        linkedToRewardedScan: true,
+        noRewardAwarded: true,
+      });
+      return { payment: linked, shouldAutoProcess: false, duplicate: true };
     }
 
     const meta = this.metadataObject(scan.metadata);
     const scanMeta = this.objectValue(meta.scan);
+    const smsReceiptUrl = normalizeReceiptUrl(input.receiptUrl);
     const conflicts = new Set<string>(this.scanConflicts(scan));
     const isEbirrScan = scan.providerId === 'ebirr';
     const isTelebirrScan = scan.providerId === 'telebirr';
@@ -5445,6 +5517,7 @@ export class PaymentsService {
           ...(transactionTimeUnknown ? { transactionTimeUnknown: true } : {}),
           ...(input.senderName ? { senderName: input.senderName.trim() } : {}),
           ...(learnedNameMeta ? { nameMatch: learnedNameMeta } : {}),
+          ...(smsReceiptUrl ? { receiptUrl: smsReceiptUrl } : {}),
           ...(receipt.metadata ? { receipt: receipt.metadata } : {}),
           smsReceiver: {
             status: isTelebirrScan
@@ -5732,6 +5805,9 @@ export class PaymentsService {
     const transactionTimeUnknown =
       scan.transactionTimeUnknown === true ||
       (transactionDate != null && scanDateIssue === 'MISSING');
+    const receiptUrl = normalizeReceiptUrl(
+      typeof metadata.receiptUrl === 'string' ? metadata.receiptUrl : null,
+    );
     const rawReceiptVerification = this.objectValue(metadata.receiptVerification);
     const receiptVerification =
       typeof rawReceiptVerification.outcome === 'string'
@@ -5824,6 +5900,7 @@ export class PaymentsService {
       scanDateIssue,
       transactionDate,
       transactionTimeUnknown,
+      receiptUrl: receiptUrl ?? null,
       ...(receiptVerification ? { receiptVerification } : {}),
       ...(opts.similarPayments !== undefined ? { similarPayments: opts.similarPayments } : {}),
       ...(opts.priorRewardedPayments !== undefined

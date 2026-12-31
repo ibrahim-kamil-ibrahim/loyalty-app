@@ -45,8 +45,10 @@ PaymentItem _payment({
   required String rewardStatus,
   String? rewardReason,
   int coinsAwarded = 0,
+  String? receiptUrl,
 }) =>
     PaymentItem.fromJson({
+      'receiptUrl': receiptUrl,
       'id': 'p1',
       'businessId': 'biz-1',
       'providerId': 'ebirr',
@@ -196,5 +198,29 @@ void main() {
     expect(find.text('Upload Customer SMS Screenshot'), findsOneWidget);
     expect(find.text('Take Photo'), findsOneWidget);
     expect(find.text('Review Evidence'), findsOneWidget);
+  });
+
+  testWidgets('shows the payment receipt link with safe Open receipt action', (tester) async {
+    const url = 'https://transactioninfo.ethiotelecom.et/receipt/TST12345';
+    await _pump(
+      tester,
+      _payment(rewardStatus: 'NO_REWARD', receiptUrl: url),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('Receipt link'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Receipt link'), findsOneWidget);
+    expect(find.text('Open receipt'), findsOneWidget);
+    final urlText = tester.widget<Text>(
+      find.byKey(const ValueKey('owner-receipt-link-url')),
+    );
+    expect(urlText.textSpan?.toPlainText(), url);
+    final button = tester.widget<FilledButton>(
+      find.byKey(const ValueKey('owner-receipt-open-button')),
+    );
+    expect(button.onPressed, isNotNull);
   });
 }

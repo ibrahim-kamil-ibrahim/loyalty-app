@@ -1506,6 +1506,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
 
   it('verifies an official receipt link server-side and rewards only when SMS fields match', async () => {
     const ref = 'RECEIPTOK0001';
+    const link = receiptUrl(ref);
     const created = await api()
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
@@ -1514,24 +1515,24 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
           transactionRef: ref,
           amountEtb: '500.00',
           transactionAt: '2026-12-29T09:00:00.000Z',
-          receiptUrl: receiptUrl(ref),
+          receiptUrl: link,
           autoProcess: true,
         }),
       )
       .expect(201);
     expect(created.body.payment.status).toBe('REWARDED');
     expect(created.body.rewardCoins).toBe(5);
+    expect(created.body.payment.receiptUrl).toBe(link);
     const row = await prisma.paymentTransaction.findUniqueOrThrow({
       where: { id: created.body.payment.id },
     });
-    const metadata = row.metadata as Record<string, Record<string, unknown>>;
+    const metadata = row.metadata as Record<string, unknown>;
+    expect(metadata.receiptUrl).toBe(link);
     expect(metadata.receipt).toMatchObject({
       status: 'PARSED',
       host: 'receipts.tele.test',
       conflicts: [],
     });
-    expect(JSON.stringify(metadata)).not.toContain('/ok?');
-    expect(JSON.stringify(metadata)).not.toContain('ref=');
   });
 
   it('keeps receipt fetch/parse failures and receipt field mismatches pending, never verified', async () => {

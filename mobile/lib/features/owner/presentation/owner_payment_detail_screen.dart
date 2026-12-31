@@ -18,6 +18,7 @@ import '../domain/payment_models.dart';
 import '../domain/payment_scan.dart';
 import 'payment_scan_labels.dart';
 import 'widgets/held_payment_review_card.dart';
+import 'widgets/owner_receipt_link_card.dart';
 import 'widgets/owner_widgets.dart';
 
 class OwnerPaymentDetailScreen extends ConsumerStatefulWidget {
@@ -1201,6 +1202,10 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   ],
                 ),
               ),
+              if (item.receiptUrl != null && item.receiptUrl!.trim().isNotEmpty) ...[
+                const SizedBox(height: 14),
+                OwnerReceiptLinkCard(receiptUrl: item.receiptUrl!),
+              ],
               if (item.providerId == 'ebirr' || item.providerId == 'telebirr') ...[
                 const SizedBox(height: 14),
                 _PaymentEvidenceSection(

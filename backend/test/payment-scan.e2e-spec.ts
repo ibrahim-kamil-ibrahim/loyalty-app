@@ -2349,6 +2349,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       expect(smsA.body.payment.smsMatchedAt).not.toBeNull();
       expect(smsA.body.payment.receiverName).toBe('TEST OWNER');
       expect(smsA.body.payment.receiverAccountMasked).toBe('1********1111');
+      expect(smsA.body.payment.receiptUrl).toBe('https://mbreciept.cbe.com.et/v2-TESTTOKEN');
       expect(smsA.body.payment.customerName).toBe('TEST PAYER');
       expect(smsA.body.payment.status).toBe('PENDING');
       expect(smsA.body.payment.verificationStatus).toBe('UNVERIFIED');

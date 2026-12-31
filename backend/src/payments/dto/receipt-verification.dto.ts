@@ -66,6 +66,29 @@ export class VerifyPaymentReceiptInput {
   @IsIn(['CREDIT', 'OUTGOING'])
   direction?: 'CREDIT' | 'OUTGOING';
 
+  @ApiPropertyOptional({
+    enum: ['INCOMING_PAYMENT', 'OUTGOING_PAYMENT', 'PAYMENT_REVERSAL', 'PAYMENT_FAILED', 'OTP_ONLY', 'UNKNOWN'],
+    description: 'Client-side payment classification when available. Only INCOMING_PAYMENT can auto-verify.',
+  })
+  @IsOptional()
+  @IsIn(['INCOMING_PAYMENT', 'OUTGOING_PAYMENT', 'PAYMENT_REVERSAL', 'PAYMENT_FAILED', 'OTP_ONLY', 'UNKNOWN'])
+  classification?:
+    | 'INCOMING_PAYMENT'
+    | 'OUTGOING_PAYMENT'
+    | 'PAYMENT_REVERSAL'
+    | 'PAYMENT_FAILED'
+    | 'OTP_ONLY'
+    | 'UNKNOWN';
+
+  @ApiPropertyOptional({
+    default: false,
+    description:
+      'Owner auto-process setting. Off by default; automatic reward also requires the payer to match the customer.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  autoProcess?: boolean;
+
   @ApiPropertyOptional({ example: 'Abebe Kebede' })
   @IsOptional()
   @IsString()

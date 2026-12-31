@@ -276,6 +276,7 @@ class PaymentItem {
     this.scanDateIssue,
     this.transactionDate,
     this.transactionTimeUnknown = false,
+    this.receiptUrl,
     this.receiptVerification,
     this.similarPayments = const [],
     this.priorRewardedPayments = const [],
@@ -331,6 +332,10 @@ class PaymentItem {
   /// Addis calendar date YYYY-MM-DD when the payment message only had a date.
   final String? transactionDate;
   final bool transactionTimeUnknown;
+
+  /// Receipt link captured from SMS/photo/QR. Untrusted display data: the
+  /// detail screen only makes it tappable through the official host allowlist.
+  final String? receiptUrl;
   final ReceiptVerification? receiptVerification;
   final List<PaymentCandidate> similarPayments;
   final List<PaymentCandidate> priorRewardedPayments;
@@ -404,6 +409,7 @@ class PaymentItem {
         scanDateIssue: json['scanDateIssue'] as String?,
         transactionDate: json['transactionDate'] as String?,
         transactionTimeUnknown: json['transactionTimeUnknown'] as bool? ?? false,
+        receiptUrl: json['receiptUrl'] as String?,
         receiptVerification: json['receiptVerification'] is Map
             ? ReceiptVerification.fromJson(
                 Map<String, dynamic>.from(json['receiptVerification'] as Map),
@@ -699,6 +705,7 @@ class PaymentScanRequest {
     this.customerPhone,
     this.customerCode,
     this.inputSource,
+    this.autoProcess = false,
   });
 
   /// QR | OCR | MANUAL
@@ -727,8 +734,12 @@ class PaymentScanRequest {
   final String? customerPhone;
   final String? customerCode;
 
-  /// Optional SHARE | PASTE channel label for scan-form submissions.
+  /// Optional SHARE | PASTE | PHOTO | SCREENSHOT channel label.
   final String? inputSource;
+
+  /// Owner auto-process setting. Off by default; backend still requires the
+  /// payer to match the customer before rewarding automatically.
+  final bool autoProcess;
   final String idempotencyKey;
 
   Map<String, dynamic> toJson() => {
@@ -744,6 +755,7 @@ class PaymentScanRequest {
           'receiptUrl': receiptUrl!.trim(),
         if (inputSource != null && inputSource!.isNotEmpty)
           'inputSource': inputSource,
+        if (autoProcess) 'autoProcess': true,
         'idempotencyKey': idempotencyKey,
         if (transactionRef != null && transactionRef!.trim().isNotEmpty)
           'transactionRef': transactionRef!.trim(),
@@ -915,7 +927,7 @@ const defaultPaymentProviderIds = <String>{
 class PaymentProcessingSettings {
   const PaymentProcessingSettings({
     this.monitoringEnabled = false,
-    this.autoProcessTrusted = true,
+    this.autoProcessTrusted = false,
     this.manualReviewUncertain = true,
     this.showNotificationPreview = false,
     this.enabledProviderIds = defaultPaymentProviderIds,

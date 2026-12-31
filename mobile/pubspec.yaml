@@ -29,6 +29,7 @@ dependencies:
   screen_brightness: ^2.1.12
   shared_preferences: ^2.5.6
   google_mlkit_text_recognition: ^1.0.3
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

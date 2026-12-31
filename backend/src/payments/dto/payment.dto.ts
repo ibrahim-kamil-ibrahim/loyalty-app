@@ -393,6 +393,16 @@ export class ScanPaymentInput {
   @MaxLength(64)
   receiverAccount?: string;
 
+  @ApiPropertyOptional({
+    example: 'https://mbreciept.cbe.com.et/v2-TESTTOKEN',
+    description:
+      'Receipt link taken from SMS/photo/QR. Stored for owner display only; the app never opens it automatically.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  receiptUrl?: string;
+
   @ApiPropertyOptional({ format: 'uuid' })
   @IsOptional()
   @IsUUID()
@@ -419,6 +429,14 @@ export class ScanPaymentInput {
   @IsOptional()
   @IsIn(['SHARE', 'PASTE'])
   inputSource?: 'SHARE' | 'PASTE';
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Owner auto-process setting accepted by scan submissions; off by default.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true')
+  autoProcess?: boolean;
 
   @ApiProperty({ example: 'scan-9f1c2f7e-8b3a-4d1e-9c55' })
   @IsString()
@@ -782,6 +800,12 @@ export class PaymentResponse {
   transactionDate?: string | null;
   @ApiPropertyOptional({ description: 'True when the payment message only had a calendar date.' })
   transactionTimeUnknown?: boolean;
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Receipt link taken from SMS/photo/QR for owner display. Opening it is always an explicit owner action and never verifies or rewards by itself.',
+  })
+  receiptUrl?: string | null;
   @ApiPropertyOptional({
     description:
       'Last official-receipt verification result (outcome, reasons, receipt host/hash metadata).',

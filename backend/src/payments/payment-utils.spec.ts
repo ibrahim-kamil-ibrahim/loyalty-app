@@ -11,6 +11,7 @@ import {
   normalizeFullPayerName,
   normalizePaymentAmount,
   normalizePayerAccountMasked,
+  normalizeReceiptUrl,
   normalizeSmsFingerprint,
   normalizeTransactionRef,
   verifyPaymentPayload,
@@ -75,6 +76,18 @@ describe('payment parsing helpers', () => {
     for (const bad of ['091234567', '09123456789', '+251112345678', 'abc', '0000000000']) {
       expect(normalizeCustomerPhone(bad), bad).toBeNull();
     }
+  });
+
+  it('preserves only valid http(s) receipt links for display and rejects unsafe schemes', () => {
+    expect(normalizeReceiptUrl(' https://receipt.ebirr.com/abc?ref=1 ')).toBe(
+      'https://receipt.ebirr.com/abc?ref=1',
+    );
+    expect(normalizeReceiptUrl('http://example.test/receipt')).toBe('http://example.test/receipt');
+    expect(normalizeReceiptUrl('javascript:alert(1)')).toBeNull();
+    expect(normalizeReceiptUrl('https://receipt.ebirr.com/a b')).toBeNull();
+    expect(normalizeReceiptUrl('https://receipt.ebirr.com\\evil')).toBeNull();
+    expect(normalizeReceiptUrl('')).toBeNull();
+    expect(normalizeReceiptUrl(null)).toBeNull();
   });
 
   it('builds deterministic idempotency keys per provider reference', () => {

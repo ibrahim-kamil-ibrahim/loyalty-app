@@ -25,13 +25,16 @@ import {
   buildPaymentIdempotencyKey,
   normalizeAccountIdentifier,
   normalizeCustomerPhone,
+  normalizeFullPayerName,
   normalizePaymentAmount,
+  normalizeReceiptUrl,
   normalizeTransactionRef,
   type ConfiguredReceivingAccount,
 } from './payment-utils.js';
 import { PaymentsService } from './payments.service.js';
 import {
   RECEIPT_LINK_VERIFIER,
+  type ReceiptEvidence,
   type ReceiptLinkVerifier,
 } from './receipt-link-verifier.js';
 import {
@@ -289,6 +292,162 @@ export class ReceiptVerificationService {
     };
   }
 
+  /**
+   * Match the official receipt's payer evidence to a joined active customer.
+   * Phone is authoritative when present; a unique exact full-name match is
+   * allowed only when the receipt has no valid phone. Never guesses on
+   * mismatch/ambiguity: those payments stay in owner review.
+   */
+  private async resolvePayerCustomer(
+    businessId: string,
+    evidence: ReceiptEvidence,
+    explicitCustomerId: string | null,
+  ): Promise<{
+    customerId: string | null;
+    matched: boolean;
+    matchedBy: 'SELECTED' | 'PHONE' | 'NAME' | null;
+    reason: string | null;
+  }> {
+    const receiptPhone = normalizeCustomerPhone(evidence.payerPhone);
+    const receiptName = normalizeFullPayerName(evidence.payerName);
+
+    const matchesCustomer = (
+      customer: { fullName: string | null; phone: string },
+    ): { matched: boolean; reason: string | null } => {
+      const customerPhone = normalizeCustomerPhone(customer.phone);
+      const customerName = normalizeFullPayerName(customer.fullName);
+      let compared = false;
+      if (receiptPhone) {
+        if (!customerPhone || customerPhone !== receiptPhone) {
+          return { matched: false, reason: 'PAYER_NOT_MATCHED' };
+        }
+        compared = true;
+      }
+      if (receiptName && customerName) {
+        if (receiptName.normalized !== customerName.normalized) {
+          return { matched: false, reason: 'PAYER_NOT_MATCHED' };
+        }
+        compared = true;
+      } else if (receiptName && !customerName && !receiptPhone) {
+        return { matched: false, reason: 'PAYER_NOT_MATCHED' };
+      }
+      return compared
+        ? { matched: true, reason: null }
+        : { matched: false, reason: 'PAYER_NOT_IDENTIFIED' };
+    };
+
+    if (explicitCustomerId) {
+      const customer = await this.prisma.user.findFirst({
+        where: { id: explicitCustomerId, role: Role.CLIENT, status: 'ACTIVE' },
+        select: { id: true, fullName: true, phone: true },
+      });
+      const wallet = customer
+        ? await this.prisma.coinWallet.findUnique({
+            where: { customerId_businessId: { customerId: customer.id, businessId } },
+            select: { customerId: true },
+          })
+        : null;
+      if (!customer || !wallet) {
+        return {
+          customerId: null,
+          matched: false,
+          matchedBy: null,
+          reason: 'PAYER_NOT_IDENTIFIED',
+        };
+      }
+      const result = matchesCustomer(customer);
+      return result.matched
+        ? {
+            customerId: customer.id,
+            matched: true,
+            matchedBy: 'SELECTED',
+            reason: null,
+          }
+        : {
+            customerId: null,
+            matched: false,
+            matchedBy: null,
+            reason: result.reason,
+          };
+    }
+
+    if (receiptPhone) {
+      const customer = await this.prisma.user.findUnique({
+        where: { phone: receiptPhone },
+        select: { id: true, fullName: true, phone: true, role: true, status: true },
+      });
+      if (!customer || customer.role !== Role.CLIENT || customer.status !== 'ACTIVE') {
+        return {
+          customerId: null,
+          matched: false,
+          matchedBy: null,
+          reason: 'PAYER_NOT_IDENTIFIED',
+        };
+      }
+      const wallet = await this.prisma.coinWallet.findUnique({
+        where: { customerId_businessId: { customerId: customer.id, businessId } },
+        select: { customerId: true },
+      });
+      if (!wallet) {
+        return {
+          customerId: null,
+          matched: false,
+          matchedBy: null,
+          reason: 'PAYER_NOT_IDENTIFIED',
+        };
+      }
+      const result = matchesCustomer(customer);
+      return result.matched
+        ? {
+            customerId: customer.id,
+            matched: true,
+            matchedBy: 'PHONE',
+            reason: null,
+          }
+        : {
+            customerId: null,
+            matched: false,
+            matchedBy: null,
+            reason: result.reason,
+          };
+    }
+
+    if (!receiptName) {
+      return {
+        customerId: null,
+        matched: false,
+        matchedBy: null,
+        reason: 'PAYER_NOT_IDENTIFIED',
+      };
+    }
+    const wallets = await this.prisma.coinWallet.findMany({
+      where: { businessId },
+      select: {
+        customerId: true,
+        customer: { select: { fullName: true, phone: true, role: true, status: true } },
+      },
+    });
+    const matching = wallets.filter((row) => {
+      if (row.customer.role !== Role.CLIENT || row.customer.status !== 'ACTIVE') return false;
+      const customerName = normalizeFullPayerName(row.customer.fullName);
+      return customerName?.normalized === receiptName.normalized;
+    });
+    if (matching.length === 1) {
+      return {
+        customerId: matching[0].customerId,
+        matched: true,
+        matchedBy: 'NAME',
+        reason: null,
+      };
+    }
+    return {
+      customerId: null,
+      matched: false,
+      matchedBy: null,
+      reason: matching.length > 1 ? 'PAYER_AMBIGUOUS' : 'PAYER_NOT_IDENTIFIED',
+    };
+  }
+
   async verify(
     actor: AuthUser,
     businessId: string,
@@ -301,6 +460,13 @@ export class ReceiptVerificationService {
         HttpStatus.UNPROCESSABLE_ENTITY,
         'PAYMENT_NOT_CREDIT',
         'Only incoming credit payments can be verified. Debit messages never earn coins.',
+      );
+    }
+    if (input.classification && input.classification !== 'INCOMING_PAYMENT') {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'SMS_NOT_INCOMING_PAYMENT',
+        'Only incoming successful payments can be verified.',
       );
     }
 
@@ -409,6 +575,7 @@ export class ReceiptVerificationService {
       const receiverName = serverExtract?.receiverName ?? input.receiverName ?? null;
       const receiverAccount = serverExtract?.receiverAccount ?? input.receiverAccount ?? null;
       const receiptUrl = serverExtract?.receiptUrl ?? input.receiptUrl?.trim() ?? null;
+      const storedReceiptUrl = normalizeReceiptUrl(receiptUrl);
 
       if (serverExtract?.providerId && serverExtract.providerId !== provider.id) {
         ocrFailure = 'PROVIDER_MISMATCH';
@@ -427,6 +594,7 @@ export class ReceiptVerificationService {
         ...(payerAccountMasked?.trim() ? { payerAccountMasked: payerAccountMasked.trim() } : {}),
         ...(receiverName?.trim() ? { receiverName: receiverName.trim() } : {}),
         ...(receiverAccount?.trim() ? { receiverAccount: receiverAccount.trim() } : {}),
+        ...(storedReceiptUrl ? { receiptUrl: storedReceiptUrl } : {}),
         ...(input.customerId ? { customerId: input.customerId } : {}),
         ...(input.customerPhone ? { customerPhone: input.customerPhone } : {}),
         ...(input.customerCode ? { customerCode: input.customerCode } : {}),
@@ -539,12 +707,14 @@ export class ReceiptVerificationService {
         receiptUrl,
       };
 
-      const nowIso = new Date().toISOString();
+      const nowDate = new Date();
+      const nowIso = nowDate.toISOString();
       let outcome: ReceiptVerificationOutcome;
       let reasons: string[];
       let receiptMeta: StoredReceiptVerification['receipt'] = { status: 'NOT_CHECKED' };
       let duplicateOfId: string | null = null;
       let receiptReference: string | null = null;
+      let receiptEvidence: ReceiptEvidence | null = null;
 
       if (ocrFailure) {
         outcome = 'MANUAL_REVIEW';
@@ -562,6 +732,7 @@ export class ReceiptVerificationService {
         });
         if (receiptResult.status === 'PARSED') {
           receiptReference = receiptResult.evidence.transactionRef;
+          receiptEvidence = receiptResult.evidence;
           receiptMeta = {
             status: 'PARSED',
             host: receiptResult.host,
@@ -594,6 +765,7 @@ export class ReceiptVerificationService {
           receipt: receiptResult,
           configuredAccounts,
           duplicateReference: Boolean(duplicateOfId),
+          now: nowDate,
         });
         outcome = decision.outcome;
         reasons = decision.reasons;
@@ -608,10 +780,28 @@ export class ReceiptVerificationService {
         verifiedAt: nowIso,
       };
 
+      const payerMatch =
+        outcome === 'VERIFIED' && receiptEvidence
+          ? await this.resolvePayerCustomer(businessId, receiptEvidence, row.customerId)
+          : null;
+
       const meta = metadataObject(row.metadata);
       const existingScan = metadataObject(meta.scan);
       const nextMeta: Record<string, unknown> = {
         ...meta,
+        ...(storedReceiptUrl ? { receiptUrl: storedReceiptUrl } : {}),
+        ...(payerMatch
+          ? {
+              payerMatch: {
+                matched: payerMatch.matched,
+                customerId: payerMatch.customerId,
+                matchedBy: payerMatch.matchedBy,
+                reason: payerMatch.reason,
+                autoProcessRequested: input.autoProcess === true,
+                checkedAt: nowIso,
+              },
+            }
+          : {}),
         receiptVerification: verification as unknown as Record<string, unknown>,
       };
       const dateOnlyProvided =
@@ -647,10 +837,21 @@ export class ReceiptVerificationService {
       };
       if (outcome === 'VERIFIED') {
         updateData.verificationStatus = 'VERIFIED';
-        updateData.status = row.customerId ? 'VERIFIED' : 'PENDING_CUSTOMER_MATCH';
-        updateData.failureReason = null;
         if (!row.transactionRef && receiptReference) {
           updateData.transactionRef = receiptReference;
+        }
+        if (payerMatch?.matched && payerMatch.customerId) {
+          if (row.customerId !== payerMatch.customerId) {
+            updateData.customer = { connect: { id: payerMatch.customerId } };
+            updateData.matchStatus = 'MATCHED';
+          }
+          updateData.status = 'VERIFIED';
+          updateData.failureReason = null;
+        } else {
+          if (row.customerId) updateData.customer = { disconnect: true };
+          updateData.matchStatus = 'UNMATCHED';
+          updateData.status = 'PENDING_CUSTOMER_MATCH';
+          updateData.failureReason = payerMatch?.reason ?? 'PAYER_NOT_IDENTIFIED';
         }
       } else if (outcome === 'DUPLICATE') {
         updateData.status = 'DUPLICATE';
@@ -762,15 +963,52 @@ export class ReceiptVerificationService {
         inputSource: input.inputSource ?? null,
         hasImage: Boolean(file),
         ocrConfidence,
+        payerMatched: payerMatch?.matched ?? null,
+        payerMatchReason: payerMatch?.reason ?? null,
+        payerMatchedBy: payerMatch?.matchedBy ?? null,
+        autoProcessRequested: input.autoProcess === true,
       });
 
+      let autoProcessed = false;
+      let autoProcessError: string | null = null;
+      if (
+        finalVerification.outcome === 'VERIFIED' &&
+        payerMatch?.matched &&
+        payerMatch.customerId &&
+        input.autoProcess === true &&
+        actor.role === Role.OWNER &&
+        updatedRow.status === 'VERIFIED'
+      ) {
+        try {
+          await this.payments.process(actor, businessId, row.id);
+          autoProcessed = true;
+        } catch (error) {
+          autoProcessError = error instanceof Error ? error.message : String(error);
+          this.logger.warn(
+            `payment.receipt_auto_process_failed payment=${row.id} businessId=${businessId} ` +
+              `error=${autoProcessError}`,
+          );
+        }
+      }
+      if (payerMatch) {
+        this.logger.log(
+          `payment.receipt_payer_match payment=${row.id} businessId=${businessId} ` +
+            `matched=${payerMatch.matched} by=${payerMatch.matchedBy ?? 'none'} ` +
+            `reason=${payerMatch.reason ?? 'none'} autoProcess=${autoProcessed}`,
+        );
+      }
+
       const payment: PaymentResponse = await this.payments.get(actor, businessId, row.id);
+      const conflicts =
+        finalVerification.outcome === 'VERIFIED' && payment.failureReason
+          ? [payment.failureReason]
+          : finalVerification.reasons;
       return {
         payment,
         scanStatus: payment.scanStatus,
         duplicate: finalVerification.outcome === 'DUPLICATE',
         candidates: scan.candidates,
-        conflicts: finalVerification.reasons,
+        conflicts,
         receiptVerification: finalVerification,
       };
     } catch (error) {

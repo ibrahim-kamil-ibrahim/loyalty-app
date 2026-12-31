@@ -7,12 +7,22 @@ import {
   normalizeCustomerPhone,
   normalizeFullPayerName,
   normalizeReceiverName,
+  normalizeTransactionRef,
   type ConfiguredReceivingAccount,
 } from './payment-utils.js';
 import type { ReceiptEvidence, ReceiptLinkVerification } from './receipt-link-verifier.js';
 import type { ReceiptVerificationOutcome } from './dto/receipt-verification.dto.js';
 
 const RECEIPT_TIME_TOLERANCE_MS = 15 * 60 * 1000;
+const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SUCCESS_STATUSES = new Set([
+  'SUCCESS',
+  'SUCCESSFUL',
+  'COMPLETED',
+  'CONFIRMED',
+  'PAID',
+  'RECEIVED',
+]);
 
 export type ReceiptVerificationExtracted = {
   providerId: string;
@@ -40,6 +50,8 @@ export type ReceiptComparisonInput = {
   configuredAccounts: readonly ConfiguredReceivingAccount[];
   /** Another non-duplicate payment in this business already owns the receipt reference. */
   duplicateReference?: boolean;
+  /** Clock override for deterministic tests. */
+  now?: Date;
 };
 
 function first(reasons: string[]): string | null {
@@ -82,8 +94,15 @@ export function compareReceiptEvidence(
   const mismatchReasons: string[] = [];
   const manualReasons: string[] = [];
 
-  const extractedRef = extracted.transactionRef;
-  if (extractedRef && evidence.transactionRef !== extractedRef) {
+  const receiptStatus = evidence.status?.trim().toUpperCase();
+  if (receiptStatus && !SUCCESS_STATUSES.has(receiptStatus)) {
+    mismatchReasons.push('PAYMENT_NOT_SUCCESSFUL');
+  }
+
+  const extractedRef = normalizeTransactionRef(extracted.transactionRef);
+  if (!extractedRef) {
+    manualReasons.push('MISSING_REFERENCE');
+  } else if (evidence.transactionRef !== extractedRef) {
     mismatchReasons.push('RECEIPT_REFERENCE_MISMATCH');
   }
 
@@ -104,6 +123,14 @@ export function compareReceiptEvidence(
     ) {
       mismatchReasons.push('RECEIPT_TIME_MISMATCH');
     }
+  }
+
+  const now = input.now ?? new Date();
+  const ageMs = now.getTime() - evidence.transactionAt.getTime();
+  if (ageMs >= RECEIPT_MAX_AGE_MS) {
+    manualReasons.push('PAYMENT_TOO_OLD');
+  } else if (ageMs < -RECEIPT_TIME_TOLERANCE_MS) {
+    manualReasons.push('PAYMENT_DATE_IN_FUTURE');
   }
 
   const extractedPayerName = normalizeFullPayerName(extracted.payerName);

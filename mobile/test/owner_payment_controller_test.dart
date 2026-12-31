@@ -323,6 +323,34 @@ void main() {
   });
 
   group('auto-process, durable queue, and retry', () {
+    test('auto-process defaults off for new and legacy settings', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = _container(
+        prefs: prefs,
+        sms: _FakeSmsService()..permission = 'granted',
+        api: _FakeOwnerApi(),
+      );
+      final initial = await container.read(ownerPaymentControllerProvider.future);
+      expect(initial.settings.autoProcessTrusted, isFalse);
+
+      SharedPreferences.setMockInitialValues({
+        PrefKeys.ownerPaymentSettings: jsonEncode({
+          'version': 1,
+          'monitoringEnabled': false,
+          'enabledProviderIds': ['telebirr'],
+        }),
+      });
+      final legacyPrefs = await SharedPreferences.getInstance();
+      final legacyContainer = _container(
+        prefs: legacyPrefs,
+        sms: _FakeSmsService()..permission = 'granted',
+        api: _FakeOwnerApi(),
+      );
+      final legacy = await legacyContainer.read(ownerPaymentControllerProvider.future);
+      expect(legacy.settings.autoProcessTrusted, isFalse);
+    });
+
     Future<SharedPreferences> enabledPrefs({
       bool autoProcess = true,
       List<String> providers = const ['telebirr'],

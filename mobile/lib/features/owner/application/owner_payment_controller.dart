@@ -369,7 +369,7 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
       final legacy = version < _settingsVersion;
       return PaymentProcessingSettings(
         monitoringEnabled: json['monitoringEnabled'] as bool? ?? false,
-        autoProcessTrusted: legacy ? true : (json['autoProcessTrusted'] as bool? ?? true),
+        autoProcessTrusted: json['autoProcessTrusted'] as bool? ?? false,
         manualReviewUncertain: json['manualReviewUncertain'] as bool? ?? true,
         showNotificationPreview: json['showNotificationPreview'] as bool? ?? false,
         enabledProviderIds:

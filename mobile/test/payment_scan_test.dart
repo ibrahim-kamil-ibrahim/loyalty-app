@@ -453,6 +453,27 @@ From: Abebe Kebede
       expect(json['receiptUrl'], 'https://mbreciept.cbe.com.et/v2-TESTTOKEN');
       expect(json['inputSource'], 'SCREENSHOT');
       expect(json.containsKey('transactionAt'), isFalse);
+      expect(json.containsKey('autoProcess'), isFalse);
+    });
+
+    test('serializes owner autoProcess opt-in only when enabled', () {
+      final optIn = PaymentScanRequest(
+        captureType: 'OCR',
+        providerId: 'telebirr',
+        amountEtb: '500.00',
+        idempotencyKey: 'verify-auto-12345678',
+        autoProcess: true,
+      );
+      expect(optIn.toJson()['autoProcess'], isTrue);
+
+      final optOut = PaymentScanRequest(
+        captureType: 'OCR',
+        providerId: 'telebirr',
+        amountEtb: '500.00',
+        idempotencyKey: 'verify-auto-off-12345678',
+      );
+      expect(optOut.autoProcess, isFalse);
+      expect(optOut.toJson().containsKey('autoProcess'), isFalse);
     });
 
     test('parses a receipt verification outcome with reasons and receipt metadata', () {

@@ -132,12 +132,24 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
   const api = () => request(app.getHttpServer());
   const as = (token: string) => ({ Authorization: `Bearer ${token}` });
 
+  const recentTime = (minutesAgo = 10) => {
+    const utc = new Date(Date.now() - minutesAgo * 60 * 1000);
+    const addis = new Date(utc.getTime() + 3 * 60 * 60 * 1000);
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return {
+      iso: utc.toISOString(),
+      display:
+        `${pad(addis.getUTCDate())}/${pad(addis.getUTCMonth() + 1)}/${addis.getUTCFullYear()} ` +
+        `${pad(addis.getUTCHours())}:${pad(addis.getUTCMinutes())}:${pad(addis.getUTCSeconds())}`,
+    };
+  };
+
   const receiptUrl = (ref: string, overrides: Record<string, string> = {}, host = TEST_HOST) => {
     const url = new URL(`https://${host}/r`);
     const params: Record<string, string | undefined> = {
       ref,
       amount: '500.00',
-      time: '2026-12-29T10:00:00.000Z',
+      time: recentTime().iso,
       payer: CUSTOMER_NAME,
       phone: CUSTOMER_PHONE,
       receiver: RECEIVER_NAME,
@@ -155,7 +167,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     captureType: 'MANUAL',
     transactionRef: `TST${Math.floor(Math.random() * 1e8)}`,
     amountEtb: '500.00',
-    transactionAt: '2026-12-29T10:00:00.000Z',
+    transactionAt: recentTime().iso,
     payerName: CUSTOMER_NAME,
     payerPhone: CUSTOMER_PHONE,
     receiverName: RECEIVER_NAME,
@@ -256,12 +268,13 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
 
   it('verifies a valid receipt from a photo, shows Verified, and rewards only on manual Process once', async () => {
     const ref = 'TSTPHOTO01';
-    const link = receiptUrl(ref);
+    const time = recentTime();
+    const link = receiptUrl(ref, { time: time.iso });
     ocr.result = {
       confidence: 0.95,
       text:
         `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
-        `on 29/12/2026 13:00:00. Credited to ${RECEIVER_NAME}. ` +
+        `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
         `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
     };
     ocr.error = null;
@@ -289,6 +302,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.payment.coinsAwarded).toBe(0);
     expect(response.body.payment.failureReason).toBeNull();
     expect(response.body.payment.customerId).toBe(customerId);
+    expect(response.body.payment.receiptUrl).toBe(link);
 
     const paymentId = response.body.payment.id as string;
     expect(await prisma.transaction.count({ where: { businessId } })).toBe(0);
@@ -416,13 +430,14 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
 
   it('holds a look-alike receipt domain for Manual review without fetching it', async () => {
     const ref = 'TSTEVIL04';
+    const lookAlike = receiptUrl(ref, {}, `${TEST_HOST}.evil.test`);
     const response = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
       .set(as(ownerToken))
       .send(
         jsonPayload({
           transactionRef: ref,
-          receiptUrl: receiptUrl(ref, {}, `${TEST_HOST}.evil.test`),
+          receiptUrl: lookAlike,
         }),
       )
       .expect(201);
@@ -431,6 +446,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_HOST_NOT_ALLOWED');
     expect(response.body.receiptVerification.receipt.status).toBe('FAILED');
     expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.receiptUrl).toBe(lookAlike);
   });
 
   it('holds an unreachable receipt link for Manual review', async () => {
@@ -520,11 +536,13 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         jsonPayload({
           transactionRef: ref,
           receiptUrl: receiptUrl(ref),
+          autoProcess: true,
         }),
       )
       .expect(201);
     expect(verified.body.receiptVerification.outcome).toBe('VERIFIED');
     expect(verified.body.payment.coinsAwarded).toBe(0);
+    expect(verified.body.payment.status).toBe('VERIFIED');
 
     await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verified.body.payment.id}/process`)
@@ -553,5 +571,205 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         }),
       )
       .expect(403);
+  }, 30_000);
+
+  it('auto-verifies and auto-rewards a photo without owner SMS when payer matches, then links a late owner SMS once', async () => {
+    const ref = 'TSTAUTOPHOTO1';
+    const time = recentTime(5);
+    const link = receiptUrl(ref, { time: time.iso });
+    const walletBefore = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
+        `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
+        `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
+    };
+    ocr.error = null;
+
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('inputSource', 'PHOTO')
+      .field('autoProcess', 'true')
+      .field('idempotencyKey', 'verify-photo-auto-0001')
+      .attach('file', png(5), { filename: 'auto.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(response.body.payment.status).toBe('REWARDED');
+    expect(response.body.payment.rewardStatus).toBe('REWARDED');
+    expect(response.body.payment.customerId).toBe(customerId);
+    expect(response.body.payment.matchStatus).toBe('MATCHED');
+    expect(response.body.payment.smsMatched).toBe(false);
+    expect(response.body.payment.coinsAwarded).toBe(5);
+
+    const paymentId = response.body.payment.id as string;
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    const walletAfter = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletAfter.balance).toBe(walletBefore.balance + 5);
+
+    // A later owner SMS with the same reference links to the same payment and
+    // preserves the single reward.
+    const lateSms = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send({
+        providerId: 'telebirr',
+        senderId: 'Telebirr',
+        transactionRef: ref,
+        amountEtb: '500.00',
+        transactionAt: time.iso,
+        customerPhone: CUSTOMER_PHONE,
+        customerName: CUSTOMER_NAME,
+        receiverName: RECEIVER_NAME,
+        receiverAccount: RECEIVER_ACCOUNT,
+        direction: 'CREDIT',
+        statusHint: 'SUCCESS',
+        classification: 'INCOMING_PAYMENT',
+        parserTemplate: 'telebirr-merchant-received-v1',
+        parserConfidence: 0.99,
+        currency: 'ETB',
+        autoProcess: true,
+      })
+      .expect(201);
+
+    expect(lateSms.body.payment.id).toBe(paymentId);
+    expect(lateSms.body.payment.status).toBe('REWARDED');
+    expect(lateSms.body.payment.rewardStatus).toBe('REWARDED');
+    expect(lateSms.body.payment.smsMatched).toBe(true);
+    expect(lateSms.body.payment.smsMatchedAt).not.toBeNull();
+    expect(lateSms.body.payment.coinsAwarded).toBe(5);
+    expect(await prisma.paymentTransaction.count({
+      where: { businessId, providerId: 'telebirr', transactionRef: ref },
+    })).toBe(1);
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    const walletFinal = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletFinal.balance).toBe(walletAfter.balance);
+  }, 30_000);
+
+  it('sends a verified photo to owner review when the payer does not match the customer', async () => {
+    const ref = 'TSTPAYERMISMATCH1';
+    const time = recentTime(5);
+    const link = receiptUrl(ref, {
+      time: time.iso,
+      payer: 'Other Person',
+      phone: '+251911000399',
+    });
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Telebirr: You have received ETB 500.00 from Other Person (0911000399) ` +
+        `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
+        `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
+    };
+    ocr.error = null;
+
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('inputSource', 'PHOTO')
+      .field('autoProcess', 'true')
+      .field('idempotencyKey', 'verify-photo-payer-mismatch-0001')
+      .attach('file', png(6), { filename: 'payer-mismatch.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(response.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(response.body.payment.customerId).toBeNull();
+    expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+    expect(response.body.payment.failureReason).toBe('PAYER_NOT_IDENTIFIED');
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${response.body.payment.id}` },
+      }),
+    ).toBe(0);
+  }, 30_000);
+
+  it('keeps a photo older than 24 hours in owner manual review and never auto-rewards', async () => {
+    const ref = 'TSTOLD24H001';
+    const time = recentTime(25 * 60);
+    const link = receiptUrl(ref, { time: time.iso });
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
+        `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
+        `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
+    };
+    ocr.error = null;
+
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('inputSource', 'PHOTO')
+      .field('autoProcess', 'true')
+      .field('idempotencyKey', 'verify-photo-old-0001')
+      .attach('file', png(7), { filename: 'old.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('PAYMENT_TOO_OLD');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.status).toBe('PENDING');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+  }, 30_000);
+
+  it('keeps a photo with no receipt link in owner manual review and never auto-rewards', async () => {
+    const ref = 'TSTNOLINK001';
+    const time = recentTime(5);
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
+        `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
+        `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}.`,
+    };
+    ocr.error = null;
+
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('inputSource', 'PHOTO')
+      .field('autoProcess', 'true')
+      .field('idempotencyKey', 'verify-photo-no-link-0001')
+      .attach('file', png(8), { filename: 'no-link.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_LINK_MISSING');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.status).toBe('PENDING');
+    expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
   }, 30_000);
 });

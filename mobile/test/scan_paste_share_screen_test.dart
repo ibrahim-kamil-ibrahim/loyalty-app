@@ -180,6 +180,7 @@ void main() {
     expect(request.transactionAt, isNull);
     expect(request.transactionRef, 'TB12345678');
     expect(request.amountEtb, '500.00');
+    expect(request.autoProcess, isFalse);
     final json = request.toJson();
     expect(json.containsKey('transactionAt'), isFalse);
     expect(json.containsKey('smsFingerprint'), isFalse);

@@ -91,6 +91,8 @@ export type ReceiptEvidence = {
   payerPhone: string | null;
   receiverName: string | null;
   receiverAccount: string | null;
+  /** Optional status exposed by the receipt page; absent means parsed successfully. */
+  status?: string | null;
 };
 
 export type ReceiptPageParserInput = {
@@ -346,6 +348,7 @@ function normalizeEvidence(raw: ReceiptEvidence | null): ReceiptEvidence | null 
   const receiverAccountNormalized = normalizeAccountIdentifier(receiverAccountRaw);
   if (!payerName && !payerPhone) return null;
   if (!receiverName && !receiverAccountNormalized) return null;
+  const status = typeof raw.status === 'string' ? raw.status.trim() || null : null;
   return {
     transactionRef,
     amountEtb: amount.amount,
@@ -354,6 +357,7 @@ function normalizeEvidence(raw: ReceiptEvidence | null): ReceiptEvidence | null 
     payerPhone,
     receiverName,
     receiverAccount: receiverAccountNormalized?.normalized ?? null,
+    ...(status ? { status } : {}),
   };
 }
 

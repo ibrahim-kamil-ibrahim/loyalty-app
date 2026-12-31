@@ -50,6 +50,7 @@ import {
   type PayerJoinedCustomerMatch,
 } from './payment-utils.js';
 import { parseEbirrSms } from './ebirr-sms-parser.js';
+import { parseTelebirrSms } from './telebirr-sms-parser.js';
 import {
   RECEIPT_LINK_VERIFIER,
   type ReceiptEvidence,
@@ -73,6 +74,7 @@ import type {
   PaymentSettingsResponse,
   ProcessPaymentInput,
   ReceivingAccountInput,
+  UpdateReceivingAccountInput,
   ReceivingAccountResponse,
   ResolveSmsReviewInput,
   ReversePaymentInput,
@@ -100,6 +102,14 @@ const PRIOR_REWARDED_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const DOUBLE_EARN_WINDOW_MS = 30 * 60 * 1000;
 const RECEIPT_TIME_TOLERANCE_MS = 15 * 60 * 1000;
 const EBIRR_MIN_AUTO_VERIFY_CONFIDENCE = 0.75;
+const TELEBIRR_MIN_AUTO_VERIFY_CONFIDENCE = 0.75;
+const AUTO_DEVICE_PROVIDERS = new Set(['ebirr', 'telebirr']);
+
+type ReconcileAutoEvidence = {
+  providerId: 'ebirr' | 'telebirr' | null;
+  eligible: boolean;
+  deviceTrusted: boolean;
+};
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isValidDateOnly(value: string): boolean {
@@ -269,18 +279,19 @@ export class PaymentsService {
     return createHash('sha256').update(deviceId.trim()).digest('hex');
   }
 
-  /** Register the authenticated owner's app installation as a trusted EBirr SMS source. */
+  /** Register the authenticated owner's app installation as a trusted EBirr/Telebirr SMS source. */
   async registerOwnerDevice(
     actor: AuthUser,
     businessId: string,
     input: RegisterPaymentDeviceInput,
   ): Promise<PaymentDeviceResponse> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
-    if (input.providerId !== 'ebirr') {
+    const providerId = input.providerId.trim().toLowerCase();
+    if (!AUTO_DEVICE_PROVIDERS.has(providerId)) {
       throw apiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
-        'EBIRR_ONLY_DEVICE',
-        'Automatic payment device registration is currently EBirr only.',
+        'UNSUPPORTED_DEVICE_PROVIDER',
+        'Automatic payment device registration is supported for EBirr and Telebirr only.',
       );
     }
     const now = new Date();
@@ -290,7 +301,7 @@ export class PaymentsService {
         businessId_ownerUserId_providerId_deviceIdHash: {
           businessId,
           ownerUserId: actor.sub,
-          providerId: 'ebirr',
+          providerId,
           deviceIdHash,
         },
       },
@@ -298,7 +309,7 @@ export class PaymentsService {
       create: {
         businessId,
         ownerUserId: actor.sub,
-        providerId: 'ebirr',
+        providerId,
         deviceIdHash,
         active: true,
         lastSeenAt: now,
@@ -309,7 +320,7 @@ export class PaymentsService {
       action: 'payment.device_registered',
       entity: 'business',
       entityId: businessId,
-      metadata: { providerId: 'ebirr', deviceIdHash: deviceIdHash.slice(0, 12) },
+      metadata: { providerId, deviceIdHash: deviceIdHash.slice(0, 12) },
     });
     return {
       id: device.id,
@@ -319,9 +330,10 @@ export class PaymentsService {
     };
   }
 
-  private async isTrustedEbirrDevice(
+  private async isTrustedPaymentDevice(
     businessId: string,
     ownerUserId: string,
+    providerId: string,
     deviceId: string | undefined,
   ): Promise<boolean> {
     if (!deviceId || deviceId.trim().length < 8) return false;
@@ -330,7 +342,7 @@ export class PaymentsService {
         businessId_ownerUserId_providerId_deviceIdHash: {
           businessId,
           ownerUserId,
-          providerId: 'ebirr',
+          providerId,
           deviceIdHash: this.hashDeviceId(deviceId),
         },
       },
@@ -340,12 +352,16 @@ export class PaymentsService {
   }
 
   /**
-   * Deterministic auto-join for an existing CLIENT matched by exact EBirr sender
-   * phone. Uses the same unique wallet key and join-bonus ledger rule as the
-   * normal client join workflow, so concurrent/duplicate SMS cannot create
+   * Deterministic auto-join for an existing CLIENT matched by exact provider
+   * sender phone. Uses the same unique wallet key and join-bonus ledger rule as
+   * the normal client join workflow, so concurrent/duplicate SMS cannot create
    * duplicate wallets or bonuses.
    */
-  private async ensureEbirrCustomerWallet(customerId: string, businessId: string): Promise<boolean> {
+  private async ensureProviderCustomerWallet(
+    customerId: string,
+    businessId: string,
+    providerId: 'ebirr' | 'telebirr',
+  ): Promise<boolean> {
     const existing = await this.prisma.coinWallet.findUnique({
       where: { customerId_businessId: { customerId, businessId } },
       select: { customerId: true },
@@ -390,10 +406,10 @@ export class PaymentsService {
         await tx.auditLog.create({
           data: auditData({
             actorId: customerId,
-            action: 'client.auto_joined_via_ebirr_payment',
+            action: `client.auto_joined_via_${providerId}_payment`,
             entity: 'business',
             entityId: businessId,
-            metadata: { customerId, joinBonusCoins: bonus },
+            metadata: { customerId, joinBonusCoins: bonus, providerId },
           }),
         });
       });
@@ -439,6 +455,13 @@ export class PaymentsService {
     if (requestedProvider?.id === 'ebirr') {
       const parsed = parseEbirrSms(senderId, rawSms, receivedAt);
       providerId = 'ebirr';
+      classification = parsed.classification;
+      reason = parsed.reason;
+      matchedTemplate = parsed.parserTemplate;
+      parserConfidence = parsed.parserConfidence;
+    } else if (requestedProvider?.id === 'telebirr') {
+      const parsed = parseTelebirrSms(senderId, rawSms, receivedAt);
+      providerId = 'telebirr';
       classification = parsed.classification;
       reason = parsed.reason;
       matchedTemplate = parsed.parserTemplate;
@@ -751,7 +774,7 @@ export class PaymentsService {
     actor: AuthUser,
     businessId: string,
     accountId: string,
-    input: ReceivingAccountInput,
+    input: UpdateReceivingAccountInput,
   ): Promise<ReceivingAccountResponse> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     const existing = await this.prisma.paymentReceivingAccount.findFirst({
@@ -760,7 +783,12 @@ export class PaymentsService {
     if (!existing) {
       throw apiError(HttpStatus.NOT_FOUND, 'RECEIVING_ACCOUNT_NOT_FOUND', 'Receiving account not found.');
     }
-    const data = this.validateReceivingAccountInput(input);
+    const data = this.validateReceivingAccountInput({
+      providerId: input.providerId ?? existing.providerId,
+      receiverName: input.receiverName ?? existing.receiverName,
+      accountNumber: input.accountNumber ?? existing.accountNormalized,
+      active: input.active ?? existing.active,
+    });
     const updated = await this.prisma.paymentReceivingAccount.update({
       where: { id: existing.id },
       data: {
@@ -1530,6 +1558,11 @@ export class PaymentsService {
       ...(query.status ? { status: query.status } : {}),
       ...(query.tab ? this.tabWhere(query.tab) : {}),
       ...(query.providerId ? { providerId: query.providerId.trim().toLowerCase() } : {}),
+      ...(query.evidenceStatus
+        ? { evidenceStatus: query.evidenceStatus.trim().toUpperCase() as never }
+        : query.hasEvidence
+          ? { evidenceStatus: { not: 'NOT_PROVIDED' } }
+          : {}),
       ...(query.from || query.to
         ? {
             receivedAt: {
@@ -1699,17 +1732,22 @@ export class PaymentsService {
       configured: configuredAccounts,
     });
     const isEbirr = provider.id === 'ebirr';
-    const ebirrDeviceTrusted = isEbirr
-      ? await this.isTrustedEbirrDevice(businessId, actor.sub, input.deviceId)
-      : false;
+    const isTelebirr = provider.id === 'telebirr';
+    const deviceTrusted =
+      isEbirr || isTelebirr
+        ? await this.isTrustedPaymentDevice(businessId, actor.sub, provider.id, input.deviceId)
+        : false;
+    const ebirrDeviceTrusted = isEbirr && deviceTrusted;
+    const telebirrDeviceTrusted = isTelebirr && deviceTrusted;
     const ebirrSingleReceivingAccount = isEbirr && configuredAccounts.length === 1;
-    const ebirrParserReason = input.parserReason?.trim() || null;
-    const ebirrParserConfidence =
+    const parserReasonInput = input.parserReason?.trim() || null;
+    const parserConfidenceInput =
       typeof input.parserConfidence === 'number' ? input.parserConfidence : null;
+    const parserTemplateInput = input.parserTemplate?.trim() || null;
     const ebirrParserAutoAllowed =
-      ebirrParserReason !== 'MISSING_DATE' &&
-      (ebirrParserConfidence == null ||
-        ebirrParserConfidence >= EBIRR_MIN_AUTO_VERIFY_CONFIDENCE);
+      parserReasonInput !== 'MISSING_DATE' &&
+      (parserConfidenceInput == null ||
+        parserConfidenceInput >= EBIRR_MIN_AUTO_VERIFY_CONFIDENCE);
     const ebirrAutoEligible =
       isEbirr &&
       ebirrDeviceTrusted &&
@@ -1719,12 +1757,63 @@ export class PaymentsService {
       !legacyPayload &&
       decision.verification === 'VERIFIED' &&
       ref != null;
+    const telebirrReceiverEval = isTelebirr
+      ? this.evaluateTelebirrReceiver({
+          receiverName,
+          receiverAccount: input.receiverAccount,
+          configured: configuredAccounts,
+          deviceTrusted: telebirrDeviceTrusted,
+        })
+      : null;
+    const telebirrParserAutoAllowed =
+      parserReasonInput !== 'MISSING_DATE' &&
+      parserReasonInput !== 'INVALID_DATE' &&
+      parserReasonInput !== 'UNKNOWN_TEMPLATE' &&
+      parserTemplateInput !== 'telebirr-unknown-v1' &&
+      (parserConfidenceInput == null ||
+        parserConfidenceInput >= TELEBIRR_MIN_AUTO_VERIFY_CONFIDENCE);
+    const telebirrAutoEligible =
+      isTelebirr &&
+      telebirrDeviceTrusted &&
+      telebirrReceiverEval?.conflict == null &&
+      telebirrReceiverEval?.evidence != null &&
+      telebirrParserAutoAllowed &&
+      !legacyPayload &&
+      decision.verification === 'VERIFIED' &&
+      ref != null &&
+      !transactionTimeUnknown;
     const ebirrDeviceReceiverEvidence = ebirrAutoEligible;
+    const telebirrReceiverEvidence = telebirrAutoEligible
+      ? telebirrReceiverEval?.evidence ?? null
+      : null;
+    const telebirrConflicts = isTelebirr
+      ? [
+          ...(!telebirrDeviceTrusted ? ['TELEBIRR_DEVICE_NOT_TRUSTED'] : []),
+          ...(telebirrReceiverEval?.conflictList ?? []),
+          ...(parserReasonInput === 'MISSING_DATE' ? ['TELEBIRR_MISSING_DATE'] : []),
+          ...(parserReasonInput === 'UNKNOWN_TEMPLATE' ||
+          parserTemplateInput === 'telebirr-unknown-v1'
+            ? ['TELEBIRR_UNKNOWN_SMS_TEMPLATE']
+            : []),
+          ...(parserConfidenceInput != null &&
+          parserConfidenceInput < TELEBIRR_MIN_AUTO_VERIFY_CONFIDENCE
+            ? ['TELEBIRR_LOW_PARSER_CONFIDENCE']
+            : []),
+          ...(!ref ? ['TELEBIRR_MISSING_TRANSACTION_REFERENCE'] : []),
+        ]
+      : [];
+    const autoEvidence: ReconcileAutoEvidence = {
+      providerId: isEbirr ? 'ebirr' : isTelebirr ? 'telebirr' : null,
+      eligible: isEbirr ? ebirrAutoEligible : telebirrAutoEligible,
+      deviceTrusted,
+    };
     const receiverConflicts = ebirrDeviceReceiverEvidence
       ? []
-      : receiverMatch.status === 'MISSING'
-        ? ['RECEIVER_NOT_IDENTIFIED']
-        : receiverMatch.conflicts;
+      : isTelebirr
+        ? []
+        : receiverMatch.status === 'MISSING'
+          ? ['RECEIVER_NOT_IDENTIFIED']
+          : receiverMatch.conflicts;
     const senderName = input.senderName?.trim() || null;
     const normalizedSender = normalizeReceiverName(senderName);
     const businessNames = new Set(
@@ -1771,7 +1860,7 @@ export class PaymentsService {
           transactionAt,
           receivedAt,
           await getReceiptAssessment(),
-          ebirrAutoEligible,
+          autoEvidence,
         );
       }
       this.logger.log(
@@ -1832,7 +1921,7 @@ export class PaymentsService {
           transactionAt,
           receivedAt,
           await getReceiptAssessment(),
-          ebirrAutoEligible,
+          autoEvidence,
         );
       }
     }
@@ -1856,7 +1945,7 @@ export class PaymentsService {
             transactionAt,
             receivedAt,
             await getReceiptAssessment(),
-            ebirrAutoEligible,
+            autoEvidence,
           );
         }
         const duplicate = await this.prisma.paymentTransaction.create({
@@ -1879,7 +1968,7 @@ export class PaymentsService {
             rewardStatus: 'NOT_PROCESSED',
             customerId: sameRef.customerId,
             duplicateOfId: sameRef.id,
-            failureReason: 'DUPLICATE_REFERENCE',
+            failureReason: isTelebirr ? 'TELEBIRR_DUPLICATE_TRANSACTION' : 'DUPLICATE_REFERENCE',
             idempotencyKey: `pay:dup:${randomUUID()}`,
             createdById: actor.sub,
             metadata: {
@@ -1890,6 +1979,15 @@ export class PaymentsService {
                       workflowStage: 'DUPLICATE',
                       workflowStages: ['RECEIVED', 'PARSED', 'VALIDATED', 'DUPLICATE'],
                       verificationReason: 'DUPLICATE_REFERENCE',
+                    },
+                  }
+                : {}),
+              ...(isTelebirr
+                ? {
+                    telebirr: {
+                      workflowStage: 'DUPLICATE',
+                      workflowStages: ['RECEIVED', 'PARSED', 'VALIDATED', 'DUPLICATE'],
+                      verificationReason: 'TELEBIRR_DUPLICATE_TRANSACTION',
                     },
                   }
                 : {}),
@@ -1932,8 +2030,15 @@ export class PaymentsService {
           where: { customerId_businessId: { customerId: customer.id, businessId } },
           select: { customerId: true },
         });
-        if (!wallet && ebirrAutoEligible) {
-          autoJoined = await this.ensureEbirrCustomerWallet(customer.id, businessId);
+        if (
+          !wallet &&
+          (ebirrAutoEligible || (telebirrAutoEligible && input.autoProcess === true))
+        ) {
+          autoJoined = await this.ensureProviderCustomerWallet(
+            customer.id,
+            businessId,
+            isTelebirr ? 'telebirr' : 'ebirr',
+          );
           wallet = await this.prisma.coinWallet.findUnique({
             where: { customerId_businessId: { customerId: customer.id, businessId } },
             select: { customerId: true },
@@ -1948,10 +2053,9 @@ export class PaymentsService {
 
     let verification = decision.verification;
     let failureReason = decision.reason;
-    const parserTemplate = input.parserTemplate?.trim() || null;
-    const parserConfidence =
-      typeof input.parserConfidence === 'number' ? input.parserConfidence : null;
-    const parserReason = input.parserReason?.trim() || null;
+    const parserTemplate = parserTemplateInput;
+    const parserConfidence = parserConfidenceInput;
+    const parserReason = parserReasonInput;
     const currency = input.currency?.trim().toUpperCase() || null;
     const metadata: Record<string, unknown> = {
       parserVersion: input.parserVersion ?? null,
@@ -2039,6 +2143,7 @@ export class PaymentsService {
     const hardConflicts = [
       ...new Set([
         ...(legacyPayload ? ['LEGACY_PAYLOAD_OWNER_REVIEW'] : []),
+        ...(isTelebirr ? telebirrConflicts : []),
         ...(provider.id === 'ebirr' && parserReason === 'MISSING_DATE' ? ['MISSING_DATE'] : []),
         ...(lowParserConfidence ? ['LOW_PARSER_CONFIDENCE'] : []),
         ...(senderIsBusiness ? ['BUSINESS_NAME_PAYER_NOT_CUSTOMER'] : []),
@@ -2048,13 +2153,19 @@ export class PaymentsService {
         ...receiptConflicts,
       ]),
     ];
-    metadata.receiver = {
-      status: ebirrDeviceReceiverEvidence ? 'VERIFIED' : receiverMatch.status,
-      conflicts: receiverConflicts,
-      ...(ebirrDeviceReceiverEvidence
-        ? { evidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' }
-        : {}),
-    };
+    metadata.receiver = isTelebirr
+      ? {
+          status: telebirrReceiverEvidence ? 'VERIFIED' : telebirrReceiverEval?.status ?? receiverMatch.status,
+          conflicts: telebirrReceiverEval?.conflictList ?? [],
+          ...(telebirrReceiverEvidence ? { evidence: telebirrReceiverEvidence } : {}),
+        }
+      : {
+          status: ebirrDeviceReceiverEvidence ? 'VERIFIED' : receiverMatch.status,
+          conflicts: receiverConflicts,
+          ...(ebirrDeviceReceiverEvidence
+            ? { evidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' }
+            : {}),
+        };
     if (senderIsBusiness) metadata.businessNamePayer = true;
     if (receipt.metadata) metadata.receipt = receipt.metadata;
     if (hardConflicts.length > 0) {
@@ -2106,7 +2217,10 @@ export class PaymentsService {
           : matchStatus !== 'UNMATCHED'
             ? 'VERIFIED'
             : 'PENDING_CUSTOMER_MATCH';
-    if (isEbirr) {
+    if (isTelebirr && status === 'PENDING_CUSTOMER_MATCH' && !failureReason) {
+      failureReason = 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED';
+    }
+    if (isEbirr || isTelebirr) {
       const reviewRequired = hardConflicts.length > 0 || reviewReasons.length > 0 || !verified;
       const workflowStage = reviewRequired
         ? 'PENDING_REVIEW'
@@ -2116,20 +2230,35 @@ export class PaymentsService {
       const workflowStages = ['RECEIVED', 'PARSED', 'VALIDATED'];
       if (matchStatus !== 'UNMATCHED') workflowStages.push('CUSTOMER_MATCHED');
       if (workflowStage === 'VERIFIED') workflowStages.push('VERIFIED');
-      metadata.ebirr = {
-        workflowStage,
-        workflowStages,
-        autoVerified: ebirrAutoEligible && workflowStage === 'VERIFIED',
-        autoRewarded: false,
-        deviceTrusted: ebirrDeviceTrusted,
-        receiverEvidence: ebirrDeviceReceiverEvidence
-          ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
-          : null,
-        customerAutoJoined: autoJoined,
-        verificationReason: ebirrAutoEligible
-          ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
-          : failureReason,
-      };
+      if (isEbirr) {
+        metadata.ebirr = {
+          workflowStage,
+          workflowStages,
+          autoVerified: ebirrAutoEligible && workflowStage === 'VERIFIED',
+          autoRewarded: false,
+          deviceTrusted: ebirrDeviceTrusted,
+          receiverEvidence: ebirrDeviceReceiverEvidence
+            ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
+            : null,
+          customerAutoJoined: autoJoined,
+          verificationReason: ebirrAutoEligible
+            ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
+            : failureReason,
+        };
+      } else {
+        metadata.telebirr = {
+          workflowStage,
+          workflowStages,
+          autoVerified: telebirrAutoEligible && workflowStage === 'VERIFIED',
+          autoRewarded: false,
+          deviceTrusted: telebirrDeviceTrusted,
+          receiverEvidence: telebirrReceiverEvidence,
+          customerAutoJoined: autoJoined,
+          verificationReason: telebirrAutoEligible
+            ? 'TELEBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
+            : failureReason,
+        };
+      }
     }
 
     let created: PaymentRow;
@@ -2190,7 +2319,7 @@ export class PaymentsService {
               transactionAt,
               receivedAt,
               await getReceiptAssessment(),
-              ebirrAutoEligible,
+              autoEvidence,
             );
           }
           this.logger.log(
@@ -2330,33 +2459,34 @@ export class PaymentsService {
           : payment.status;
 
     const matchMeta = this.metadataObject(payment.metadata);
-    const matchEbirr = this.objectValue(matchMeta.ebirr);
-    const matchStages = Array.isArray(matchEbirr.workflowStages)
-      ? matchEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
-      : [];
     const matchStage = nextStatus === 'VERIFIED' ? 'VERIFIED' : 'CUSTOMER_MATCH_REQUIRED';
+    const matchWorkflow = this.workflowMetaDelta(
+      matchMeta,
+      payment.providerId,
+      (previous, stages) => ({
+        ...previous,
+        workflowStage: matchStage,
+        workflowStages: [
+          ...new Set([
+            ...stages,
+            'CUSTOMER_MATCHED',
+            ...(matchStage === 'VERIFIED' ? ['VERIFIED'] : []),
+          ]),
+        ],
+        autoVerified: false,
+      }),
+    );
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
       data: {
         customerId: customer.id,
         matchStatus: 'MANUAL',
         status: nextStatus,
-        ...(payment.providerId === 'ebirr'
+        ...(Object.keys(matchWorkflow).length > 0
           ? {
               metadata: {
                 ...matchMeta,
-                ebirr: {
-                  ...matchEbirr,
-                  workflowStage: matchStage,
-                  workflowStages: [
-                    ...new Set([
-                      ...matchStages,
-                      'CUSTOMER_MATCHED',
-                      ...(matchStage === 'VERIFIED' ? ['VERIFIED'] : []),
-                    ]),
-                  ],
-                  autoVerified: false,
-                },
+                ...matchWorkflow,
               } as Prisma.InputJsonValue,
             }
           : {}),
@@ -2589,43 +2719,39 @@ export class PaymentsService {
         },
       };
     }
-    const approvalEbirr = this.objectValue(existingMeta.ebirr);
-    const approvalStages = Array.isArray(approvalEbirr.workflowStages)
-      ? approvalEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
-      : [];
-    if (payment.providerId === 'ebirr') {
-      if (input.approved) {
-        const manualStage = similarHold
-          ? 'PENDING_REVIEW'
-          : payment.customerId
-            ? 'VERIFIED'
-            : 'CUSTOMER_MATCH_REQUIRED';
-        approvedMeta = {
-          ...approvedMeta,
-          ebirr: {
-            ...approvalEbirr,
-            workflowStage: manualStage,
-            workflowStages: [
-              ...new Set([
-                ...approvalStages,
-                ...(manualStage === 'VERIFIED' ? ['VERIFIED'] : []),
-              ]),
-            ],
-            autoVerified: false,
-          },
-        };
-      } else {
-        approvedMeta = {
-          ...approvedMeta,
-          ebirr: {
-            ...approvalEbirr,
-            workflowStage: 'REJECTED',
-            workflowStages: [...new Set([...approvalStages, 'REJECTED'])],
-            autoVerified: false,
-            verificationReason: 'REJECTED_BY_OWNER',
-          },
-        };
-      }
+    if (payment.providerId === 'ebirr' || payment.providerId === 'telebirr') {
+      const manualStage = similarHold
+        ? 'PENDING_REVIEW'
+        : payment.customerId
+          ? 'VERIFIED'
+          : 'CUSTOMER_MATCH_REQUIRED';
+      approvedMeta = {
+        ...approvedMeta,
+        ...this.workflowMetaDelta(
+          existingMeta,
+          payment.providerId,
+          (previous, stages) =>
+            input.approved
+              ? {
+                  ...previous,
+                  workflowStage: manualStage,
+                  workflowStages: [
+                    ...new Set([
+                      ...stages,
+                      ...(manualStage === 'VERIFIED' ? ['VERIFIED'] : []),
+                    ]),
+                  ],
+                  autoVerified: false,
+                }
+              : {
+                  ...previous,
+                  workflowStage: 'REJECTED',
+                  workflowStages: [...new Set([...stages, 'REJECTED'])],
+                  autoVerified: false,
+                  verificationReason: 'REJECTED_BY_OWNER',
+                },
+        ),
+      };
     }
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
@@ -2749,26 +2875,27 @@ export class PaymentsService {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_REVERSED', 'This payment reward was reversed.');
     }
     const ignoreMeta = this.metadataObject(payment.metadata);
-    const ignoreEbirr = this.objectValue(ignoreMeta.ebirr);
-    const ignoreStages = Array.isArray(ignoreEbirr.workflowStages)
-      ? ignoreEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
-      : [];
+    const ignoreWorkflow = this.workflowMetaDelta(
+      ignoreMeta,
+      payment.providerId,
+      (previous, stages) => ({
+        ...previous,
+        workflowStage: 'IGNORED',
+        workflowStages: [...new Set([...stages, 'IGNORED'])],
+        verificationReason: input.reason.trim(),
+      }),
+    );
     const updated = await this.prisma.paymentTransaction.update({
       where: { id: payment.id },
       data: {
         status: 'IGNORED',
         resolutionNote: input.reason.trim(),
         processedAt: new Date(),
-        ...(payment.providerId === 'ebirr'
+        ...(Object.keys(ignoreWorkflow).length > 0
           ? {
               metadata: {
                 ...ignoreMeta,
-                ebirr: {
-                  ...ignoreEbirr,
-                  workflowStage: 'IGNORED',
-                  workflowStages: [...new Set([...ignoreStages, 'IGNORED'])],
-                  verificationReason: input.reason.trim(),
-                },
+                ...ignoreWorkflow,
               } as Prisma.InputJsonValue,
             }
           : {}),
@@ -2895,27 +3022,16 @@ export class PaymentsService {
                   reason,
                   reversedAt: now.toISOString(),
                 },
-                ...(payment.providerId === 'ebirr'
-                  ? (() => {
-                      const previousEbirr =
-                        typeof previousMetadata.ebirr === 'object' && previousMetadata.ebirr !== null
-                          ? (previousMetadata.ebirr as Record<string, unknown>)
-                          : {};
-                      const previousStages = Array.isArray(previousEbirr.workflowStages)
-                        ? previousEbirr.workflowStages.filter(
-                            (stage): stage is string => typeof stage === 'string',
-                          )
-                        : [];
-                      return {
-                        ebirr: {
-                          ...previousEbirr,
-                          workflowStage: 'REVERSED',
-                          workflowStages: [...new Set([...previousStages, 'REVERSED'])],
-                          verificationReason: reason,
-                        },
-                      };
-                    })()
-                  : {}),
+                ...this.workflowMetaDelta(
+                  previousMetadata,
+                  payment.providerId,
+                  (previous, stages) => ({
+                    ...previous,
+                    workflowStage: 'REVERSED',
+                    workflowStages: [...new Set([...stages, 'REVERSED'])],
+                    verificationReason: reason,
+                  }),
+                ),
               } as Prisma.InputJsonValue,
             },
             include: { customer: { select: { id: true, fullName: true, phone: true } } },
@@ -3341,11 +3457,25 @@ export class PaymentsService {
         });
 
         const existingPaymentMeta = this.metadataObject(payment.metadata);
-        const existingEbirr = this.objectValue(existingPaymentMeta.ebirr);
-        const existingEbirrStages = Array.isArray(existingEbirr.workflowStages)
-          ? existingEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
-          : ['RECEIVED', 'PARSED', 'VALIDATED', 'VERIFIED'];
         const similarScanIds = this.similarScanIdsFromMetadata(payment.metadata);
+        const rewardWorkflow = this.workflowMetaDelta(
+          existingPaymentMeta,
+          payment.providerId,
+          (previous, stages) => ({
+            ...previous,
+            workflowStage: 'REWARDED',
+            workflowStages: [
+              ...new Set([
+                ...(stages.length > 0
+                  ? stages
+                  : ['RECEIVED', 'PARSED', 'VALIDATED', 'VERIFIED']),
+                'REWARDED',
+              ]),
+            ],
+            autoRewarded: previous.autoVerified === true,
+            rewardedAt: now.toISOString(),
+          }),
+        );
         const updated = await tx.paymentTransaction.update({
           where: { id: payment.id },
           data: {
@@ -3361,17 +3491,7 @@ export class PaymentsService {
               multiplier,
               cappedBy,
               activatedNow,
-              ...(payment.providerId === 'ebirr'
-                ? {
-                    ebirr: {
-                      ...existingEbirr,
-                      workflowStage: 'REWARDED',
-                      workflowStages: [...new Set([...existingEbirrStages, 'REWARDED'])],
-                      autoRewarded: existingEbirr.autoVerified === true,
-                      rewardedAt: now.toISOString(),
-                    },
-                  }
-                : {}),
+              ...rewardWorkflow,
               ...(separatePaymentHold
                 ? {
                     separatePaymentConfirmation: {
@@ -3499,10 +3619,17 @@ export class PaymentsService {
       select: { providerId: true, metadata: true },
     });
     const existingMeta = this.metadataObject(existing?.metadata);
-    const existingEbirr = this.objectValue(existingMeta.ebirr);
-    const existingStages = Array.isArray(existingEbirr.workflowStages)
-      ? existingEbirr.workflowStages.filter((stage): stage is string => typeof stage === 'string')
-      : [];
+    const outcomeWorkflow = existing?.providerId
+      ? this.workflowMetaDelta(
+          existingMeta,
+          existing.providerId,
+          (previous, stages) => ({
+            ...previous,
+            workflowStage: rewardStatus,
+            workflowStages: [...new Set([...stages, rewardStatus])],
+          }),
+        )
+      : {};
     await tx.paymentTransaction.update({
       where: { id: paymentId },
       data: {
@@ -3510,15 +3637,11 @@ export class PaymentsService {
         rewardReason: reason,
         coinsAwarded: 0,
         processedAt: now,
-        ...(existing?.providerId === 'ebirr'
+        ...(Object.keys(outcomeWorkflow).length > 0
           ? {
               metadata: {
                 ...existingMeta,
-                ebirr: {
-                  ...existingEbirr,
-                  workflowStage: rewardStatus,
-                  workflowStages: [...new Set([...existingStages, rewardStatus])],
-                },
+                ...outcomeWorkflow,
               } as Prisma.InputJsonValue,
             }
           : {}),
@@ -3842,6 +3965,24 @@ export class PaymentsService {
       : {};
   }
 
+  /** Build the provider workflow metadata patch for EBirr or Telebirr. */
+  private workflowMetaDelta(
+    metadata: PaymentMetadata,
+    providerId: string,
+    update: (previous: PaymentMetadata, stages: string[]) => PaymentMetadata,
+  ): PaymentMetadata {
+    const key =
+      providerId === 'ebirr' || providerId === 'telebirr' ? providerId : null;
+    if (!key) return {};
+    const previous = this.objectValue(metadata[key]);
+    const stages = Array.isArray(previous.workflowStages)
+      ? previous.workflowStages.filter(
+          (stage): stage is string => typeof stage === 'string',
+        )
+      : [];
+    return { [key]: update(previous, stages) };
+  }
+
   private scanConflicts(row: { metadata: unknown }): string[] {
     const scan = this.objectValue(this.metadataObject(row.metadata).scan);
     const raw = scan.conflicts;
@@ -3908,6 +4049,77 @@ export class PaymentsService {
     }
     await this.tenancy.assertBusinessAccess(actor, businessId);
     return {};
+  }
+
+  /**
+   * Telebirr auto-verification receiver evidence. Requires either a unique
+   * explicit match against an active Telebirr receiving account, or a trusted
+   * owner device when the business has exactly one active Telebirr account.
+   * Ambiguous or conflicting receiver evidence always stays pending.
+   */
+  private evaluateTelebirrReceiver(input: {
+    receiverName?: string | null;
+    receiverAccount?: string | null;
+    configured: readonly ConfiguredReceivingAccount[];
+    deviceTrusted: boolean;
+  }): {
+    status: ReturnType<typeof evaluateReceiverMatch>['status'];
+    conflict: string | null;
+    conflictList: string[];
+    evidence: 'EXPLICIT_MATCH' | 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' | null;
+  } {
+    const match = evaluateReceiverMatch({
+      receiverName: input.receiverName,
+      receiverAccount: input.receiverAccount,
+      configured: input.configured,
+    });
+    const account = normalizeAccountIdentifier(input.receiverAccount);
+    const receiverName = normalizeReceiverName(input.receiverName);
+    const matches = input.configured.filter((row) => {
+      const nameMatch =
+        receiverName != null && normalizeReceiverName(row.receiverName) === receiverName;
+      const accountMatch =
+        account != null &&
+        compareReceivingAccount(account.normalized, row.accountNormalized) === 'MATCHED_HINT';
+      return nameMatch || accountMatch;
+    });
+    const conflictList: string[] = [];
+    let evidence: 'EXPLICIT_MATCH' | 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' | null = null;
+
+    if (input.configured.length === 0) {
+      conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_MISSING');
+    } else if (match.status === 'MISMATCH') {
+      conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_MISMATCH');
+    } else if (match.status === 'NOT_CONFIGURED') {
+      conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_MISSING');
+    } else if (match.status === 'MISSING') {
+      if (input.configured.length === 1 && input.deviceTrusted) {
+        evidence = 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT';
+      } else if (input.configured.length > 1) {
+        conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS');
+      } else {
+        conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_MISSING');
+      }
+    } else if (match.status === 'MATCHED_HINT') {
+      if (input.configured.length === 1 && input.deviceTrusted && matches.length <= 1) {
+        evidence = 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT';
+      } else if (input.configured.length > 1) {
+        conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS');
+      } else {
+        conflictList.push('TELEBIRR_REQUIRES_MANUAL_REVIEW');
+      }
+    } else if (matches.length === 1) {
+      evidence = 'EXPLICIT_MATCH';
+    } else {
+      conflictList.push('TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS');
+    }
+
+    return {
+      status: match.status,
+      conflict: conflictList[0] ?? null,
+      conflictList,
+      evidence,
+    };
   }
 
   private validateReceivingAccountInput(input: ReceivingAccountInput): {
@@ -4798,7 +5010,7 @@ export class PaymentsService {
     transactionAt: Date,
     receivedAt: Date,
     receipt: ReceiptAssessment,
-    ebirrAutoEvidence: boolean,
+    autoEvidence: ReconcileAutoEvidence,
   ): Promise<PaymentIngestResponse> {
     if ('error' in decision) {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, decision.error, 'Invalid payment payload.');
@@ -4820,7 +5032,7 @@ export class PaymentsService {
               transactionAt,
               receivedAt,
               receipt,
-              ebirrAutoEvidence,
+              autoEvidence,
             ),
           SERIALIZABLE,
         );
@@ -4878,7 +5090,11 @@ export class PaymentsService {
     transactionAt: Date,
     receivedAt: Date,
     receipt: ReceiptAssessment,
-    ebirrAutoEvidence = false,
+    autoEvidence: ReconcileAutoEvidence = {
+      providerId: null,
+      eligible: false,
+      deviceTrusted: false,
+    },
   ): Promise<{ payment: PaymentRow; shouldAutoProcess: boolean; duplicate: boolean }> {
     const scan = await tx.paymentTransaction.findFirst({
       where: { id: paymentId, businessId },
@@ -4907,6 +5123,13 @@ export class PaymentsService {
     const meta = this.metadataObject(scan.metadata);
     const scanMeta = this.objectValue(meta.scan);
     const conflicts = new Set<string>(this.scanConflicts(scan));
+    const isEbirrScan = scan.providerId === 'ebirr';
+    const isTelebirrScan = scan.providerId === 'telebirr';
+    const ebirrAutoEvidence = autoEvidence.providerId === 'ebirr' && autoEvidence.eligible;
+    const telebirrDeviceTrusted =
+      autoEvidence.providerId === 'telebirr' && autoEvidence.deviceTrusted;
+    const telebirrAutoEvidence =
+      autoEvidence.providerId === 'telebirr' && autoEvidence.eligible;
     if (scan.providerId !== input.providerId.trim().toLowerCase()) {
       conflicts.add('PROVIDER_MISMATCH');
     }
@@ -4914,7 +5137,7 @@ export class PaymentsService {
       conflicts.add('REFERENCE_MISMATCH');
     }
     if (!new Prisma.Decimal(scan.amountEtb).equals(amountEtb)) {
-      conflicts.add('AMOUNT_MISMATCH');
+      conflicts.add(isTelebirrScan ? 'TELEBIRR_AMOUNT_MISMATCH' : 'AMOUNT_MISMATCH');
     }
     const transactionTimeUnknown = input.transactionTimeUnknown === true;
     const transactionDate = input.transactionDate?.trim() || null;
@@ -4931,9 +5154,21 @@ export class PaymentsService {
         ? scanMeta.receiverMatchStatus
         : 'MISSING_ACCOUNT';
     if (receiverStatus !== 'MATCHED_HINT') {
-      if (receiverStatus === 'MISMATCH') conflicts.add('RECEIVER_ACCOUNT_MISMATCH');
-      else if (receiverStatus === 'NOT_CONFIGURED') conflicts.add('RECEIVER_ACCOUNT_NOT_CONFIGURED');
-      else conflicts.add('RECEIVER_ACCOUNT_MISSING');
+      if (receiverStatus === 'MISMATCH') {
+        conflicts.add(
+          isTelebirrScan ? 'TELEBIRR_RECEIVER_ACCOUNT_MISMATCH' : 'RECEIVER_ACCOUNT_MISMATCH',
+        );
+      } else if (receiverStatus === 'NOT_CONFIGURED') {
+        conflicts.add(
+          isTelebirrScan
+            ? 'TELEBIRR_RECEIVER_ACCOUNT_MISSING'
+            : 'RECEIVER_ACCOUNT_NOT_CONFIGURED',
+        );
+      } else {
+        conflicts.add(
+          isTelebirrScan ? 'TELEBIRR_RECEIVER_ACCOUNT_MISSING' : 'RECEIVER_ACCOUNT_MISSING',
+        );
+      }
     }
 
     const configuredAccounts = await tx.paymentReceivingAccount.findMany({
@@ -4945,7 +5180,18 @@ export class PaymentsService {
       receiverAccount: input.receiverAccount,
       configured: configuredAccounts,
     });
-    if (smsReceiver.status === 'MISSING') {
+    const telebirrReceiverEval = isTelebirrScan
+      ? this.evaluateTelebirrReceiver({
+          receiverName: input.receiverName,
+          receiverAccount: input.receiverAccount,
+          configured: configuredAccounts,
+          deviceTrusted: telebirrDeviceTrusted,
+        })
+      : null;
+    if (isTelebirrScan) {
+      if (!telebirrDeviceTrusted) conflicts.add('TELEBIRR_DEVICE_NOT_TRUSTED');
+      for (const code of telebirrReceiverEval?.conflictList ?? []) conflicts.add(code);
+    } else if (smsReceiver.status === 'MISSING') {
       // A trusted owner device plus the single registered EBirr receiving
       // account establishes receiver/device evidence for the EBirr auto path,
       // exactly as in normal SMS ingestion. Any explicit mismatch still blocks.
@@ -4970,7 +5216,9 @@ export class PaymentsService {
     const scanReceiverName = normalizeReceiverName(scan.receiverName);
     const smsReceiverName = normalizeReceiverName(input.receiverName);
     if (scanReceiverName && smsReceiverName && scanReceiverName !== smsReceiverName) {
-      conflicts.add('RECEIVER_NAME_MISMATCH');
+      conflicts.add(
+        isTelebirrScan ? 'TELEBIRR_RECEIVER_ACCOUNT_MISMATCH' : 'RECEIVER_NAME_MISMATCH',
+      );
     }
     const scanReceiverAccount = normalizeAccountIdentifier(scan.receiverAccountMasked);
     const smsReceiverAccount = normalizeAccountIdentifier(input.receiverAccount);
@@ -4980,7 +5228,9 @@ export class PaymentsService {
       compareReceivingAccount(scanReceiverAccount.normalized, smsReceiverAccount.normalized) ===
         'MISMATCH'
     ) {
-      conflicts.add('RECEIVER_ACCOUNT_MISMATCH');
+      conflicts.add(
+        isTelebirrScan ? 'TELEBIRR_RECEIVER_ACCOUNT_MISMATCH' : 'RECEIVER_ACCOUNT_MISMATCH',
+      );
     }
     for (const code of receipt.conflicts) {
       if (
@@ -4997,18 +5247,33 @@ export class PaymentsService {
     }
     const legacyPayload = input.direction == null || input.statusHint == null;
     if (legacyPayload) conflicts.add('LEGACY_PAYLOAD_OWNER_REVIEW');
-    if (
-      scan.providerId === 'ebirr' &&
-      input.parserReason?.trim() === 'MISSING_DATE'
-    ) {
+    if (isEbirrScan && input.parserReason?.trim() === 'MISSING_DATE') {
       conflicts.add('MISSING_DATE');
     }
     if (
-      scan.providerId === 'ebirr' &&
+      isEbirrScan &&
       typeof input.parserConfidence === 'number' &&
       input.parserConfidence < EBIRR_MIN_AUTO_VERIFY_CONFIDENCE
     ) {
       conflicts.add('LOW_PARSER_CONFIDENCE');
+    }
+    if (isTelebirrScan) {
+      if (input.parserReason?.trim() === 'MISSING_DATE') {
+        conflicts.add('TELEBIRR_MISSING_DATE');
+      }
+      if (
+        input.parserReason?.trim() === 'UNKNOWN_TEMPLATE' ||
+        input.parserTemplate?.trim() === 'telebirr-unknown-v1'
+      ) {
+        conflicts.add('TELEBIRR_UNKNOWN_SMS_TEMPLATE');
+      }
+      if (
+        typeof input.parserConfidence === 'number' &&
+        input.parserConfidence < TELEBIRR_MIN_AUTO_VERIFY_CONFIDENCE
+      ) {
+        conflicts.add('TELEBIRR_LOW_PARSER_CONFIDENCE');
+      }
+      if (!ref) conflicts.add('TELEBIRR_MISSING_TRANSACTION_REFERENCE');
     }
 
     let smsCustomerId: string | null = null;
@@ -5065,15 +5330,21 @@ export class PaymentsService {
         resolvedMatchStatus =
           smsMatchStatus === 'LEARNED_NAME' ? 'LEARNED_NAME' : scan.matchStatus;
       } else if (smsCustomerId && smsCustomerId !== scan.customerId) {
-        conflicts.add('CUSTOMER_MISMATCH');
+        conflicts.add(
+          isTelebirrScan ? 'TELEBIRR_REQUIRES_MANUAL_REVIEW' : 'CUSTOMER_MISMATCH',
+        );
       } else {
-        conflicts.add('CUSTOMER_NOT_IDENTIFIED_BY_SMS');
+        conflicts.add(
+          isTelebirrScan ? 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED' : 'CUSTOMER_NOT_IDENTIFIED_BY_SMS',
+        );
       }
     } else if (smsCustomerId) {
       resolvedCustomerId = smsCustomerId;
       resolvedMatchStatus = smsMatchStatus;
     } else {
-      conflicts.add('CUSTOMER_NOT_IDENTIFIED_BY_SMS');
+      conflicts.add(
+        isTelebirrScan ? 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED' : 'CUSTOMER_NOT_IDENTIFIED_BY_SMS',
+      );
     }
 
     let staffEarnId: string | null = null;
@@ -5102,20 +5373,23 @@ export class PaymentsService {
       receipt.failed || legacyPayload || transactionTimeUnknown
         ? 'UNVERIFIED'
         : decision.verification;
-    const failureReason = conflictList.length > 0 ? conflictList[0] : decision.reason;
+    let failureReason = conflictList.length > 0 ? conflictList[0] : decision.reason;
     const status: PaymentStatus =
       !verified || conflictList.length > 0
         ? 'PENDING'
         : resolvedCustomerId
           ? 'VERIFIED'
           : 'PENDING_CUSTOMER_MATCH';
+    if (isTelebirrScan && status === 'PENDING_CUSTOMER_MATCH' && !failureReason) {
+      failureReason = 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED';
+    }
     const shouldAutoProcess =
       (input.autoProcess === true || ebirrAutoEvidence) &&
       verified &&
       conflictList.length === 0 &&
       Boolean(resolvedCustomerId) &&
       status === 'VERIFIED';
-    const ebirrWorkflowStage =
+    const providerWorkflowStage =
       conflictList.length > 0 || !verified
         ? 'PENDING_REVIEW'
         : resolvedCustomerId
@@ -5173,10 +5447,24 @@ export class PaymentsService {
           ...(learnedNameMeta ? { nameMatch: learnedNameMeta } : {}),
           ...(receipt.metadata ? { receipt: receipt.metadata } : {}),
           smsReceiver: {
-            status: smsReceiver.status,
-            conflicts: smsReceiver.conflicts,
+            status: isTelebirrScan
+              ? telebirrAutoEvidence
+                ? 'VERIFIED'
+                : telebirrReceiverEval?.status ?? smsReceiver.status
+              : smsReceiver.status,
+            conflicts: isTelebirrScan
+              ? telebirrReceiverEval?.conflictList ?? []
+              : smsReceiver.conflicts,
             ...(ebirrAutoEvidence
               ? { evidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' }
+              : {}),
+            ...(isTelebirrScan && (telebirrAutoEvidence || telebirrReceiverEval?.evidence)
+              ? {
+                  evidence:
+                    telebirrAutoEvidence && telebirrReceiverEval?.evidence
+                      ? telebirrReceiverEval.evidence
+                      : telebirrReceiverEval?.evidence ?? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT',
+                }
               : {}),
           },
           scan: {
@@ -5188,17 +5476,39 @@ export class PaymentsService {
           ...(scan.providerId === 'ebirr'
             ? {
                 ebirr: {
-                  workflowStage: ebirrWorkflowStage,
+                  workflowStage: providerWorkflowStage,
                   autoVerified:
-                    ebirrAutoEvidence && ebirrWorkflowStage === 'VERIFIED',
+                    ebirrAutoEvidence && providerWorkflowStage === 'VERIFIED',
                   autoRewarded: false,
                   deviceTrusted: ebirrAutoEvidence,
                   receiverEvidence: ebirrAutoEvidence
                     ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
                     : null,
                   verificationReason:
-                    ebirrAutoEvidence && ebirrWorkflowStage === 'VERIFIED'
+                    ebirrAutoEvidence && providerWorkflowStage === 'VERIFIED'
                       ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
+                      : failureReason,
+                },
+              }
+            : {}),
+          ...(scan.providerId === 'telebirr'
+            ? {
+                telebirr: {
+                  workflowStage: providerWorkflowStage,
+                  workflowStages: [
+                    'RECEIVED',
+                    'PARSED',
+                    'VALIDATED',
+                    ...(resolvedCustomerId ? ['CUSTOMER_MATCHED'] : []),
+                    ...(providerWorkflowStage === 'VERIFIED' ? ['VERIFIED'] : []),
+                  ],
+                  autoVerified: telebirrAutoEvidence && providerWorkflowStage === 'VERIFIED',
+                  autoRewarded: false,
+                  deviceTrusted: telebirrDeviceTrusted,
+                  receiverEvidence: telebirrReceiverEval?.evidence ?? null,
+                  verificationReason:
+                    telebirrAutoEvidence && providerWorkflowStage === 'VERIFIED'
+                      ? 'TELEBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
                       : failureReason,
                 },
               }
@@ -5417,12 +5727,39 @@ export class PaymentsService {
           ? metadata.receiverMatchStatus
           : null;
     const smsMatched = row.source === 'SMS' || row.smsMatchedAt != null;
+    const rawReceiptVerification = this.objectValue(metadata.receiptVerification);
+    const receiptVerification =
+      typeof rawReceiptVerification.outcome === 'string'
+        ? {
+            outcome: rawReceiptVerification.outcome,
+            reasonCode:
+              typeof rawReceiptVerification.reasonCode === 'string'
+                ? rawReceiptVerification.reasonCode
+                : null,
+            reasons: Array.isArray(rawReceiptVerification.reasons)
+              ? rawReceiptVerification.reasons.filter((item): item is string => typeof item === 'string')
+              : [],
+            receipt: this.objectValue(rawReceiptVerification.receipt) as {
+              status: string;
+              host?: string | null;
+              urlHash?: string | null;
+              sourceKey?: string | null;
+              code?: string | null;
+            },
+            verifiedAt:
+              typeof rawReceiptVerification.verifiedAt === 'string'
+                ? rawReceiptVerification.verifiedAt
+                : row.updatedAt.toISOString(),
+          }
+        : undefined;
     const classification =
       typeof metadata.classification === 'string'
         ? metadata.classification
         : row.providerId === 'ebirr' && row.source === 'SMS' && smsMatched
           ? 'INCOMING_PAYMENT'
           : null;
+    const parserVersion =
+      typeof metadata.parserVersion === 'string' ? metadata.parserVersion : null;
     const parserTemplate =
       typeof metadata.parserTemplate === 'string' ? metadata.parserTemplate : null;
     const parserConfidence =
@@ -5473,11 +5810,13 @@ export class PaymentsService {
       smsMatched,
       receiverMatchStatus,
       classification,
+      parserVersion,
       parserTemplate,
       parserConfidence,
       parserReason,
       currency,
       scanStatus: opts.scanStatus ?? this.computeScanStatus(row),
+      ...(receiptVerification ? { receiptVerification } : {}),
       ...(opts.similarPayments !== undefined ? { similarPayments: opts.similarPayments } : {}),
       ...(opts.priorRewardedPayments !== undefined
         ? { priorRewardedPayments: opts.priorRewardedPayments }

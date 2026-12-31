@@ -15,12 +15,22 @@ String? normalizeScanReference(String? raw) {
 }
 
 class PaymentQrParseResult {
-  const PaymentQrParseResult({this.reference, this.reason});
+  const PaymentQrParseResult({this.reference, this.receiptLink, this.reason});
 
   final String? reference;
+
+  /// Original http(s) receipt link from the QR payload (if any). It is passed
+  /// to the backend as untrusted text; the app never opens or fetches it.
+  final String? receiptLink;
   final String? reason;
 
+  /// True only when a valid transaction reference was extracted.
   bool get found => reference != null;
+
+  bool get hasReceiptLink => receiptLink != null;
+
+  /// True when either a reference or a receipt link can be sent to WAFA.
+  bool get hasResult => found || hasReceiptLink;
 }
 
 /// Extracts only a transaction reference from a receipt QR / pasted link.
@@ -66,21 +76,32 @@ abstract final class PaymentQrParser {
     // URL-like payloads: parse locally only (never fetch).
     final uri = Uri.tryParse(text);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
+      final link = text;
       final fromQuery = _refFromQuery(uri.query);
-      if (fromQuery != null) return PaymentQrParseResult(reference: fromQuery);
+      if (fromQuery != null) {
+        return PaymentQrParseResult(reference: fromQuery, receiptLink: link);
+      }
       final fragment = uri.fragment;
       final fragmentQuery = fragment.contains('?')
           ? fragment.substring(fragment.indexOf('?') + 1)
           : fragment;
       final fromFragment = _refFromQuery(fragmentQuery);
-      if (fromFragment != null) return PaymentQrParseResult(reference: fromFragment);
+      if (fromFragment != null) {
+        return PaymentQrParseResult(reference: fromFragment, receiptLink: link);
+      }
       // Last path segment may itself be a reference (e.g. /receipt/FT123...).
       final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
       for (final segment in segments.reversed.take(2)) {
         final ref = _validRef(segment);
-        if (ref != null) return PaymentQrParseResult(reference: ref);
+        if (ref != null) {
+          return PaymentQrParseResult(reference: ref, receiptLink: link);
+        }
       }
-      return const PaymentQrParseResult(reason: 'NO_REFERENCE_IN_LINK');
+      // Link without a recognizable reference still goes to backend review.
+      return PaymentQrParseResult(
+        receiptLink: link,
+        reason: 'NO_REFERENCE_IN_LINK',
+      );
     }
 
     // JSON payload (keys searched recursively, reference keys only).
@@ -165,6 +186,7 @@ class ReceiptOcrDraft {
     this.payerAccountMasked,
     this.receiverName,
     this.receiverAccountMasked,
+    this.receiptUrl,
   });
 
   final String? providerId;
@@ -176,6 +198,9 @@ class ReceiptOcrDraft {
   final String? payerAccountMasked;
   final String? receiverName;
   final String? receiverAccountMasked;
+
+  /// Official receipt link found in the OCR text (untrusted; backend fetches).
+  final String? receiptUrl;
 }
 
 /// Conservative on-device parser for receipt OCR text.
@@ -219,6 +244,7 @@ abstract final class PaymentReceiptOcrParser {
       payerAccountMasked: _extractPayerAccount(bounded),
       receiverName: _extractReceiverName(bounded),
       receiverAccountMasked: _extractReceiverAccount(bounded),
+      receiptUrl: BasePaymentParser.extractReceiptUrl(bounded),
     );
   }
 

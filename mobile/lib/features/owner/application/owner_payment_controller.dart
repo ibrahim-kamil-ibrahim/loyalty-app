@@ -784,13 +784,13 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
         final now = DateTime.now().toUtc();
         try {
           String? deviceId;
-          if (item.providerId == 'ebirr') {
+          if (item.providerId == 'ebirr' || item.providerId == 'telebirr') {
             deviceId = _paymentDeviceId(prefs);
-            final registrationKey = '${item.businessId}:ebirr:$deviceId';
+            final registrationKey = '${item.businessId}:${item.providerId}:$deviceId';
             if (!_registeredPaymentDevices.contains(registrationKey)) {
               await api.registerPaymentDevice(
                 item.businessId,
-                providerId: 'ebirr',
+                providerId: item.providerId,
                 deviceId: deviceId,
               );
               _registeredPaymentDevices.add(registrationKey);

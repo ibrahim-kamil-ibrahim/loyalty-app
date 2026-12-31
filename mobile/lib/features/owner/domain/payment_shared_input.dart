@@ -26,9 +26,14 @@ class SharedPaymentPrefill {
     this.transactionRef,
     this.amountEtb,
     this.transactionAt,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     this.payerName,
     this.payerPhone,
     this.payerAccountMasked,
+    this.receiverName,
+    this.receiverAccountMasked,
+    this.receiptUrl,
   });
 
   final String providerId;
@@ -37,9 +42,20 @@ class SharedPaymentPrefill {
 
   /// Null when the shared/pasted text has no date. Never defaults to "now".
   final DateTime? transactionAt;
+
+  /// Addis calendar date YYYY-MM-DD when the message only has a date.
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
   final String? payerName;
   final String? payerPhone;
   final String? payerAccountMasked;
+
+  /// Only values actually found in the message, never business configuration.
+  final String? receiverName;
+  final String? receiverAccountMasked;
+
+  /// Official receipt link found in the SMS; the app never opens it.
+  final String? receiptUrl;
 }
 
 class SharedTextParseResult {
@@ -125,9 +141,14 @@ abstract final class SharedTextPaymentParser {
             transactionRef: payment.transactionRef,
             amountEtb: payment.amountEtb,
             transactionAt: parsedDate,
+            transactionDate: payment.transactionDate,
+            transactionTimeUnknown: payment.transactionTimeUnknown,
             payerName: payment.customerName,
             payerPhone: payment.customerPhone,
             payerAccountMasked: payment.payerAccountMasked,
+            receiverName: payment.receiverName,
+            receiverAccountMasked: payment.receiverAccount,
+            receiptUrl: payment.receiptUrl,
           ),
           providerId: payment.providerId,
         );

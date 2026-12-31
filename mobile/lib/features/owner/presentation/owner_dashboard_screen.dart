@@ -436,9 +436,9 @@ class _SmartPaymentCard extends StatelessWidget {
                 onTap: () => context.go('/owner/payments'),
               ),
               _CardAction(
-                icon: Icons.tune_rounded,
+                icon: Icons.dashboard_customize_outlined,
                 label: l10n.ownerManageSources,
-                onTap: () => context.push('/owner/payment-settings'),
+                onTap: () => context.push('/owner/payment-management'),
               ),
               _CardAction(
                 icon: Icons.history_rounded,

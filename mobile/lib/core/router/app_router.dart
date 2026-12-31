@@ -30,8 +30,11 @@ import '../../features/owner/presentation/owner_login_screen.dart';
 import '../../features/owner/presentation/owner_more_screen.dart';
 import '../../features/owner/presentation/owner_notifications_screen.dart';
 import '../../features/owner/presentation/owner_payment_detail_screen.dart';
+import '../../features/owner/presentation/owner_payment_evidence_screen.dart';
 import '../../features/owner/presentation/owner_payment_inbox_screen.dart';
+import '../../features/owner/presentation/owner_payment_management_screen.dart';
 import '../../features/owner/presentation/owner_payment_settings_screen.dart';
+import '../../features/owner/presentation/owner_receiving_accounts_screen.dart';
 import '../../features/owner/presentation/owner_reports_screen.dart';
 import '../../features/owner/presentation/owner_services_screen.dart';
 import '../../features/owner/presentation/owner_settings_screen.dart';
@@ -295,6 +298,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/owner/scan-payment',
         builder: (context, state) => const PaymentScanScreen(isOwner: true),
+      ),
+      GoRoute(
+        path: '/owner/payment-management',
+        builder: (context, state) => const OwnerPaymentManagementScreen(),
+      ),
+      GoRoute(
+        path: '/owner/payment-evidence',
+        builder: (context, state) => const OwnerPaymentEvidenceScreen(),
+      ),
+      GoRoute(
+        path: '/owner/receiving-accounts',
+        builder: (context, state) => const OwnerReceivingAccountsScreen(),
       ),
       GoRoute(
         path: '/owner/payment-settings',

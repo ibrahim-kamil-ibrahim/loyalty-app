@@ -1,0 +1,513 @@
+import 'dotenv/config';
+import { ValidationPipe, type INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { hash } from '@node-rs/argon2';
+import type { ConfigService } from '@nestjs/config';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { AppModule } from '../src/app.module.js';
+import { SMS_PROVIDER, type SmsProvider } from '../src/auth/sms/sms.provider.js';
+import {
+  PAYMENT_EVIDENCE_OCR,
+  type OcrRecognitionResult,
+  type PaymentEvidenceOcr,
+} from '../src/payments/payment-evidence-ocr.js';
+import {
+  RECEIPT_LINK_VERIFIER,
+  ReceiptLinkVerifier,
+  type ReceiptEvidence,
+  type ReceiptPageParser,
+} from '../src/payments/receipt-link-verifier.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+
+/**
+ * Verify a payment from a photo of a payment SMS / receipt.
+ * Skipped when TEST_DATABASE_URL is not configured.
+ */
+const TEST_URL = process.env.TEST_DATABASE_URL;
+const describeWithDb = TEST_URL ? describe : describe.skip;
+
+class NoopSms implements SmsProvider {
+  async send(): Promise<void> {}
+}
+
+class FakeOcr implements PaymentEvidenceOcr {
+  result: OcrRecognitionResult = { text: '', confidence: 0 };
+  error: Error | null = null;
+
+  async recognize(): Promise<OcrRecognitionResult> {
+    if (this.error) throw this.error;
+    return this.result;
+  }
+}
+
+const PASSWORD = 'ReceiptVerify1!';
+const OWNER_EMAIL = 'receipt-verify-owner@e2e.et';
+const OTHER_OWNER_EMAIL = 'receipt-verify-other@e2e.et';
+const CUSTOMER_PHONE = '+251911000301';
+const STAFF_EMAIL = 'receipt-verify-staff@e2e.et';
+const TEST_HOST = 'transactioninfo.ethiotelecom.et';
+const CUSTOMER_NAME = 'Abebe Kebede';
+const RECEIVER_NAME = 'Payment Hotel';
+const RECEIVER_ACCOUNT = '1000123456789';
+
+const png = (marker = 1) =>
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(64, marker),
+  ]);
+
+// Offline test-only receipt parser/source; production ships all hosts disabled
+// and no parsers until real anonymized samples are reviewed.
+const receiptParser: ReceiptPageParser = {
+  providerId: 'telebirr',
+  parse({ body }): ReceiptEvidence | null {
+    const tag = (name: string) =>
+      new RegExp(`<${name}>(.*?)</${name}>`, 'is').exec(body)?.[1]?.trim() ?? null;
+    const transactionRef = tag('ref');
+    const amountEtb = tag('amount');
+    const transactionAt = tag('time');
+    if (!transactionRef || !amountEtb || !transactionAt) return null;
+    return {
+      transactionRef,
+      amountEtb,
+      transactionAt: new Date(transactionAt),
+      payerName: tag('payer'),
+      payerPhone: tag('phone'),
+      receiverName: tag('receiver'),
+      receiverAccount: tag('receiverAccount'),
+    };
+  },
+};
+
+const testReceiptVerifier = new ReceiptLinkVerifier({
+  sources: [
+    {
+      providerId: 'telebirr',
+      host: TEST_HOST,
+      port: 443,
+      enabled: true,
+      allowedContentTypes: ['text/html'],
+    },
+  ],
+  parsers: [receiptParser],
+  resolveDns: async () => [{ address: '93.184.216.34', family: 4 }],
+  transport: async (req) => {
+    if (req.url.pathname.startsWith('/unreachable')) {
+      throw Object.assign(new Error('receipt unreachable'), { code: 'RECEIPT_FETCH_FAILED' });
+    }
+    const q = req.url.searchParams;
+    const body =
+      `<html><ref>${q.get('ref') ?? ''}</ref><amount>${q.get('amount') ?? ''}</amount>` +
+      `<time>${q.get('time') ?? ''}</time><payer>${q.get('payer') ?? ''}</payer>` +
+      `<phone>${q.get('phone') ?? ''}</phone><receiver>${q.get('receiver') ?? ''}</receiver>` +
+      `<receiverAccount>${q.get('receiverAccount') ?? ''}</receiverAccount></html>`;
+    return {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+      body,
+      bytes: Buffer.byteLength(body),
+    };
+  },
+});
+
+describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let ocr: FakeOcr;
+  let businessId: string;
+  let otherBusinessId: string;
+  let ownerToken: string;
+  let otherOwnerToken: string;
+  let staffToken: string;
+  let customerId: string;
+
+  const api = () => request(app.getHttpServer());
+  const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  const receiptUrl = (ref: string, overrides: Record<string, string> = {}, host = TEST_HOST) => {
+    const url = new URL(`https://${host}/r`);
+    const params: Record<string, string | undefined> = {
+      ref,
+      amount: '500.00',
+      time: '2026-12-29T10:00:00.000Z',
+      payer: CUSTOMER_NAME,
+      phone: CUSTOMER_PHONE,
+      receiver: RECEIVER_NAME,
+      receiverAccount: RECEIVER_ACCOUNT,
+      ...overrides,
+    };
+    for (const [key, value] of Object.entries(params)) {
+      if (value != null) url.searchParams.set(key, value);
+    }
+    return url.toString();
+  };
+
+  const jsonPayload = (overrides: Record<string, unknown> = {}) => ({
+    providerId: 'telebirr',
+    captureType: 'MANUAL',
+    transactionRef: `TST${Math.floor(Math.random() * 1e8)}`,
+    amountEtb: '500.00',
+    transactionAt: '2026-12-29T10:00:00.000Z',
+    payerName: CUSTOMER_NAME,
+    payerPhone: CUSTOMER_PHONE,
+    receiverName: RECEIVER_NAME,
+    receiverAccount: RECEIVER_ACCOUNT,
+    customerPhone: CUSTOMER_PHONE,
+    inputSource: 'SHARE',
+    idempotencyKey: `verify-${Math.random().toString(36).slice(2)}-${Date.now()}`,
+    ...overrides,
+  });
+
+  const tokenFor = async (email: string) =>
+    (
+      await api().post('/api/v1/auth/login').send({ email, password: PASSWORD }).expect(200)
+    ).body.accessToken as string;
+
+  beforeAll(async () => {
+    prisma = new PrismaService({ getOrThrow: () => TEST_URL } as unknown as ConfigService);
+    await prisma.$connect();
+    await prisma.$executeRawUnsafe(
+      `TRUNCATE TABLE "payment_evidence", "payment_receiving_accounts", "payment_payer_aliases",
+         "payment_settings", "payment_transactions", "payment_sms_reviews",
+         "audit_logs", "fraud_flags", "transactions",
+         "redemptions", "coin_wallets", "services", "staff", "coin_rules", "campaigns",
+         "subscriptions", "notifications", "refresh_tokens", "device_tokens",
+         "businesses", "users", "otp_codes", "physical_cards" CASCADE`,
+    );
+
+    const passwordHash = await hash(PASSWORD);
+    const owner = await prisma.user.create({
+      data: { phone: '+251911000302', email: OWNER_EMAIL, passwordHash, role: 'OWNER' },
+    });
+    const otherOwner = await prisma.user.create({
+      data: { phone: '+251911000303', email: OTHER_OWNER_EMAIL, passwordHash, role: 'OWNER' },
+    });
+    const customer = await prisma.user.create({
+      data: { phone: CUSTOMER_PHONE, fullName: CUSTOMER_NAME, role: 'CLIENT' },
+    });
+    customerId = customer.id;
+    const staffUser = await prisma.user.create({
+      data: { phone: '+251911000304', email: STAFF_EMAIL, passwordHash, role: 'STAFF', fullName: 'Staff' },
+    });
+
+    const business = await prisma.business.create({
+      data: { ownerId: owner.id, name: RECEIVER_NAME, status: 'ACTIVE', city: 'Addis Ababa' },
+    });
+    businessId = business.id;
+    await prisma.staff.create({ data: { userId: staffUser.id, businessId, status: 'ACTIVE' } });
+    await prisma.coinRule.create({
+      data: { businessId, etbPerCoin: '100.00', bonusMultiplier: '1.00', active: true },
+    });
+    await prisma.coinWallet.create({
+      data: { customerId: customer.id, businessId, balance: 0, activatedAt: new Date() },
+    });
+    await prisma.paymentReceivingAccount.create({
+      data: {
+        businessId,
+        providerId: 'telebirr',
+        receiverName: RECEIVER_NAME,
+        accountNormalized: RECEIVER_ACCOUNT,
+        accountLast4: '6789',
+        active: true,
+      },
+    });
+
+    const otherBusiness = await prisma.business.create({
+      data: { ownerId: otherOwner.id, name: 'Other Hotel', status: 'ACTIVE' },
+    });
+    otherBusinessId = otherBusiness.id;
+
+    ocr = new FakeOcr();
+    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PrismaService)
+      .useValue(prisma)
+      .overrideProvider(SMS_PROVIDER)
+      .useValue(new NoopSms())
+      .overrideProvider(RECEIPT_LINK_VERIFIER)
+      .useValue(testReceiptVerifier)
+      .overrideProvider(PAYMENT_EVIDENCE_OCR)
+      .useValue(ocr)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    await app.init();
+
+    ownerToken = await tokenFor(OWNER_EMAIL);
+    otherOwnerToken = await tokenFor(OTHER_OWNER_EMAIL);
+    staffToken = await tokenFor(STAFF_EMAIL);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await prisma?.$disconnect();
+  });
+
+  it('verifies a valid receipt from a photo, shows Verified, and rewards only on manual Process once', async () => {
+    const ref = 'TSTPHOTO01';
+    const link = receiptUrl(ref);
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
+        `on 29/12/2026 13:00:00. Credited to ${RECEIVER_NAME}. ` +
+        `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
+    };
+    ocr.error = null;
+
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('inputSource', 'PHOTO')
+      .field('customerPhone', CUSTOMER_PHONE)
+      .field('idempotencyKey', 'verify-photo-valid-0001')
+      .attach('file', png(1), { filename: 'receipt.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(response.body.receiptVerification.reasonCode).toBeNull();
+    expect(response.body.receiptVerification.receipt).toMatchObject({
+      status: 'PARSED',
+      host: TEST_HOST,
+    });
+    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(response.body.payment.status).toBe('VERIFIED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+    expect(response.body.payment.failureReason).toBeNull();
+    expect(response.body.payment.customerId).toBe(customerId);
+
+    const paymentId = response.body.payment.id as string;
+    expect(await prisma.transaction.count({ where: { businessId } })).toBe(0);
+
+    const processed = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
+      .set(as(ownerToken))
+      .send({})
+      .expect(201);
+    expect(processed.body.coinsAwarded).toBe(5);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+
+    const audit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.receipt_verified', entityId: paymentId },
+    });
+    expect(audit).toBeTruthy();
+  }, 30_000);
+
+  it('flags an edited amount as Mismatch and never verifies or rewards it', async () => {
+    const ref = 'TSTAMT02';
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: ref,
+          amountEtb: '499.99',
+          receiptUrl: receiptUrl(ref, { amount: '500.00' }),
+        }),
+      )
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MISMATCH');
+    expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_AMOUNT_MISMATCH');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${response.body.payment.id}/process`)
+      .set(as(ownerToken))
+      .send({})
+      .expect(422);
+  });
+
+  it('flags a wrong receiver as Mismatch against registered receiving accounts', async () => {
+    const ref = 'TSTRCV03';
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: ref,
+          receiverName: 'Wrong Hotel',
+          receiverAccount: '9999999999999',
+          receiptUrl: receiptUrl(ref, {
+            receiver: 'Wrong Hotel',
+            receiverAccount: '9999999999999',
+          }),
+        }),
+      )
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MISMATCH');
+    expect(response.body.receiptVerification.reasons).toEqual(
+      expect.arrayContaining(['RECEIVER_ACCOUNT_MISMATCH', 'RECEIVER_NAME_MISMATCH']),
+    );
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+  });
+
+  it('returns Duplicate when a reference has already been verified/rewarded', async () => {
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: 'TSTPHOTO01',
+          amountEtb: '900.00',
+          receiptUrl: receiptUrl('TSTPHOTO01', { amount: '900.00' }),
+        }),
+      )
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('DUPLICATE');
+    expect(response.body.receiptVerification.reasonCode).toBe('DUPLICATE_REFERENCE');
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+  });
+
+  it('rejects debit/outgoing SMS (JSON and photo) and never records or rewards it', async () => {
+    const ref = 'TSTDEBIT07';
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: ref,
+          direction: 'OUTGOING',
+          receiptUrl: receiptUrl(ref),
+        }),
+      )
+      .expect(422);
+    expect(
+      await prisma.paymentTransaction.count({ where: { businessId, transactionRef: ref } }),
+    ).toBe(0);
+
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        'Telebirr: You have transferred ETB 500.00 to Abebe Kebede (0911223344). ' +
+        'Transaction ID: TSTDEBIT08.',
+    };
+    ocr.error = null;
+    const before = await prisma.paymentTransaction.count({ where: { businessId } });
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('idempotencyKey', 'verify-photo-debit-0001')
+      .attach('file', png(2), { filename: 'debit.png', contentType: 'image/png' })
+      .expect(422);
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+  });
+
+  it('holds a look-alike receipt domain for Manual review without fetching it', async () => {
+    const ref = 'TSTEVIL04';
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: ref,
+          receiptUrl: receiptUrl(ref, {}, `${TEST_HOST}.evil.test`),
+        }),
+      )
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_HOST_NOT_ALLOWED');
+    expect(response.body.receiptVerification.receipt.status).toBe('FAILED');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+  });
+
+  it('holds an unreachable receipt link for Manual review', async () => {
+    const ref = 'TSTDOWN05';
+    const url = new URL(`https://${TEST_HOST}/unreachable`);
+    url.searchParams.set('ref', ref);
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(jsonPayload({ transactionRef: ref, receiptUrl: url.toString() }))
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('RECEIPT_FETCH_FAILED');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+  });
+
+  it('holds bad OCR confidence for Manual review and never verifies or rewards', async () => {
+    const ref = 'TSTBAD06';
+    ocr.result = {
+      confidence: 0.25,
+      text: 'Telebirr received ETB 500.00 maybe ref TSTBAD06 unclear',
+    };
+    ocr.error = null;
+    const response = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '500.00')
+      .field('transactionRef', ref)
+      .field('customerPhone', CUSTOMER_PHONE)
+      .field('idempotencyKey', 'verify-photo-badocr-0001')
+      .attach('file', png(3), { filename: 'blurry.png', contentType: 'image/png' })
+      .expect(201);
+
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('LOW_OCR_CONFIDENCE');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.coinsAwarded).toBe(0);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+  });
+
+  it('lets staff submit verification, but keeps tenant isolation and owner-only reward', async () => {
+    const ref = 'TSTSTAFF09';
+    const verified = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(staffToken))
+      .send(
+        jsonPayload({
+          transactionRef: ref,
+          receiptUrl: receiptUrl(ref),
+        }),
+      )
+      .expect(201);
+    expect(verified.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(verified.body.payment.coinsAwarded).toBe(0);
+
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${verified.body.payment.id}/process`)
+      .set(as(staffToken))
+      .send({})
+      .expect(403);
+
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(otherOwnerToken))
+      .send(
+        jsonPayload({
+          transactionRef: 'TSTCROSS10',
+          receiptUrl: receiptUrl('TSTCROSS10'),
+        }),
+      )
+      .expect(403);
+
+    await api()
+      .post(`/api/v1/businesses/${otherBusinessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          transactionRef: 'TSTCROSS11',
+          receiptUrl: receiptUrl('TSTCROSS11'),
+        }),
+      )
+      .expect(403);
+  }, 30_000);
+});

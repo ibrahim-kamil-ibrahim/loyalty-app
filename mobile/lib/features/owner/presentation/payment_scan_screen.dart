@@ -57,7 +57,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   String _providerId = 'telebirr';
   String _captureType = 'MANUAL';
   DateTime? _transactionAt;
+  String? _transactionDate;
+  bool _transactionTimeUnknown = false;
   String? _inputSource;
+  String? _receiptUrl;
+  String? _pendingImagePath;
   bool _prefilledFromShared = false;
 
   String? _customerId;
@@ -124,7 +128,28 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     _receiverAccountCtrl.dispose();
     _staffCustomerCtrl.dispose();
     _recognizer?.close();
+    final pending = _pendingImagePath;
+    if (pending != null) {
+      try {
+        final file = File(pending);
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {
+        // Best-effort cleanup of the temporary image file.
+      }
+    }
     super.dispose();
+  }
+
+  void _discardPendingImage() {
+    final path = _pendingImagePath;
+    _pendingImagePath = null;
+    if (path == null) return;
+    try {
+      final file = File(path);
+      if (file.existsSync()) file.deleteSync();
+    } catch (_) {
+      // Best-effort cleanup of the temporary image file.
+    }
   }
 
   String? _businessId() => widget.isOwner
@@ -196,16 +221,25 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   void _applyQrPayload(String raw) {
     final l10n = AppLocalizations.of(context);
     final parsed = PaymentQrParser.parse(raw);
-    if (!parsed.found) {
+    if (!parsed.hasResult) {
       ownerSnack(context, l10n.scanQrNoReference, error: true);
       return;
     }
+    _discardPendingImage();
     setState(() {
       _captureType = 'QR';
-      _refCtrl.text = parsed.reference!;
+      _inputSource = null;
+      _prefilledFromShared = false;
+      _receiptUrl = parsed.receiptLink;
+      if (parsed.reference != null) _refCtrl.text = parsed.reference!;
       _formError = null;
     });
-    ownerSnack(context, l10n.scanQrFound(parsed.reference!));
+    ownerSnack(
+      context,
+      parsed.reference != null
+          ? l10n.scanQrFound(parsed.reference!)
+          : l10n.scanQrLinkFound,
+    );
   }
 
   Future<void> _pickReceiptImage() async {
@@ -243,14 +277,36 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
         imageQuality: 85,
       );
       if (picked == null) return;
-      await _runOcrFile(picked.path, inputSource: null);
+      await _runOcrFile(
+        picked.path,
+        inputSource: source == ImageSource.camera ? 'PHOTO' : 'SCREENSHOT',
+      );
     } catch (_) {
       if (mounted) ownerSnack(context, l10n.scanOcrFailed, error: true);
     }
   }
 
+  Future<String?> _readQrFromImage(String path) async {
+    final controller = MobileScannerController();
+    try {
+      final capture = await controller.analyzeImage(path);
+      for (final barcode in capture?.barcodes ?? const <Barcode>[]) {
+        final raw = barcode.rawValue;
+        if (raw != null && raw.trim().isNotEmpty) return raw;
+      }
+    } catch (_) {
+      // No readable QR in the image; OCR fields are still used.
+    } finally {
+      try {
+        await controller.dispose();
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<void> _runOcrFile(String path, {String? inputSource}) async {
     final l10n = AppLocalizations.of(context);
+    _discardPendingImage();
     try {
       final recognizer = _recognizer ??= TextRecognizer(
         script: TextRecognitionScript.latin,
@@ -258,27 +314,50 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       final recognized = await recognizer.processImage(InputImage.fromFilePath(path));
       if (!mounted) return;
       final draft = PaymentReceiptOcrParser.parse(recognized.text);
-      _applyOcrDraft(draft, inputSource: inputSource);
+      final qrRaw = await _readQrFromImage(path);
+      if (!mounted) return;
+      _applyOcrDraft(draft, inputSource: inputSource, imagePath: path);
+      if (qrRaw != null) {
+        final qr = PaymentQrParser.parse(qrRaw);
+        if (qr.hasResult) {
+          setState(() {
+            if (qr.reference != null) _refCtrl.text = qr.reference!;
+            if (qr.receiptLink != null) _receiptUrl = qr.receiptLink;
+          });
+        }
+      }
       ownerSnack(context, l10n.scanOcrSuccess);
     } catch (_) {
-      if (mounted) ownerSnack(context, l10n.scanOcrFailed, error: true);
-    } finally {
-      // The receipt image is processed on-device only and never uploaded.
-      try {
-        final file = File(path);
-        if (file.existsSync()) file.deleteSync();
-      } catch (_) {
-        // Best-effort cleanup of the temporary image file.
+      // Keep the image so the server OCR can still read it and return
+      // Manual review; the user can fill any missing fields.
+      if (mounted) {
+        setState(() {
+          _pendingImagePath = path;
+          _captureType = 'OCR';
+          _inputSource = inputSource;
+          _formError = null;
+        });
+        ownerSnack(context, l10n.scanOcrFailed, error: true);
+      } else {
+        try {
+          final file = File(path);
+          if (file.existsSync()) file.deleteSync();
+        } catch (_) {}
       }
     }
   }
 
-  void _applyOcrDraft(ReceiptOcrDraft draft, {String? inputSource}) {
+  void _applyOcrDraft(
+    ReceiptOcrDraft draft, {
+    String? inputSource,
+    String? imagePath,
+  }) {
     final registry = ref.read(paymentProviderRegistryProvider);
     setState(() {
       _captureType = 'OCR';
       _inputSource = inputSource;
-      _prefilledFromShared = inputSource != null;
+      _pendingImagePath = imagePath;
+      _prefilledFromShared = inputSource == 'SHARE';
       _formError = null;
       _refCtrl.text = draft.transactionRef ?? '';
       _amountCtrl.text = draft.amountEtb ?? '';
@@ -289,9 +368,12 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       // never from the business's configured receiving accounts.
       _receiverNameCtrl.text = draft.receiverName ?? '';
       _receiverAccountCtrl.text = draft.receiverAccountMasked ?? '';
+      _receiptUrl = draft.receiptUrl;
       // Change A: never default to "now"; missing date stays empty for the
       // backend bad-date owner-review rule.
       _transactionAt = draft.transactionAt?.toUtc();
+      _transactionDate = null;
+      _transactionTimeUnknown = false;
       if (draft.providerId != null && registry.parserById(draft.providerId!) != null) {
         _providerId = draft.providerId!;
       }
@@ -322,7 +404,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       time.hour,
       time.minute,
     );
-    setState(() => _transactionAt = pickedAddis.subtract(addisOffset));
+    setState(() {
+      _transactionAt = pickedAddis.subtract(addisOffset);
+      _transactionDate = null;
+      _transactionTimeUnknown = false;
+    });
   }
 
   Future<void> _pasteSms() async {
@@ -380,18 +466,22 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     final registry = ref.read(paymentProviderRegistryProvider);
     _captureType = 'MANUAL';
     _inputSource = source;
+    _pendingImagePath = null;
     _prefilledFromShared = true;
     _formError = null;
     _transactionAt = prefill.transactionAt?.toUtc();
+    _transactionDate = prefill.transactionDate;
+    _transactionTimeUnknown = prefill.transactionTimeUnknown;
     _refCtrl.text = prefill.transactionRef ?? '';
     _amountCtrl.text = prefill.amountEtb ?? '';
     _payerNameCtrl.text = prefill.payerName ?? '';
     _payerPhoneCtrl.text = prefill.payerPhone ?? '';
     _payerAccountCtrl.text = prefill.payerAccountMasked ?? '';
-    // Do not prefill receiver name/account from business configuration; only
-    // content fields actually found by the parser are used.
-    _receiverNameCtrl.text = '';
-    _receiverAccountCtrl.text = '';
+    // Receiver fields and receipt link come only from content actually found
+    // in the message; never from business configuration.
+    _receiverNameCtrl.text = prefill.receiverName ?? '';
+    _receiverAccountCtrl.text = prefill.receiverAccountMasked ?? '';
+    _receiptUrl = prefill.receiptUrl;
     if (registry.parserById(prefill.providerId) != null) {
       _providerId = prefill.providerId;
     }
@@ -564,6 +654,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       'INVALID_PHONE' => l10n.phoneInvalid,
       'CUSTOMER_NOT_FOUND' || 'CUSTOMER_NOT_IN_BUSINESS' => l10n.scanCustomerNotFound,
       'UNSUPPORTED_PAYMENT_PROVIDER' => l10n.scanProviderInvalid,
+      'PAYMENT_NOT_CREDIT' || 'SMS_NOT_INCOMING_PAYMENT' => l10n.scanDebitBlocked,
       _ => l10n.errorUnexpected,
     };
   }
@@ -585,7 +676,10 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       providerId: _providerId,
       amountEtb: amount,
       transactionAt: _transactionAt,
+      transactionDate: _transactionDate,
+      transactionTimeUnknown: _transactionTimeUnknown,
       inputSource: _inputSource,
+      receiptUrl: (_receiptUrl?.trim().isNotEmpty ?? false) ? _receiptUrl!.trim() : null,
       idempotencyKey: idempotencyKey,
       transactionRef: reference,
       payerName: clean(_payerNameCtrl),
@@ -691,10 +785,20 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _formError = null;
     });
     try {
+      final imagePath = _pendingImagePath;
       final result = widget.isOwner
-          ? await ref.read(ownerApiProvider).scanPayment(businessId, request)
-          : await ref.read(staffRepositoryProvider).scanPayment(businessId, request);
+          ? await ref.read(ownerApiProvider).verifyPaymentReceipt(
+                businessId,
+                request,
+                imagePath: imagePath,
+              )
+          : await ref.read(staffRepositoryProvider).verifyPaymentReceipt(
+                businessId,
+                request,
+                imagePath: imagePath,
+              );
       if (!mounted) return;
+      _discardPendingImage();
       setState(() {
         _submitting = false;
         _result = result;
@@ -768,12 +872,17 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   }
 
   void _resetForm() {
+    _discardPendingImage();
     setState(() {
       _result = null;
       _formError = null;
       _captureType = 'MANUAL';
       _transactionAt = null;
+      _transactionDate = null;
+      _transactionTimeUnknown = false;
       _inputSource = null;
+      _receiptUrl = null;
+      _pendingImagePath = null;
       _prefilledFromShared = false;
       _customerId = null;
       _customerLabel = null;
@@ -1376,13 +1485,22 @@ class _ScanResultCard extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final payment = result.payment;
-    final statusColor = scanStatusColor(result.scanStatus);
-    final conflictCodes = <String>[
-      ...result.conflicts,
-      if (payment.failureReason != null &&
-          !result.conflicts.contains(payment.failureReason))
-        payment.failureReason!,
-    ];
+    final verification = result.receiptVerification ?? payment.receiptVerification;
+    final hasVerification = verification != null;
+    final statusColor = hasVerification
+        ? receiptOutcomeColor(verification.outcome)
+        : scanStatusColor(result.scanStatus);
+    final badgeLabel = hasVerification
+        ? receiptOutcomeLabel(l10n, verification.outcome)
+        : scanStatusLabel(l10n, result.scanStatus);
+    final conflictCodes = hasVerification
+        ? verification.reasons
+        : <String>[
+            ...result.conflicts,
+            if (payment.failureReason != null &&
+                !result.conflicts.contains(payment.failureReason))
+              payment.failureReason!,
+          ];
 
     return OwnerCard(
       borderColor: statusColor.withValues(alpha: 0.4),
@@ -1399,7 +1517,7 @@ class _ScanResultCard extends StatelessWidget {
                 ),
               ),
               OwnerBadge(
-                scanStatusLabel(l10n, result.scanStatus),
+                badgeLabel,
                 color: statusColor,
               ),
             ],
@@ -1446,7 +1564,9 @@ class _ScanResultCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        scanConflictLabel(l10n, code),
+                        hasVerification
+                            ? receiptReasonLabel(l10n, code)
+                            : scanConflictLabel(l10n, code),
                         style: theme.textTheme.bodySmall,
                       ),
                     ),

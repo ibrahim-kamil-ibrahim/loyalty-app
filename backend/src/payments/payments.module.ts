@@ -8,6 +8,8 @@ import {
 } from './payment-evidence-ocr.js';
 import { PaymentEvidenceService } from './payment-evidence.service.js';
 import { PaymentsService } from './payments.service.js';
+import { ReceiptVerificationController } from './receipt-verification.controller.js';
+import { ReceiptVerificationService } from './receipt-verification.service.js';
 import {
   defaultReceiptLinkVerifier,
   RECEIPT_LINK_VERIFIER,
@@ -16,13 +18,14 @@ import {
 @Global()
 @Module({
   imports: [TenancyModule],
-  controllers: [PaymentsController, PaymentEvidenceController],
+  controllers: [PaymentsController, PaymentEvidenceController, ReceiptVerificationController],
   providers: [
     PaymentsService,
     PaymentEvidenceService,
+    ReceiptVerificationService,
     { provide: RECEIPT_LINK_VERIFIER, useValue: defaultReceiptLinkVerifier },
     { provide: PAYMENT_EVIDENCE_OCR, useValue: defaultPaymentEvidenceOcr },
   ],
-  exports: [PaymentsService, PaymentEvidenceService],
+  exports: [PaymentsService, PaymentEvidenceService, ReceiptVerificationService],
 })
 export class PaymentsModule {}

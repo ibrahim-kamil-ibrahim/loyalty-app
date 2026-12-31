@@ -51,7 +51,8 @@
       "signedInAs": "Signed in as",
       "owners": "Owners",
       "cards": "Physical Cards",
-      "ebirrPayments": "EBirr Payments"
+      "ebirrPayments": "EBirr Payments",
+      "telebirrPayments": "Telebirr Payments"
     },
     "login": {
       "title": "Super Admin sign in",

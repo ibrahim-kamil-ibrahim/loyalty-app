@@ -1096,6 +1096,8 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                 child: Column(
                   children: [
                     _Row(label: l10n.ownerPaymentProvider, value: item.providerName),
+                    if (item.senderId.trim().isNotEmpty)
+                      _Row(label: l10n.ownerEvidenceSender, value: item.senderId),
                     _Row(
                       label: l10n.scanSourceLabel,
                       value: paymentSourceLabel(l10n, item.source),
@@ -1174,6 +1176,11 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                         label: l10n.ownerPaymentMatchedBy,
                         value: l10n.ownerAutoMatchedByName,
                       ),
+                    if (item.failureReason != null)
+                      _Row(
+                        label: l10n.ownerReason,
+                        value: scanConflictLabel(l10n, item.failureReason!),
+                      ),
                     if (item.transactionRef == null)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -1187,19 +1194,21 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
-              _PaymentEvidenceSection(
-                item: item,
-                businessId: businessId,
-                busy: _evidenceBusy,
-                progress: _evidenceProgress,
-                error: _evidenceError,
-                onPickGallery: () => _pickEvidence(item, ImageSource.gallery),
-                onPickCamera: () => _pickEvidence(item, ImageSource.camera),
-                onRetry: (evidence) => _retryEvidenceOcr(item, evidence),
-                onViewImage: (evidence) => _viewEvidenceImage(item, evidence),
-                onReview: _reviewEvidence,
-              ),
+              if (item.providerId == 'ebirr' || item.providerId == 'telebirr') ...[
+                const SizedBox(height: 14),
+                _PaymentEvidenceSection(
+                  item: item,
+                  businessId: businessId,
+                  busy: _evidenceBusy,
+                  progress: _evidenceProgress,
+                  error: _evidenceError,
+                  onPickGallery: () => _pickEvidence(item, ImageSource.gallery),
+                  onPickCamera: () => _pickEvidence(item, ImageSource.camera),
+                  onRetry: (evidence) => _retryEvidenceOcr(item, evidence),
+                  onViewImage: (evidence) => _viewEvidenceImage(item, evidence),
+                  onReview: _reviewEvidence,
+                ),
+              ],
               if (item.source != 'SMS' &&
                   !item.smsMatched &&
                   !item.isRewarded &&

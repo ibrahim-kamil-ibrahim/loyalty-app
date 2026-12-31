@@ -655,3 +655,39 @@ Device checklist for Smart Payment Rewards:
 - `docs/owner-mobile-app.md` (this file).
 - `docs/README.md` — link added.
 - `PROJECT_DETAILS.md` — owner app + payments summary added.
+
+---
+
+## 10. Verify a payment from a photo / SMS receipt (owner & staff)
+
+Flow: take a photo, pick a screenshot, scan a QR or share/paste SMS text →
+backend extracts/validates fields and (for photos) runs server OCR → backend
+opens the official receipt link itself → compares the official receipt with the
+extracted data and the business's active registered receiving account → shows
+one result: **Verified**, **Mismatch**, **Duplicate** or **Manual review**, with
+a localized reason.
+
+- Endpoints: `POST /api/v1/businesses/:businessId/payments/receipt-verify`
+  (JSON fields + optional `receiptUrl`) and
+  `POST /api/v1/businesses/:businessId/payments/receipt-verify/photo`
+  (multipart `file` + fields). OWNER and STAFF; tenant-checked.
+- A photo or OCR result alone **never** verifies or rewards a payment.
+- Debit/outgoing messages are rejected (`PAYMENT_NOT_CREDIT` /
+  `SMS_NOT_INCOMING_PAYMENT`) and never create a rewardable record.
+- Missing receipt link, unreachable/disabled/unparsed receipt, missing date or
+  unclear/low-confidence OCR ⇒ **Manual review**.
+- Wrong receiver, amount, reference, date or payer ⇒ **Mismatch**; a reference
+  already used in the business ⇒ **Duplicate**.
+- Verified payments still require the owner's explicit existing **Process**
+  action; verification never awards coins or writes the ledger.
+- Receipt host allowlist (`DEFAULT_RECEIPT_SOURCES`) has candidate entries for
+  Telebirr (`transactioninfo.ethiotelecom.et:443`), CBE
+  (`mbreciept.cbe.com.et:443`), EBirr (`receipt.ebirr.com:443`), COOPay
+  (`receipt.ebirr.com:443`, `/coopay`), Awash (`awashpay.awashbank.com:8225`)
+  and ZamZam (`receipt.zamzambank.com.et:443`) — **all disabled by default**,
+  with no production page parsers. A provider stays in Manual review until its
+  exact host:port is confirmed and a parser built from an anonymized real
+  receipt sample is reviewed and tested.
+- SSRF protections remain: HTTPS only, exact host:port allowlist, no userinfo
+  or IP literals, public-IP DNS pinning, no redirects, timeout, size,
+  content-type and rate limits; raw receipt URLs are never logged or persisted.

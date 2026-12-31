@@ -2352,9 +2352,9 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       expect(smsA.body.payment.customerName).toBe('TEST PAYER');
       expect(smsA.body.payment.status).toBe('PENDING');
       expect(smsA.body.payment.verificationStatus).toBe('UNVERIFIED');
-      // The CBE receipt host is still not fetched/allowlisted; merge does not
-      // auto-award.
-      expect(smsA.body.payment.failureReason).toBe('RECEIPT_HOST_NOT_ALLOWED');
+      // The CBE receipt host is a disabled candidate (never fetched until a
+      // real sample and parser are confirmed); merge does not auto-award.
+      expect(smsA.body.payment.failureReason).toBe('RECEIPT_SOURCE_DISABLED');
       expect(smsA.body.rewardCoins).toBeNull();
       const rowsA = await prisma.paymentTransaction.findMany({
         where: {

@@ -32,6 +32,7 @@ const OTHER_OWNER_EMAIL = 'payments-other@e2e.et';
 const CUSTOMER_PHONE = '+251911000201';
 const SECOND_CUSTOMER_PHONE = '+251911000202';
 const EBIRR_DEVICE_ID = 'payments-e2e-ebirr-device-01';
+const TELEBIRR_DEVICE_ID = 'payments-e2e-telebirr-device-01';
 
 // Offline test-only receipt source/parser. Production ships no enabled hosts or
 // parsers until operations confirms official samples.
@@ -125,6 +126,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     receiverAccount: '1000123456789',
     direction: 'CREDIT',
     statusHint: 'SUCCESS',
+    deviceId: TELEBIRR_DEVICE_ID,
     ...overrides,
   });
 
@@ -340,6 +342,11 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments/devices`)
       .set(as(ownerToken))
       .send({ providerId: 'ebirr', deviceId: EBIRR_DEVICE_ID })
+      .expect(201);
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/devices`)
+      .set(as(ownerToken))
+      .send({ providerId: 'telebirr', deviceId: TELEBIRR_DEVICE_ID })
       .expect(201);
   }, 60_000);
 
@@ -1354,7 +1361,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
         status: 'PENDING_CUSTOMER_MATCH',
         verification: 'VERIFIED',
-        reason: null,
+        reason: 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED',
       },
       {
         name: 'Awash',
@@ -1459,7 +1466,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(wrongName.body.payment.status).toBe('PENDING');
     expect(wrongName.body.payment.verificationStatus).toBe('UNVERIFIED');
-    expect(wrongName.body.payment.failureReason).toBe('RECEIVER_NAME_MISMATCH');
+    expect(wrongName.body.payment.failureReason).toBe('TELEBIRR_RECEIVER_ACCOUNT_MISMATCH');
     expect(wrongName.body.rewardCoins).toBeNull();
 
     const missing = await api()
@@ -1476,7 +1483,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(missing.body.payment.status).toBe('PENDING');
     expect(missing.body.payment.verificationStatus).toBe('UNVERIFIED');
-    expect(missing.body.payment.failureReason).toBe('RECEIVER_NOT_IDENTIFIED');
+    expect(missing.body.payment.failureReason).toBe('TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS');
     expect(missing.body.rewardCoins).toBeNull();
 
     const hintOnly = await api()
@@ -1493,7 +1500,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(hintOnly.body.payment.status).toBe('PENDING');
     expect(hintOnly.body.payment.verificationStatus).toBe('UNVERIFIED');
-    expect(hintOnly.body.payment.failureReason).toBe('RECEIVER_MATCH_UNVERIFIED');
+    expect(hintOnly.body.payment.failureReason).toBe('TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS');
     expect(hintOnly.body.rewardCoins).toBeNull();
   });
 

@@ -455,6 +455,8 @@ class OwnerApi {
     int limit = 20,
     String? search,
     String? providerId,
+    String? evidenceStatus,
+    bool? hasEvidence,
     DateTime? from,
     DateTime? to,
   }) async {
@@ -465,6 +467,8 @@ class OwnerApi {
         'cursor': ?cursor,
         if (search != null && search.isNotEmpty) 'search': search,
         'providerId': ?providerId,
+        'evidenceStatus': ?evidenceStatus,
+        if (hasEvidence == true) 'hasEvidence': 'true',
         if (from != null) 'from': from.toUtc().toIso8601String(),
         if (to != null) 'to': to.toUtc().toIso8601String(),
       }),
@@ -776,6 +780,42 @@ class OwnerApi {
     return PaymentScanResult.fromJson(response.data!);
   }
 
+  /// Verify from photo/screenshot/shared SMS. The backend (never the app)
+  /// opens the official receipt link and returns one verification outcome.
+  Future<PaymentScanResult> verifyPaymentReceipt(
+    String businessId,
+    PaymentScanRequest request, {
+    String? imagePath,
+  }) async {
+    if (imagePath == null || imagePath.isEmpty) {
+      final response = await mapDioErrors(
+        () => _dio.post<Map<String, dynamic>>(
+          '${_base(businessId)}/payments/receipt-verify',
+          data: request.toJson(),
+        ),
+      );
+      return PaymentScanResult.fromJson(response.data!);
+    }
+    final fields = <String, String>{};
+    request.toJson().forEach((key, value) {
+      if (value != null) fields[key] = value.toString();
+    });
+    final lower = imagePath.toLowerCase();
+    final isJpeg = lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+    final file = await MultipartFile.fromFile(
+      imagePath,
+      filename: isJpeg ? 'receipt.jpg' : 'receipt.png',
+      contentType: DioMediaType('image', isJpeg ? 'jpeg' : 'png'),
+    );
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/receipt-verify/photo',
+        data: FormData.fromMap({...fields, 'file': file}),
+      ),
+    );
+    return PaymentScanResult.fromJson(response.data!);
+  }
+
   Future<List<PaymentItem>> scanPayments(String businessId) async {
     final response = await mapDioErrors(
       () => _dio.get<List<dynamic>>('${_base(businessId)}/payments/scans'),
@@ -854,6 +894,20 @@ class OwnerApi {
           'accountNumber': accountNumber,
           'active': true,
         },
+      ),
+    );
+    return PaymentReceivingAccount.fromJson(response.data!);
+  }
+
+  Future<PaymentReceivingAccount> setReceivingAccountActive(
+    String businessId,
+    String accountId, {
+    required bool active,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.patch<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/receiving-accounts/$accountId',
+        data: {'active': active},
       ),
     );
     return PaymentReceivingAccount.fromJson(response.data!);

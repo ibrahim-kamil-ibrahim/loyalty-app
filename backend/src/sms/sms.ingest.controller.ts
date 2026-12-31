@@ -7,6 +7,7 @@ import { apiError } from '../common/api-error.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import { isTrustedSender, PAYMENT_PROVIDERS } from '../payments/payment-providers.js';
 import { parseEbirrSms } from '../payments/ebirr-sms-parser.js';
+import { parseTelebirrSms } from '../payments/telebirr-sms-parser.js';
 import { PaymentsService } from '../payments/payments.service.js';
 import { IngestSmsInput } from './dto/ingest-sms.input.js';
 import { parsePaymentSms } from './sms-payment-parser.js';
@@ -122,6 +123,73 @@ export class SmsIngestController {
         parserConfidence: parsedEbirr.parserConfidence,
         parserReason: parsedEbirr.reason ?? undefined,
         currency: parsedEbirr.currency ?? 'ETB',
+        deviceId: input.deviceId,
+      });
+    }
+
+    if (provider.id === 'telebirr') {
+      const parsedTelebirr = parseTelebirrSms(input.sender, input.body, receivedAtIso);
+      if (parsedTelebirr.classification !== 'INCOMING_PAYMENT') {
+        if (parsedTelebirr.classification === 'UNKNOWN') {
+          await this.payments.createSmsReview(actor, input.businessId, {
+            senderId: input.sender,
+            rawSms: input.body,
+            receivedAt: receivedAtIso,
+            providerId: 'telebirr',
+          });
+        }
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'SMS_NOT_INCOMING_PAYMENT',
+          `This Telebirr SMS is ${parsedTelebirr.classification}; only incoming successful payments can be processed.`,
+        );
+      }
+      if (!parsedTelebirr.amountEtb || parsedTelebirr.reason === 'INVALID_DATE') {
+        await this.payments.createSmsReview(actor, input.businessId, {
+          senderId: input.sender,
+          rawSms: input.body,
+          receivedAt: receivedAtIso,
+          providerId: 'telebirr',
+        });
+        throw apiError(
+          HttpStatus.BAD_REQUEST,
+          'UNMATCHED_SMS',
+          parsedTelebirr.reason === 'INVALID_DATE'
+            ? 'The Telebirr SMS transaction date is invalid.'
+            : 'Could not read a valid payment amount.',
+        );
+      }
+      const receivedDate = new Date(receivedAtIso);
+      const fallbackTransactionAt = Number.isNaN(receivedDate.getTime())
+        ? new Date().toISOString()
+        : receivedDate.toISOString();
+      return this.payments.ingest(actor, input.businessId, {
+        providerId: 'telebirr',
+        senderId: input.sender.trim(),
+        transactionRef: parsedTelebirr.transactionRef ?? undefined,
+        amountEtb: parsedTelebirr.amountEtb,
+        transactionAt: parsedTelebirr.transactionAt ?? fallbackTransactionAt,
+        transactionDate: parsedTelebirr.transactionDate ?? undefined,
+        transactionTimeUnknown: parsedTelebirr.transactionTimeUnknown,
+        receivedAt: input.receivedAt,
+        customerPhone: input.phone ?? parsedTelebirr.customerPhone ?? undefined,
+        customerName: input.fullName ?? parsedTelebirr.customerName ?? undefined,
+        payerAccountMasked: parsedTelebirr.payerAccountMasked ?? undefined,
+        receiverName: parsedTelebirr.receiverName ?? undefined,
+        receiverAccount: parsedTelebirr.receiverAccount ?? undefined,
+        receiptUrl: parsedTelebirr.receiptUrl ?? undefined,
+        rawSms: input.body,
+        direction: 'CREDIT',
+        statusHint: 'SUCCESS',
+        autoProcess: true,
+        parserVersion: parsedTelebirr.parserVersion,
+        classification: parsedTelebirr.classification === 'INCOMING_PAYMENT'
+          ? 'INCOMING_PAYMENT'
+          : undefined,
+        parserTemplate: parsedTelebirr.parserTemplate,
+        parserConfidence: parsedTelebirr.parserConfidence,
+        parserReason: parsedTelebirr.reason ?? undefined,
+        currency: parsedTelebirr.currency ?? 'ETB',
         deviceId: input.deviceId,
       });
     }

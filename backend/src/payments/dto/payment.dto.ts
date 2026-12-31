@@ -239,7 +239,7 @@ export class IngestPaymentInput {
 
   @ApiPropertyOptional({
     description:
-      'Registered owner-app device id. Required for automatic EBirr receiver/device evidence.',
+      'Registered owner-app device id. Required for automatic EBirr/Telebirr receiver/device evidence.',
   })
   @IsOptional()
   @IsString()
@@ -250,9 +250,9 @@ export class IngestPaymentInput {
 
 /** POST /businesses/:businessId/payments/devices */
 export class RegisterPaymentDeviceInput {
-  @ApiProperty({ example: 'ebirr', enum: ['ebirr'] })
-  @IsIn(['ebirr'])
-  providerId!: 'ebirr';
+  @ApiProperty({ example: 'telebirr', enum: ['ebirr', 'telebirr'] })
+  @IsIn(['ebirr', 'telebirr'])
+  providerId!: 'ebirr' | 'telebirr';
 
   @ApiProperty({ example: 'device-uuid-or-random-hex' })
   @IsString()
@@ -478,6 +478,34 @@ export class ReceivingAccountInput {
   active?: boolean;
 }
 
+export class UpdateReceivingAccountInput {
+  @ApiPropertyOptional({ example: 'telebirr' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  providerId?: string;
+
+  @ApiPropertyOptional({ example: 'History Hotel' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  receiverName?: string;
+
+  @ApiPropertyOptional({ example: '1000123456789' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  accountNumber?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
 export class ReceivingAccountResponse {
   @ApiProperty() id!: string;
   @ApiProperty() businessId!: string;
@@ -495,6 +523,38 @@ export class PaymentQuery {
   @IsOptional()
   @IsIn(Object.values(PaymentStatus))
   status?: PaymentStatus;
+
+  @ApiPropertyOptional({
+    enum: [
+      'NOT_PROVIDED',
+      'PENDING',
+      'PROCESSING',
+      'MATCHED',
+      'MISMATCHED',
+      'MANUAL_REVIEW',
+      'OCR_FAILED',
+    ],
+    description: 'Optional evidence status filter for owner evidence review.',
+  })
+  @IsOptional()
+  @IsIn([
+    'NOT_PROVIDED',
+    'PENDING',
+    'PROCESSING',
+    'MATCHED',
+    'MISMATCHED',
+    'MANUAL_REVIEW',
+    'OCR_FAILED',
+  ])
+  evidenceStatus?: string;
+
+  @ApiPropertyOptional({
+    description: 'When true, returns only payments with uploaded evidence.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  hasEvidence?: boolean;
 
   @ApiPropertyOptional({ enum: ['VERIFIED', 'PENDING', 'UNMATCHED', 'FAILED', 'DUPLICATE', 'IGNORED'] })
   @IsOptional()
@@ -709,12 +769,24 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) smsMatchedAt!: string | null;
   @ApiProperty() smsMatched!: boolean;
   @ApiPropertyOptional({ nullable: true }) receiverMatchStatus!: string | null;
+  @ApiPropertyOptional({ nullable: true }) parserVersion!: string | null;
   @ApiPropertyOptional({ nullable: true }) classification!: string | null;
   @ApiPropertyOptional({ nullable: true }) parserTemplate!: string | null;
   @ApiPropertyOptional({ nullable: true }) parserConfidence!: number | null;
   @ApiPropertyOptional({ nullable: true }) parserReason!: string | null;
   @ApiPropertyOptional({ nullable: true }) currency!: string | null;
   @ApiProperty() scanStatus!: string;
+  @ApiPropertyOptional({
+    description:
+      'Last official-receipt verification result (outcome, reasons, receipt host/hash metadata).',
+  })
+  receiptVerification?: {
+    outcome: string;
+    reasonCode: string | null;
+    reasons: string[];
+    receipt: { status: string; host?: string | null; urlHash?: string | null; sourceKey?: string | null; code?: string | null };
+    verifiedAt: string;
+  };
   @ApiPropertyOptional({ type: [PaymentCandidateResponse] })
   similarPayments?: PaymentCandidateResponse[];
   @ApiPropertyOptional({ type: [PaymentCandidateResponse] })

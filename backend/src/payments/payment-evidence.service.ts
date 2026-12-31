@@ -87,7 +87,7 @@ export class PaymentEvidenceService {
     };
   }
 
-  private async assertEbirrPayment(actor: AuthUser, businessId: string, paymentId: string) {
+  private async assertEvidencePayment(actor: AuthUser, businessId: string, paymentId: string) {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     const payment = await this.prisma.paymentTransaction.findFirst({
       where: { id: paymentId, businessId },
@@ -95,11 +95,11 @@ export class PaymentEvidenceService {
     if (!payment) {
       throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'Payment not found.');
     }
-    if (payment.providerId !== 'ebirr') {
+    if (payment.providerId !== 'ebirr' && payment.providerId !== 'telebirr') {
       throw apiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
-        'EVIDENCE_EBIRR_ONLY',
-        'Customer screenshot evidence is supported for EBirr payments only.',
+        'EVIDENCE_UNSUPPORTED_PROVIDER',
+        'Customer screenshot evidence is supported for EBirr and Telebirr payments only.',
       );
     }
     return payment;
@@ -115,7 +115,7 @@ export class PaymentEvidenceService {
     paymentId: string,
     file: Express.Multer.File | undefined,
   ): Promise<UploadPaymentEvidenceResponse> {
-    const payment = await this.assertEbirrPayment(actor, businessId, paymentId);
+    const payment = await this.assertEvidencePayment(actor, businessId, paymentId);
     if (!file) {
       throw apiError(HttpStatus.BAD_REQUEST, 'FILE_REQUIRED', 'Attach a screenshot in the "file" field.');
     }
@@ -216,7 +216,7 @@ export class PaymentEvidenceService {
     businessId: string,
     paymentId: string,
   ): Promise<PaymentEvidenceListResponse> {
-    const payment = await this.assertEbirrPayment(actor, businessId, paymentId);
+    const payment = await this.assertEvidencePayment(actor, businessId, paymentId);
     const rows = await this.prisma.paymentEvidence.findMany({
       where: { paymentId, businessId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -234,7 +234,7 @@ export class PaymentEvidenceService {
     paymentId: string,
     input: ProcessPaymentEvidenceInput = {},
   ): Promise<PaymentEvidenceResponse> {
-    const payment = await this.assertEbirrPayment(actor, businessId, paymentId);
+    const payment = await this.assertEvidencePayment(actor, businessId, paymentId);
     const evidence = input.evidenceId
       ? await this.prisma.paymentEvidence.findFirst({
           where: { id: input.evidenceId, paymentId, businessId },
@@ -296,7 +296,7 @@ export class PaymentEvidenceService {
     let extracted: ReturnType<typeof extractEvidenceFromOcr>;
     try {
       ocrResult = await this.ocr.recognize(this.evidenceFilePath(evidence.originalImagePath));
-      extracted = extractEvidenceFromOcr(ocrResult.text);
+      extracted = extractEvidenceFromOcr(ocrResult.text, payment.providerId);
     } catch (error) {
       this.logger.warn(
         `payment.evidence.ocr_failed evidence=${evidence.id} payment=${paymentId} businessId=${businessId} ` +
@@ -344,7 +344,7 @@ export class PaymentEvidenceService {
 
     try {
       const configuredAccounts = await this.prisma.paymentReceivingAccount.findMany({
-        where: { businessId, providerId: 'ebirr', active: true },
+        where: { businessId, providerId: payment.providerId, active: true },
         select: { receiverName: true, accountNormalized: true },
       });
       const match = evaluatePaymentEvidence({
@@ -450,7 +450,7 @@ export class PaymentEvidenceService {
     paymentId: string,
     evidenceId: string,
   ): Promise<PaymentEvidenceImage> {
-    await this.assertEbirrPayment(actor, businessId, paymentId);
+    await this.assertEvidencePayment(actor, businessId, paymentId);
     const evidence = await this.prisma.paymentEvidence.findFirst({
       where: { id: evidenceId, paymentId, businessId },
     });

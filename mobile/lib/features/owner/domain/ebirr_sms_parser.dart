@@ -586,6 +586,7 @@ String? _extractReceiptUrl(String text) {
       return (id: 'ebirr-payment-reversal-v1', baseConfidence: 0.55);
     case PaymentSmsClassification.paymentFailed:
       return (id: 'ebirr-payment-failed-v1', baseConfidence: 0.55);
+    case PaymentSmsClassification.otpOnly:
     case PaymentSmsClassification.unknown:
       return (id: 'ebirr-unknown-v1', baseConfidence: 0);
     case PaymentSmsClassification.incomingPayment:

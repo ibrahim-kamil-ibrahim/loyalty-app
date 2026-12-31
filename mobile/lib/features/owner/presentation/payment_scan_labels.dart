@@ -23,6 +23,67 @@ Color scanStatusColor(String status) => switch (status.toUpperCase()) {
       _ => AppPalette.warning,
     };
 
+/// Localized labels for the single official-receipt verification result.
+String receiptOutcomeLabel(AppLocalizations l10n, String outcome) =>
+    switch (outcome.toUpperCase()) {
+      'VERIFIED' => l10n.receiptOutcomeVerified,
+      'MISMATCH' => l10n.receiptOutcomeMismatch,
+      'DUPLICATE' => l10n.receiptOutcomeDuplicate,
+      'MANUAL_REVIEW' => l10n.receiptOutcomeManualReview,
+      _ => l10n.receiptOutcomeManualReview,
+    };
+
+Color receiptOutcomeColor(String outcome) => switch (outcome.toUpperCase()) {
+      'VERIFIED' => AppPalette.success,
+      'MISMATCH' => AppPalette.danger,
+      'DUPLICATE' => AppPalette.primary,
+      'MANUAL_REVIEW' => AppPalette.warning,
+      _ => AppPalette.warning,
+    };
+
+String receiptReasonLabel(AppLocalizations l10n, String code) =>
+    switch (code.toUpperCase()) {
+      'RECEIPT_REFERENCE_MISMATCH' => l10n.receiptReasonReferenceMismatch,
+      'RECEIPT_AMOUNT_MISMATCH' => l10n.receiptReasonAmountMismatch,
+      'RECEIPT_TIME_MISMATCH' || 'RECEIPT_DATE_MISMATCH' => l10n.receiptReasonDateMismatch,
+      'RECEIPT_PAYER_MISMATCH' => l10n.receiptReasonPayerMismatch,
+      'RECEIPT_RECEIVER_MISMATCH' ||
+      'RECEIVER_ACCOUNT_MISMATCH' ||
+      'RECEIVER_NAME_MISMATCH' ||
+      'RECEIVER_MISMATCH' =>
+        l10n.receiptReasonReceiverMismatch,
+      'RECEIVER_ACCOUNT_NOT_CONFIGURED' => l10n.receiptReasonReceiverNotConfigured,
+      'RECEIVER_NOT_IDENTIFIED' || 'RECEIVER_MATCH_UNVERIFIED' =>
+        l10n.receiptReasonReceiverUnclear,
+      'RECEIPT_LINK_MISSING' => l10n.receiptReasonLinkMissing,
+      'MISSING_DATE' => l10n.receiptReasonDateMissing,
+      'DUPLICATE_REFERENCE' => l10n.receiptReasonDuplicateReference,
+      'RECEIPT_HOST_NOT_ALLOWED' ||
+      'RECEIPT_URL_INVALID' ||
+      'RECEIPT_URL_UNSUPPORTED_SCHEME' ||
+      'RECEIPT_URL_USERINFO_NOT_ALLOWED' ||
+      'RECEIPT_URL_IP_OR_LOCALHOST_NOT_ALLOWED' ||
+      'RECEIPT_URL_PATH_NOT_ALLOWED' =>
+        l10n.receiptReasonLinkNotOfficial,
+      'RECEIPT_SOURCE_DISABLED' || 'RECEIPT_PAGE_PARSER_NOT_CONFIGURED' =>
+        l10n.receiptReasonProviderNotEnabled,
+      'RECEIPT_FETCH_FAILED' ||
+      'RECEIPT_FETCH_TIMEOUT' ||
+      'RECEIPT_DNS_FAILED' ||
+      'RECEIPT_ADDRESS_NOT_ALLOWED' ||
+      'RECEIPT_REDIRECT_BLOCKED' ||
+      'RECEIPT_RESPONSE_TOO_LARGE' ||
+      'RECEIPT_CONTENT_TYPE_NOT_ALLOWED' ||
+      'RECEIPT_UNREADABLE' ||
+      'RECEIPT_FETCH_RATE_LIMITED' =>
+        l10n.receiptReasonUnreachable,
+      'OCR_FAILED' || 'OCR_UNREADABLE' => l10n.receiptReasonOcrFailed,
+      'LOW_OCR_CONFIDENCE' => l10n.receiptReasonLowConfidence,
+      'OCR_PROVIDER_UNSUPPORTED' || 'OCR_PROVIDER_UNKNOWN' => l10n.receiptReasonProviderUnsupported,
+      'PROVIDER_MISMATCH' => l10n.receiptReasonProviderMismatch,
+      _ => l10n.receiptReasonGeneric,
+    };
+
 /// Maps backend conflict/failure codes to localized owner/staff text.
 String scanConflictLabel(AppLocalizations l10n, String code) =>
     switch (code.toUpperCase()) {
@@ -54,6 +115,23 @@ String scanConflictLabel(AppLocalizations l10n, String code) =>
       'CLIENT_NOT_ACTIVE' => l10n.ownerRewardCustomerInactive,
       'CUSTOMER_NOT_IN_BUSINESS' => l10n.ownerRewardNoWallet,
       'REWARD_PROCESSING_ERROR' => l10n.ownerRewardTechnicalFailure,
+      'EBIRR_DEVICE_NOT_TRUSTED' || 'TELEBIRR_DEVICE_NOT_TRUSTED' =>
+        l10n.scanConflictDeviceNotTrusted,
+      'EBIRR_RECEIVER_ACCOUNT_NOT_CONFIGURED' => l10n.scanConflictReceiverNotConfigured,
+      'EBIRR_RECEIVER_ACCOUNT_AMBIGUOUS' || 'TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS' =>
+        l10n.scanConflictTelebirrAmbiguousAccount,
+      'TELEBIRR_RECEIVER_ACCOUNT_MISSING' => l10n.scanConflictTelebirrAccountMissing,
+      'TELEBIRR_RECEIVER_ACCOUNT_MISMATCH' => l10n.scanConflictReceiverMismatch,
+      'TELEBIRR_LOW_PARSER_CONFIDENCE' || 'LOW_PARSER_CONFIDENCE' =>
+        l10n.scanConflictTelebirrLowConfidence,
+      'TELEBIRR_MISSING_DATE' || 'MISSING_DATE' => l10n.scanConflictTelebirrDateMissing,
+      'TELEBIRR_MISSING_TRANSACTION_REFERENCE' =>
+        l10n.scanConflictTelebirrRefMissing,
+      'TELEBIRR_CUSTOMER_NOT_IDENTIFIED' => l10n.scanConflictTelebirrCustomer,
+      'TELEBIRR_UNKNOWN_SMS_TEMPLATE' => l10n.scanConflictTelebirrUnknownTemplate,
+      'TELEBIRR_REQUIRES_MANUAL_REVIEW' => l10n.scanConflictTelebirrManualReview,
+      'TELEBIRR_DUPLICATE_TRANSACTION' => l10n.scanConflictTelebirrDuplicate,
+      'TELEBIRR_AMOUNT_MISMATCH' => l10n.scanConflictTelebirrAmount,
       _ => l10n.scanConflictGeneric,
     };
 

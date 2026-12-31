@@ -1,6 +1,7 @@
 import { formatAddisDate } from '../coin-engine/addis-time.js';
 import { decimalToScaled } from '../coin-engine/coin-math.js';
 import { parseEbirrSms } from './ebirr-sms-parser.js';
+import { parseTelebirrSms } from './telebirr-sms-parser.js';
 import {
   evaluateReceiverMatch,
   normalizeCustomerPhone,
@@ -66,9 +67,18 @@ function extractReceiverPhone(text: string): string | null {
   return normalizeCustomerPhone(match[1]);
 }
 
-/** Parse OCR text with the same untrusted EBirr parser used for SMS hints. */
-export function extractEvidenceFromOcr(text: string): EvidenceExtractedData {
-  const parsed = parseEbirrSms('EBIRR', text, new Date().toISOString());
+/**
+ * Parse OCR text with the same untrusted parser for the payment's provider.
+ * OCR output is advisory evidence only and never authoritative proof.
+ */
+export function extractEvidenceFromOcr(
+  text: string,
+  providerId: string = 'ebirr',
+): EvidenceExtractedData {
+  const parsed =
+    providerId === 'telebirr'
+      ? parseTelebirrSms('TELEBIRR', text, new Date().toISOString())
+      : parseEbirrSms('EBIRR', text, new Date().toISOString());
   let transactionStatus: EvidenceExtractedData['transactionStatus'] = 'UNKNOWN';
   let direction: EvidenceExtractedData['direction'] = 'UNKNOWN';
   if (parsed.classification === 'INCOMING_PAYMENT') {

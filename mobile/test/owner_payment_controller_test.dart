@@ -363,6 +363,78 @@ void main() {
       expect(prefs.getString(PrefKeys.ownerPaymentSettings), contains('"autoProcessTrusted":true'));
     });
 
+    test('Telebirr registers the owner device once and sends parser metadata for verification', () async {
+      final prefs = await enabledPrefs(providers: ['telebirr']);
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(PaymentSms(
+          sender: '127',
+          body:
+              'Dear TEST HOTEL You have received ETB 1,250.00 payment from '
+              '25191****000 mobile number on 28/12/2026 14:59:35.Your transaction '
+              'number is TST4A1AA1A. Your current balance is ETB 10,000.00. '
+              'Thank you for using telebirr Ethio telecom',
+          receivedAt: DateTime.utc(2026, 12, 28, 11, 59, 40),
+        ));
+      final api = _FakeOwnerApi();
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+      final deviceId = prefs.getString(PrefKeys.ownerPaymentDeviceId);
+      expect(deviceId, isNotNull);
+      expect(api.deviceRegistrations, [
+        {'businessId': 'biz-1', 'providerId': 'telebirr', 'deviceId': deviceId},
+      ]);
+      final call = api.calls.single;
+      expect(call['providerId'], 'telebirr');
+      expect(call['senderId'], '127');
+      expect(call['transactionRef'], 'TST4A1AA1A');
+      expect(call['amountEtb'], '1250.00');
+      expect(call['deviceId'], deviceId);
+      expect(call['classification'], 'INCOMING_PAYMENT');
+      expect(call['parserTemplate'], 'telebirr-merchant-received-v1');
+      expect(call['parserConfidence'] as double, greaterThanOrEqualTo(0.75));
+      expect(call['currency'], 'ETB');
+      expect(call['autoProcess'], isTrue);
+
+      sms.pending.add(PaymentSms(
+        sender: 'Telebirr',
+        body:
+            'You have received 500.00 ETB from 0911223344 on 28/12/2026 15:00:01. '
+            'Transaction ID: TB22222222.',
+        receivedAt: DateTime.utc(2026, 12, 28, 12, 0, 5),
+      ));
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+      expect(api.deviceRegistrations, hasLength(1));
+      expect(api.calls.last['providerId'], 'telebirr');
+      expect(api.calls.last['deviceId'], deviceId);
+      expect(api.calls.last['transactionRef'], 'TB22222222');
+    });
+
+    test('unknown Telebirr SMS goes to the server review queue and never enters payment ingest', () async {
+      final prefs = await enabledPrefs(providers: ['telebirr']);
+      const body = 'Telebirr: Your account balance is ETB 500.00. Download the app today.';
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(PaymentSms(
+          sender: '127',
+          body: body,
+          receivedAt: DateTime.utc(2026, 12, 28, 12, 1),
+        ));
+      final api = _FakeOwnerApi();
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+
+      expect(api.calls, isEmpty);
+      expect(api.reviewCalls, hasLength(1));
+      expect(api.reviewCalls.single['providerId'], 'telebirr');
+      expect(api.reviewCalls.single['rawSms'], body);
+      final state = container.read(ownerPaymentControllerProvider).value!;
+      expect(state.events.first.kind, 'unrecognized');
+    });
+
     test('EBirr registers the owner device once and sends its id for automatic verification', () async {
       final prefs = await enabledPrefs(providers: ['ebirr']);
       final sms = _FakeSmsService()
@@ -655,6 +727,13 @@ void main() {
 
 class _RejectingOwnerApi extends OwnerApi {
   _RejectingOwnerApi() : super(Dio());
+
+  @override
+  Future<void> registerPaymentDevice(
+    String businessId, {
+    required String providerId,
+    required String deviceId,
+  }) async {}
 
   @override
   Future<PaymentIngestResult> ingestPayment(

@@ -462,7 +462,7 @@ export class AdminService {
     })) as Page<AuditLogResponse>;
   }
 
-  async ebirrSummary(): Promise<{
+  async ebirrSummary(providerId: 'ebirr' | 'telebirr' = 'ebirr'): Promise<{
     autoVerified: number;
     autoRewarded: number;
     pendingReview: number;
@@ -476,14 +476,14 @@ export class AdminService {
     totalRevenueEtb: string;
     totalCoinsDistributed: number;
   }> {
-    const base = { providerId: 'ebirr' } as const;
+    const base = { providerId } as const;
     const autoVerifiedWhere = {
       ...base,
-      metadata: { path: ['ebirr', 'autoVerified'], equals: true },
+      metadata: { path: [providerId, 'autoVerified'], equals: true },
     };
     const autoRewardedWhere = {
       ...base,
-      metadata: { path: ['ebirr', 'autoRewarded'], equals: true },
+      metadata: { path: [providerId, 'autoRewarded'], equals: true },
     };
     const [
       autoVerified,
@@ -555,10 +555,12 @@ export class AdminService {
     search?: string;
     cursor?: string;
     limit?: number;
+    providerId?: 'ebirr' | 'telebirr';
   }): Promise<Page<Record<string, unknown>>> {
     const limit = pageSize(query.limit);
     const cursor = query.cursor ? decodeCursor(query.cursor) : undefined;
     const search = query.search?.trim();
+    const providerId = query.providerId === 'telebirr' ? 'telebirr' : 'ebirr';
     const allowedStatuses = new Set([
       'PENDING',
       'VERIFIED',
@@ -596,9 +598,9 @@ export class AdminService {
     const tab = query.tab?.toUpperCase();
     const tabWhere: Record<string, unknown> =
       tab === 'AUTO_VERIFIED'
-        ? { metadata: { path: ['ebirr', 'autoVerified'], equals: true } }
+        ? { metadata: { path: [providerId, 'autoVerified'], equals: true } }
         : tab === 'AUTO_REWARDED'
-          ? { metadata: { path: ['ebirr', 'autoRewarded'], equals: true } }
+          ? { metadata: { path: [providerId, 'autoRewarded'], equals: true } }
           : tab === 'PENDING'
             ? { status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH'] } }
             : tab === 'UNMATCHED'
@@ -619,7 +621,7 @@ export class AdminService {
                         : {};
     const rows = await this.prisma.paymentTransaction.findMany({
       where: {
-        providerId: 'ebirr',
+        providerId,
         ...(query.status ? { status: query.status.toUpperCase() as never } : {}),
         ...(evidenceStatus
           ? evidenceStatus === 'PENDING'
@@ -652,9 +654,9 @@ export class AdminService {
         typeof row.metadata === 'object' && row.metadata !== null && !Array.isArray(row.metadata)
           ? (row.metadata as Record<string, unknown>)
           : {};
-      const ebirr =
-        typeof metadata.ebirr === 'object' && metadata.ebirr !== null
-          ? (metadata.ebirr as Record<string, unknown>)
+      const providerMeta =
+        typeof metadata[providerId] === 'object' && metadata[providerId] !== null
+          ? (metadata[providerId] as Record<string, unknown>)
           : {};
       return {
         id: row.id,
@@ -675,20 +677,24 @@ export class AdminService {
         coinsAwarded: row.coinsAwarded,
         customerName: row.customer?.fullName ?? row.customerName,
         customerPhone: row.customer?.phone ?? row.customerPhone,
-        workflowStage: typeof ebirr.workflowStage === 'string' ? ebirr.workflowStage : null,
-        autoVerified: ebirr.autoVerified === true,
-        autoRewarded: ebirr.autoRewarded === true,
+        workflowStage:
+          typeof providerMeta.workflowStage === 'string' ? providerMeta.workflowStage : null,
+        autoVerified: providerMeta.autoVerified === true,
+        autoRewarded: providerMeta.autoRewarded === true,
         verificationReason:
-          typeof ebirr.verificationReason === 'string'
-            ? ebirr.verificationReason
+          typeof providerMeta.verificationReason === 'string'
+            ? providerMeta.verificationReason
             : row.failureReason,
       };
     }) as Page<Record<string, unknown>>;
   }
 
-  async ebirrPaymentDetail(paymentId: string): Promise<Record<string, unknown>> {
+  async ebirrPaymentDetail(
+    paymentId: string,
+    providerId: 'ebirr' | 'telebirr' = 'ebirr',
+  ): Promise<Record<string, unknown>> {
     const row = await this.prisma.paymentTransaction.findFirst({
-      where: { id: paymentId, providerId: 'ebirr' },
+      where: { id: paymentId, providerId },
       include: {
         business: { select: { name: true } },
         customer: { select: { fullName: true, phone: true } },
@@ -696,7 +702,7 @@ export class AdminService {
       },
     });
     if (!row) {
-      throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'EBirr payment not found.');
+      throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', `${providerId} payment not found.`);
     }
     const auditHistory = await this.prisma.auditLog.findMany({
       where: { entity: 'payment', entityId: row.id },

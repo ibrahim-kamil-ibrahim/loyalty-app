@@ -71,6 +71,64 @@ describe('receipt link verifier defaults', () => {
     const verifier = new ReceiptLinkVerifier();
     expect(verifier).toBeInstanceOf(ReceiptLinkVerifier);
   });
+
+  it('lists the candidate Telebirr/CBE/EBirr/Coopay/Awash/ZamZam hosts but keeps them disabled', () => {
+    expect(
+      DEFAULT_RECEIPT_SOURCES.map((source) => [
+        source.providerId,
+        source.host,
+        source.port,
+        source.pathPrefix ?? null,
+        source.enabled,
+      ]),
+    ).toEqual([
+      ['telebirr', 'transactioninfo.ethiotelecom.et', 443, null, false],
+      ['cbe', 'mbreciept.cbe.com.et', 443, null, false],
+      ['ebirr', 'receipt.ebirr.com', 443, null, false],
+      ['coopay', 'receipt.ebirr.com', 443, '/coopay', false],
+      ['awash', 'awashpay.awashbank.com', 8225, null, false],
+      ['zamzam', 'receipt.zamzambank.com.et', 443, null, false],
+    ]);
+  });
+
+  it('rejects look-alike domains and wrong Coopay paths before any fetch', () => {
+    const sources = [
+      {
+        providerId: 'telebirr',
+        host: 'transactioninfo.ethiotelecom.et',
+        port: 443,
+        enabled: true,
+        allowedContentTypes: ['text/html'],
+      },
+      {
+        providerId: 'coopay',
+        host: 'receipt.ebirr.com',
+        port: 443,
+        pathPrefix: '/coopay',
+        enabled: true,
+        allowedContentTypes: ['text/html'],
+      },
+    ];
+    expect(
+      validateReceiptUrl(
+        'https://transactioninfo.ethiotelecom.et.evil.test/receipt/1',
+        'telebirr',
+        sources,
+      ),
+    ).toMatchObject({ ok: false, code: 'RECEIPT_HOST_NOT_ALLOWED' });
+    expect(
+      validateReceiptUrl('https://transactioninfo.ethiotelecom.et@evil.test/r', 'telebirr', sources),
+    ).toMatchObject({ ok: false, code: 'RECEIPT_URL_USERINFO_NOT_ALLOWED' });
+    expect(
+      validateReceiptUrl('https://transactioninfo.ethiotelecom.et/r', 'cbe', sources),
+    ).toMatchObject({ ok: false, code: 'RECEIPT_HOST_NOT_ALLOWED' });
+    expect(
+      validateReceiptUrl('https://receipt.ebirr.com/coopay/r/1', 'coopay', sources),
+    ).toMatchObject({ ok: true });
+    expect(
+      validateReceiptUrl('https://receipt.ebirr.com/other/r/1', 'coopay', sources),
+    ).toMatchObject({ ok: false, code: 'RECEIPT_URL_PATH_NOT_ALLOWED' });
+  });
 });
 
 describe('receipt URL validation', () => {

@@ -23,6 +23,8 @@ export type ReceiptSourceConfig = {
   host: string;
   /** Effective HTTPS port (443 when the URL omits a port). */
   port: number;
+  /** Optional required pathname prefix (for example `/coopay`). */
+  pathPrefix?: string;
   /** Must stay false until operations confirms this is an official source. */
   enabled: boolean;
   allowedContentTypes: readonly string[];
@@ -36,6 +38,35 @@ export type ReceiptSourceConfig = {
  * until anonymized real receipt samples are supplied and a parser is reviewed.
  */
 export const DEFAULT_RECEIPT_SOURCES: readonly ReceiptSourceConfig[] = [
+  {
+    providerId: 'telebirr',
+    host: 'transactioninfo.ethiotelecom.et',
+    port: 443,
+    enabled: false,
+    allowedContentTypes: ['text/html'],
+  },
+  {
+    providerId: 'cbe',
+    host: 'mbreciept.cbe.com.et',
+    port: 443,
+    enabled: false,
+    allowedContentTypes: ['text/html'],
+  },
+  {
+    providerId: 'ebirr',
+    host: 'receipt.ebirr.com',
+    port: 443,
+    enabled: false,
+    allowedContentTypes: ['text/html'],
+  },
+  {
+    providerId: 'coopay',
+    host: 'receipt.ebirr.com',
+    port: 443,
+    pathPrefix: '/coopay',
+    enabled: false,
+    allowedContentTypes: ['text/html'],
+  },
   {
     providerId: 'awash',
     host: 'awashpay.awashbank.com',
@@ -276,6 +307,14 @@ export function validateReceiptUrl(
   );
   if (!source) {
     return { ok: false, code: 'RECEIPT_HOST_NOT_ALLOWED', host, urlHash };
+  }
+  if (source.pathPrefix) {
+    const prefix = source.pathPrefix.endsWith('/')
+      ? source.pathPrefix.slice(0, -1)
+      : source.pathPrefix;
+    if (url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`)) {
+      return { ok: false, code: 'RECEIPT_URL_PATH_NOT_ALLOWED', host, urlHash };
+    }
   }
   if (!source.enabled) {
     return { ok: false, code: 'RECEIPT_SOURCE_DISABLED', host, urlHash };

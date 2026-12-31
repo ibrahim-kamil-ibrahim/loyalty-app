@@ -51,7 +51,8 @@
       "signedInAs": "Signed in as",
       "owners": "Owners",
       "cards": "Physical Cards",
-      "ebirrPayments": "Lacag-bixinta EBirr"
+      "ebirrPayments": "Lacag-bixinta EBirr",
+      "telebirrPayments": "Lacag-bixinta Telebirr"
     },
     "login": {
       "title": "Super Admin sign in",

@@ -113,6 +113,36 @@ class StaffApi {
     return PaymentScanResult.fromJson(response.data!);
   }
 
+  Future<PaymentScanResult> verifyPaymentReceipt(
+    String businessId,
+    PaymentScanRequest request, {
+    String? imagePath,
+  }) async {
+    if (imagePath == null || imagePath.isEmpty) {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/businesses/$businessId/payments/receipt-verify',
+        data: request.toJson(),
+      );
+      return PaymentScanResult.fromJson(response.data!);
+    }
+    final fields = <String, String>{};
+    request.toJson().forEach((key, value) {
+      if (value != null) fields[key] = value.toString();
+    });
+    final lower = imagePath.toLowerCase();
+    final isJpeg = lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+    final file = await MultipartFile.fromFile(
+      imagePath,
+      filename: isJpeg ? 'receipt.jpg' : 'receipt.png',
+      contentType: DioMediaType('image', isJpeg ? 'jpeg' : 'png'),
+    );
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/businesses/$businessId/payments/receipt-verify/photo',
+      data: FormData.fromMap({...fields, 'file': file}),
+    );
+    return PaymentScanResult.fromJson(response.data!);
+  }
+
   Future<List<PaymentItem>> scanPayments(String businessId) async {
     final response = await _dio.get<List<dynamic>>(
       '/api/v1/businesses/$businessId/payments/scans',
@@ -219,6 +249,15 @@ class StaffRepository {
     PaymentScanRequest request,
   ) =>
       mapDioErrors(() => _api.scanPayment(businessId, request));
+
+  Future<PaymentScanResult> verifyPaymentReceipt(
+    String businessId,
+    PaymentScanRequest request, {
+    String? imagePath,
+  }) =>
+      mapDioErrors(
+        () => _api.verifyPaymentReceipt(businessId, request, imagePath: imagePath),
+      );
 
   Future<List<PaymentItem>> scanPayments(String businessId) =>
       mapDioErrors(() => _api.scanPayments(businessId));

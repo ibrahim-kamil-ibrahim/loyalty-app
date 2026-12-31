@@ -104,10 +104,32 @@ class _OwnerPaymentInboxScreenState extends ConsumerState<OwnerPaymentInboxScree
     }
   }
 
+  String? _routeProvider;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final rawProvider = GoRouterState.of(context)
+        .uri
+        .queryParameters['provider']
+        ?.trim()
+        .toLowerCase();
+    final provider = rawProvider == null || rawProvider.isEmpty ? null : rawProvider;
+    if (provider != _routeProvider) {
+      _routeProvider = provider;
+      if (_providerId != provider) {
+        _providerId = provider;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _load();
+        });
+      }
+    }
   }
 
   void _onSearchChanged(String _) {
@@ -194,6 +216,11 @@ class _OwnerPaymentInboxScreenState extends ConsumerState<OwnerPaymentInboxScree
                 tooltip: l10n.scanPaymentButton,
                 onPressed: () => context.push('/owner/scan-payment'),
                 icon: const Icon(Icons.qr_code_scanner_rounded),
+              ),
+              IconButton(
+                tooltip: l10n.ownerPaymentManagement,
+                onPressed: () => context.push('/owner/payment-management'),
+                icon: const Icon(Icons.dashboard_customize_outlined),
               ),
               IconButton(
                 tooltip: l10n.ownerPaymentSettings,

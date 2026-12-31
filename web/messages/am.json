@@ -51,7 +51,8 @@
       "signedInAs": "የገባው ተጠቃሚ",
       "owners": "ባለቤቶች",
       "cards": "ፊዚካል ካርዶች",
-      "ebirrPayments": "?EBirr ?????"
+      "ebirrPayments": "?EBirr ?????",
+      "telebirrPayments": "Telebirr Payments"
     },
     "login": {
       "title": "የሱፐር አድሚን መግቢያ",

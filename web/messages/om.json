@@ -51,7 +51,8 @@
       "signedInAs": "Akka seene",
       "owners": "Abbootii daldalaa",
       "cards": "Kaardii Fiizikaalaa",
-      "ebirrPayments": "Kaffaltii EBirr"
+      "ebirrPayments": "Kaffaltii EBirr",
+      "telebirrPayments": "Kaffaltii Telebirr"
     },
     "login": {
       "title": "Seensa Super Admin",

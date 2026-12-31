@@ -216,6 +216,42 @@ export class AdminController {
     return this.admin.ebirrPaymentDetail(paymentId);
   }
 
+  @Get('telebirr-payments/summary')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Telebirr automatic verification and reward monitoring summary.' })
+  telebirrSummary() {
+    return this.admin.ebirrSummary('telebirr');
+  }
+
+  @Get('telebirr-payments')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Cursor-paginated Telebirr payment monitoring list.' })
+  telebirrPayments(
+    @Query('tab') tab?: string,
+    @Query('status') status?: string,
+    @Query('evidenceStatus') evidenceStatus?: string,
+    @Query('search') search?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.admin.ebirrPayments({
+      tab,
+      status,
+      evidenceStatus,
+      search,
+      cursor,
+      limit: limit ? Number(limit) : undefined,
+      providerId: 'telebirr',
+    });
+  }
+
+  @Get('telebirr-payments/:paymentId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Telebirr payment detail with optional SMS evidence and audit history.' })
+  telebirrPaymentDetail(@Param('paymentId', ParseUUIDPipe) paymentId: string) {
+    return this.admin.ebirrPaymentDetail(paymentId, 'telebirr');
+  }
+
   @Get('payment-evidence/:evidenceId/image')
   @Roles(Role.SUPER_ADMIN)
   @ApiOkResponse({ description: 'Authenticated private customer screenshot evidence image.' })

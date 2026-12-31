@@ -43,7 +43,10 @@ const ADMIN_EMAIL = 'evidence-admin@e2e.et';
 const CLIENT_EMAIL = 'evidence-client@e2e.et';
 const CLIENT_PHONE = '+251980030903';
 const DEVICE_ID = 'evidence-device-ebirr-0001';
+const TELEBIRR_DEVICE_ID = 'evidence-device-telebirr-0001';
 const ACCOUNT = '1000123456789';
+const TELEBIRR_ACCOUNT = '7000123456789';
+const STAFF_EMAIL = 'evidence-staff@e2e.et';
 
 const png = (marker = 1) =>
   Buffer.concat([
@@ -66,6 +69,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
   let owner2Token: string;
   let adminToken: string;
   let clientToken: string;
+  let staffToken: string;
   let clientId: string;
 
   const api = () => request(app.getHttpServer());
@@ -155,6 +159,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     await prisma.user.create({
       data: { phone: '+251911600003', email: ADMIN_EMAIL, passwordHash, role: 'SUPER_ADMIN', fullName: 'Admin' },
     });
+    await prisma.user.create({
+      data: { phone: '+251911600004', email: STAFF_EMAIL, passwordHash, role: 'STAFF', fullName: 'Staff' },
+    });
     const client = await prisma.user.create({
       data: {
         phone: CLIENT_PHONE,
@@ -187,6 +194,16 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
           active: true,
         },
       });
+      await prisma.paymentReceivingAccount.create({
+        data: {
+          businessId,
+          providerId: 'telebirr',
+          receiverName: 'Telebirr Evidence Hotel',
+          accountNormalized: TELEBIRR_ACCOUNT,
+          accountLast4: '6789',
+          active: true,
+        },
+      });
     }
     await prisma.coinWallet.create({
       data: { customerId: clientId, businessId: businessA, balance: 0, activatedAt: new Date() },
@@ -215,11 +232,17 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     owner2Token = await login(OWNER2_EMAIL);
     adminToken = await login(ADMIN_EMAIL);
     clientToken = await login(CLIENT_EMAIL);
+    staffToken = await login(STAFF_EMAIL);
 
     await api()
       .post(`/api/v1/businesses/${businessA}/payments/devices`)
       .set(as(owner1Token))
       .send({ providerId: 'ebirr', deviceId: DEVICE_ID })
+      .expect(201);
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/devices`)
+      .set(as(owner1Token))
+      .send({ providerId: 'telebirr', deviceId: TELEBIRR_DEVICE_ID })
       .expect(201);
   }, 60_000);
 
@@ -597,6 +620,113 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       rewardStatus: 'REWARDED',
       evidenceStatus: 'PENDING',
     });
+  });
+
+  it('supports optional Telebirr screenshot evidence with owner/admin access only and no payment side effects', async () => {
+    const body = payload({
+      providerId: 'telebirr',
+      senderId: '127',
+      transactionRef: 'TBLREV00001',
+      parserTemplate: 'telebirr-received-from-v1',
+      receiverName: 'Telebirr Evidence Hotel',
+      receiverAccount: TELEBIRR_ACCOUNT,
+      deviceId: TELEBIRR_DEVICE_ID,
+      autoProcess: true,
+    });
+    const created = await api()
+      .post(`/api/v1/businesses/${businessA}/payments`)
+      .set(as(owner1Token))
+      .send(body)
+      .expect(201);
+    expect(created.body.payment).toMatchObject({
+      providerId: 'telebirr',
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      rewardStatus: 'REWARDED',
+      evidenceStatus: 'NOT_PROVIDED',
+    });
+    const paymentId = created.body.payment.id as string;
+    const walletBefore = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    const ledgerBefore = await prisma.transaction.count({ where: { businessId: businessA } });
+    const paymentCountBefore = await prisma.paymentTransaction.count();
+
+    ocr.result.text =
+      'You have received ETB 5.00 from Ibrahim Kamil Ibrahim (0980030903) on 30/12/2026 18:14:35. ' +
+      'Credited to Telebirr Evidence Hotel. Receiver Account: 7000123456789. ' +
+      'Transaction ID: TBLREV00001.';
+    const uploaded = await uploadEvidence(paymentId, { buffer: png(21) }).expect(201);
+    const evidenceId = uploaded.body.evidence.id as string;
+    expect(uploaded.body.evidence.evidenceMatchStatus).toBe('PENDING');
+    const processed = await processEvidence(paymentId, evidenceId).expect(200);
+    expect(processed.body).toMatchObject({
+      evidenceMatchStatus: 'MATCHED',
+      mismatchReasons: [],
+    });
+    expect(processed.body.ocrExtractedData).toMatchObject({
+      transactionRef: 'TBLREV00001',
+      senderPhone: CLIENT_PHONE,
+      senderName: 'Ibrahim Kamil Ibrahim',
+      receiverName: 'Telebirr Evidence Hotel',
+      transactionStatus: 'CONFIRMED',
+      direction: 'RECEIVED',
+      parserTemplate: 'telebirr-received-from-v1',
+    });
+    expect((await getPayment(paymentId)).body).toMatchObject({
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+      evidenceStatus: 'MATCHED',
+    });
+    expect(await prisma.transaction.count({ where: { businessId: businessA } })).toBe(ledgerBefore);
+    expect(await prisma.paymentTransaction.count()).toBe(paymentCountBefore);
+    expect(
+      (await prisma.coinWallet.findUniqueOrThrow({
+        where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+      })).balance,
+    ).toBe(walletBefore.balance);
+
+    // STAFF and CLIENT are forbidden; unauthenticated requests are 401.
+    await uploadEvidence(paymentId, { token: staffToken, buffer: png(22) }).expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .set(as(staffToken))
+      .expect(403);
+    await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/process`)
+      .set(as(staffToken))
+      .send({ evidenceId })
+      .expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/${evidenceId}/image`)
+      .set(as(staffToken))
+      .expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .set(as(clientToken))
+      .expect(403);
+    await api()
+      .get(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence`)
+      .expect(401);
+
+    const adminDetail = await api()
+      .get(`/api/v1/admin/telebirr-payments/${paymentId}`)
+      .set(as(adminToken))
+      .expect(200);
+    expect(adminDetail.body.evidence).toHaveLength(1);
+    expect(adminDetail.body.evidence[0].evidenceMatchStatus).toBe('MATCHED');
+    const filter = await api()
+      .get('/api/v1/admin/telebirr-payments?evidenceStatus=MATCHED&limit=50')
+      .set(as(adminToken))
+      .expect(200);
+    expect(
+      filter.body.data.some(
+        (row: { id: string; evidenceStatus: string }) =>
+          row.id === paymentId && row.evidenceStatus === 'MATCHED',
+      ),
+    ).toBe(true);
   });
 
   it('allows super admin to upload, process and review evidence for a business payment', async () => {

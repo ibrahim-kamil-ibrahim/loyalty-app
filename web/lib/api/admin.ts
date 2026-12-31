@@ -389,10 +389,14 @@ export type EbirrPaymentRow = {
   verificationReason: string | null;
 };
 
-export function getEbirrSummary(): Promise<EbirrPaymentSummary> {
+export type PaymentMonitoringProvider = 'ebirr' | 'telebirr';
+
+export function getEbirrSummary(
+  providerId: PaymentMonitoringProvider = 'ebirr',
+): Promise<EbirrPaymentSummary> {
   return withReauth(async () => {
     const token = getAccessToken();
-    const response = await fetch(`${API_URL}/api/v1/admin/ebirr-payments/summary`, {
+    const response = await fetch(`${API_URL}/api/v1/admin/${providerId}-payments/summary`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!response.ok) throw await errorFromResponse(response);
@@ -466,12 +470,18 @@ export type EbirrPaymentDetail = {
   }>;
 };
 
-export function getEbirrPaymentDetail(paymentId: string): Promise<EbirrPaymentDetail> {
+export function getEbirrPaymentDetail(
+  paymentId: string,
+  providerId: PaymentMonitoringProvider = 'ebirr',
+): Promise<EbirrPaymentDetail> {
   return withReauth(async () => {
     const token = getAccessToken();
-    const response = await fetch(`${API_URL}/api/v1/admin/ebirr-payments/${paymentId}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const response = await fetch(
+      `${API_URL}/api/v1/admin/${providerId}-payments/${paymentId}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      },
+    );
     if (!response.ok) throw await errorFromResponse(response);
     return (await response.json()) as EbirrPaymentDetail;
   });
@@ -544,16 +554,19 @@ export function listEbirrPayments(query: {
   search?: string;
   cursor?: string;
   limit?: number;
+  providerId?: PaymentMonitoringProvider;
 } = {}): Promise<Page<EbirrPaymentRow>> {
   return withReauth(async () => {
+    const providerId = query.providerId ?? 'ebirr';
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
+      if (key === 'providerId') continue;
       if (value !== undefined && value !== '') params.set(key, String(value));
     }
     const qs = params.toString();
     const token = getAccessToken();
     const response = await fetch(
-      `${API_URL}/api/v1/admin/ebirr-payments${qs ? `?${qs}` : ''}`,
+      `${API_URL}/api/v1/admin/${providerId}-payments${qs ? `?${qs}` : ''}`,
       { headers: token ? { Authorization: `Bearer ${token}` } : {} },
     );
     if (!response.ok) throw await errorFromResponse(response);

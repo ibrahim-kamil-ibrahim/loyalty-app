@@ -24,6 +24,7 @@ enum PaymentSmsClassification {
   outgoingPayment('OUTGOING_PAYMENT'),
   paymentReversal('PAYMENT_REVERSAL'),
   paymentFailed('PAYMENT_FAILED'),
+  otpOnly('OTP_ONLY'),
   unknown('UNKNOWN');
 
   const PaymentSmsClassification(this.apiValue);
@@ -34,6 +35,7 @@ enum PaymentSmsClassification {
         'OUTGOING_PAYMENT' => outgoingPayment,
         'PAYMENT_REVERSAL' => paymentReversal,
         'PAYMENT_FAILED' => paymentFailed,
+        'OTP_ONLY' => otpOnly,
         _ => unknown,
       };
 }
@@ -79,6 +81,7 @@ class ParsedPayment {
     this.parserReason,
     this.currency,
     this.originalSms,
+    this.rawSmsHash,
   });
 
   final String providerId;
@@ -118,6 +121,9 @@ class ParsedPayment {
   /// Original SMS text when a parser returns it; never persisted in the
   /// normal parsed-payment outbox (privacy).
   final String? originalSms;
+
+  /// SHA-256 fingerprint of sender + normalized body for deduplication.
+  final String? rawSmsHash;
 
   bool get eligibleForAutoReward =>
       direction == PaymentDirection.credit &&
@@ -259,6 +265,7 @@ class PaymentItem {
     this.parserReason,
     this.currency,
     this.scanStatus = 'NEEDS_OWNER_REVIEW',
+    this.receiptVerification,
     this.similarPayments = const [],
     this.priorRewardedPayments = const [],
   });
@@ -306,6 +313,7 @@ class PaymentItem {
   final String? parserReason;
   final String? currency;
   final String scanStatus;
+  final ReceiptVerification? receiptVerification;
   final List<PaymentCandidate> similarPayments;
   final List<PaymentCandidate> priorRewardedPayments;
   final DateTime createdAt;
@@ -375,6 +383,11 @@ class PaymentItem {
         parserReason: json['parserReason'] as String?,
         currency: json['currency'] as String?,
         scanStatus: json['scanStatus'] as String? ?? 'NEEDS_OWNER_REVIEW',
+        receiptVerification: json['receiptVerification'] is Map
+            ? ReceiptVerification.fromJson(
+                Map<String, dynamic>.from(json['receiptVerification'] as Map),
+              )
+            : null,
         similarPayments: ((json['similarPayments'] as List<dynamic>?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(PaymentCandidate.fromJson)
@@ -543,6 +556,44 @@ class PaymentCandidate {
       );
 }
 
+/// One result of official-receipt verification: Verified / Mismatch /
+/// Duplicate / Manual review, with stable machine reason codes.
+class ReceiptVerification {
+  const ReceiptVerification({
+    required this.outcome,
+    required this.reasons,
+    this.reasonCode,
+    this.receiptStatus = 'NOT_CHECKED',
+    this.receiptHost,
+    this.verifiedAt,
+  });
+
+  final String outcome;
+  final String? reasonCode;
+  final List<String> reasons;
+  final String receiptStatus;
+  final String? receiptHost;
+  final DateTime? verifiedAt;
+
+  bool get isVerified => outcome == 'VERIFIED';
+
+  factory ReceiptVerification.fromJson(Map<String, dynamic> json) {
+    final receipt = json['receipt'] is Map
+        ? Map<String, dynamic>.from(json['receipt'] as Map)
+        : const <String, dynamic>{};
+    return ReceiptVerification(
+      outcome: json['outcome'] as String? ?? 'MANUAL_REVIEW',
+      reasonCode: json['reasonCode'] as String?,
+      reasons: ((json['reasons'] as List<dynamic>?) ?? const [])
+          .map((e) => e.toString())
+          .toList(growable: false),
+      receiptStatus: receipt['status'] as String? ?? 'NOT_CHECKED',
+      receiptHost: receipt['host'] as String?,
+      verifiedAt: DateTime.tryParse(json['verifiedAt'] as String? ?? '')?.toUtc(),
+    );
+  }
+}
+
 class PaymentScanResult {
   const PaymentScanResult({
     required this.payment,
@@ -550,6 +601,7 @@ class PaymentScanResult {
     required this.duplicate,
     required this.candidates,
     required this.conflicts,
+    this.receiptVerification,
   });
 
   final PaymentItem payment;
@@ -557,6 +609,7 @@ class PaymentScanResult {
   final bool duplicate;
   final List<PaymentCandidate> candidates;
   final List<String> conflicts;
+  final ReceiptVerification? receiptVerification;
 
   factory PaymentScanResult.fromJson(Map<String, dynamic> json) => PaymentScanResult(
         payment: PaymentItem.fromJson(json['payment'] as Map<String, dynamic>),
@@ -569,6 +622,11 @@ class PaymentScanResult {
         conflicts: ((json['conflicts'] as List<dynamic>?) ?? const [])
             .map((e) => e.toString())
             .toList(growable: false),
+        receiptVerification: json['receiptVerification'] is Map
+            ? ReceiptVerification.fromJson(
+                Map<String, dynamic>.from(json['receiptVerification'] as Map),
+              )
+            : null,
       );
 }
 
@@ -607,12 +665,15 @@ class PaymentScanRequest {
     required this.amountEtb,
     required this.idempotencyKey,
     this.transactionAt,
+    this.transactionDate,
+    this.transactionTimeUnknown = false,
     this.transactionRef,
     this.payerName,
     this.payerPhone,
     this.payerAccountMasked,
     this.receiverName,
     this.receiverAccount,
+    this.receiptUrl,
     this.customerId,
     this.customerPhone,
     this.customerCode,
@@ -628,6 +689,14 @@ class PaymentScanRequest {
   /// Missing/null means the user left the scan transaction time empty; the
   /// backend applies the bad-date owner-review rule.
   final DateTime? transactionAt;
+
+  /// Addis calendar date YYYY-MM-DD when the message only has a date.
+  final String? transactionDate;
+  final bool transactionTimeUnknown;
+
+  /// Official receipt link found in SMS/photo/QR. Never opened by the app;
+  /// only the backend fetches allowlisted hosts.
+  final String? receiptUrl;
   final String? payerName;
   final String? payerPhone;
   final String? payerAccountMasked;
@@ -647,6 +716,11 @@ class PaymentScanRequest {
         'amountEtb': amountEtb,
         if (transactionAt != null)
           'transactionAt': transactionAt!.toUtc().toIso8601String(),
+        if (transactionDate != null && transactionDate!.trim().isNotEmpty)
+          'transactionDate': transactionDate!.trim(),
+        if (transactionTimeUnknown) 'transactionTimeUnknown': true,
+        if (receiptUrl != null && receiptUrl!.trim().isNotEmpty)
+          'receiptUrl': receiptUrl!.trim(),
         if (inputSource != null && inputSource!.isNotEmpty)
           'inputSource': inputSource,
         'idempotencyKey': idempotencyKey,

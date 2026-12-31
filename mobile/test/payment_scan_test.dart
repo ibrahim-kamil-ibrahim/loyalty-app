@@ -403,5 +403,84 @@ From: Abebe Kebede
       expect(json.containsKey('receiverAccount'), isFalse);
       expect(json.containsKey('customerId'), isFalse);
     });
+
+    test('serializes receipt link and date-only fields for receipt verification', () {
+      final request = PaymentScanRequest(
+        captureType: 'OCR',
+        providerId: 'cbe',
+        amountEtb: '1000.00',
+        transactionDate: '2026-12-29',
+        transactionTimeUnknown: true,
+        receiptUrl: 'https://mbreciept.cbe.com.et/v2-TESTTOKEN',
+        inputSource: 'SCREENSHOT',
+        idempotencyKey: 'verify-12345678',
+      );
+      final json = request.toJson();
+      expect(json['transactionDate'], '2026-12-29');
+      expect(json['transactionTimeUnknown'], isTrue);
+      expect(json['receiptUrl'], 'https://mbreciept.cbe.com.et/v2-TESTTOKEN');
+      expect(json['inputSource'], 'SCREENSHOT');
+      expect(json.containsKey('transactionAt'), isFalse);
+    });
+
+    test('parses a receipt verification outcome with reasons and receipt metadata', () {
+      final result = PaymentScanResult.fromJson({
+        'payment': {
+          'id': 'p1',
+          'businessId': 'b1',
+          'providerId': 'telebirr',
+          'providerName': 'Telebirr',
+          'senderId': 'SCAN',
+          'amountEtb': '500.00',
+          'transactionAt': '2026-12-29T10:00:00.000Z',
+          'receivedAt': '2026-12-29T10:00:00.000Z',
+          'status': 'VERIFIED',
+          'verificationStatus': 'VERIFIED',
+          'matchStatus': 'MATCHED',
+          'rewardStatus': 'NOT_PROCESSED',
+          'source': 'SCAN',
+          'smsMatched': false,
+          'coinsAwarded': 0,
+          'createdAt': '2026-12-29T10:00:00.000Z',
+          'updatedAt': '2026-12-29T10:00:00.000Z',
+        },
+        'scanStatus': 'NEEDS_OWNER_REVIEW',
+        'duplicate': false,
+        'conflicts': [],
+        'candidates': [],
+        'receiptVerification': {
+          'outcome': 'VERIFIED',
+          'reasonCode': null,
+          'reasons': [],
+          'receipt': {
+            'status': 'PARSED',
+            'host': 'transactioninfo.ethiotelecom.et',
+            'urlHash': 'a' * 64,
+            'sourceKey': 'telebirr:transactioninfo.ethiotelecom.et:443',
+          },
+          'verifiedAt': '2026-12-29T10:00:05.000Z',
+        },
+      });
+      expect(result.receiptVerification?.outcome, 'VERIFIED');
+      expect(result.receiptVerification?.isVerified, isTrue);
+      expect(result.receiptVerification?.receiptHost, 'transactioninfo.ethiotelecom.et');
+      expect(result.payment.receiptVerification, isNull);
+    });
+
+    test('QR link without a reference is kept as a receipt link for backend review', () {
+      final linkOnly = PaymentQrParser.parse('https://example.com/promo');
+      expect(linkOnly.found, isFalse);
+      expect(linkOnly.hasReceiptLink, isTrue);
+      expect(linkOnly.hasResult, isTrue);
+      expect(linkOnly.reference, isNull);
+      expect(linkOnly.receiptLink, 'https://example.com/promo');
+
+      final withRef = PaymentQrParser.parse(
+        'https://mbreciept.cbe.com.et/v2-TEST?ref=FT261229ABCD',
+      );
+      expect(withRef.found, isTrue);
+      expect(withRef.reference, 'FT261229ABCD');
+      expect(withRef.receiptLink, contains('mbreciept.cbe.com.et'));
+    });
   });
 }

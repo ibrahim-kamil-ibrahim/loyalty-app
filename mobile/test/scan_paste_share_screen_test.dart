@@ -27,6 +27,14 @@ class _FakeOwnerApi extends OwnerApi {
   Future<List<PaymentItem>> scanPayments(String businessId) async => const [];
 
   @override
+  Future<PaymentScanResult> verifyPaymentReceipt(
+    String businessId,
+    PaymentScanRequest request, {
+    String? imagePath,
+  }) =>
+      scanPayment(businessId, request);
+
+  @override
   Future<PaymentScanResult> scanPayment(
     String businessId,
     PaymentScanRequest request,
@@ -58,6 +66,13 @@ class _FakeOwnerApi extends OwnerApi {
       'duplicate': false,
       'conflicts': ['SCAN_DATE_MISSING'],
       'candidates': [],
+      'receiptVerification': {
+        'outcome': 'MANUAL_REVIEW',
+        'reasonCode': 'RECEIPT_LINK_MISSING',
+        'reasons': ['RECEIPT_LINK_MISSING'],
+        'receipt': {'status': 'NOT_CHECKED'},
+        'verifiedAt': '2026-12-29T10:00:00.000Z',
+      },
     });
   }
 }
@@ -169,6 +184,12 @@ void main() {
     expect(json.containsKey('transactionAt'), isFalse);
     expect(json.containsKey('smsFingerprint'), isFalse);
     expect(json.containsKey('smsDistinctive'), isFalse);
+    // One result card: Manual review with a localized reason.
+    expect(find.text('Manual review'), findsOneWidget);
+    expect(
+      find.text('No official receipt link was found. Review the payment manually.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('outgoing payer message is blocked with payer-message explanation',
@@ -190,7 +211,7 @@ void main() {
     expect(ctx.api.captured, isEmpty);
   });
 
-  testWidgets('shared image temp file is deleted when on-device OCR fails',
+  testWidgets('shared image is kept for backend OCR/review when on-device OCR fails',
       (tester) async {
     final dir = Directory.systemTemp.createTempSync('wafa_share_ocr_fail');
     final file = File('${dir.path}/receipt.jpg')..writeAsBytesSync([1, 2, 3, 4]);
@@ -246,7 +267,9 @@ void main() {
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(file.existsSync(), isFalse);
+    // Kept as pending upload so the backend can OCR it / return Manual review;
+    // nothing is auto-submitted without the user's action.
+    expect(file.existsSync(), isTrue);
     expect(api.captured, isEmpty);
     expect(container.read(pendingScanRequestProvider), isNull);
     if (dir.existsSync()) dir.deleteSync(recursive: true);

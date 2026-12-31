@@ -32,6 +32,7 @@ import {
   ReceivingAccountInput,
   RegisterPaymentDeviceInput,
   ReceivingAccountResponse,
+  UpdateReceivingAccountInput,
   ResolveSmsReviewInput,
   ReversePaymentInput,
   ScanPaymentInput,
@@ -149,7 +150,7 @@ export class PaymentsController {
     @Req() request: AuthenticatedRequest,
     @Param('businessId', ParseUUIDPipe) businessId: string,
     @Param('accountId', ParseUUIDPipe) accountId: string,
-    @Body() input: ReceivingAccountInput,
+    @Body() input: UpdateReceivingAccountInput,
   ) {
     return this.payments.updateReceivingAccount(requireUser(request), businessId, accountId, input);
   }

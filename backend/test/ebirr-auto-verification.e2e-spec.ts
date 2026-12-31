@@ -595,6 +595,177 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     }
   });
 
+  it('rejects sender-side outgoing SMS and verifies receiver-side SMS once for the same reference', async () => {
+    const paymentCountBefore = await prisma.paymentTransaction.count({ where: { businessId: businessA } });
+    const walletBefore = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+    });
+    const outgoing = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(owner1Token))
+      .send({
+        businessId: businessA,
+        sender: 'EBIRR',
+        body:
+          'EBIRR: You have successfully transferred ETB 5.00 to Ibrahim Kamil (0980030903) ' +
+          'on 30/12/26 18:14:35 Ref: 803054471250',
+        receivedAt: '2026-12-30T15:14:35.000Z',
+        deviceId: DEVICE_A,
+      })
+      .expect(422);
+    expect(outgoing.body.code).toBe('SMS_NOT_INCOMING_PAYMENT');
+    expect(await prisma.paymentTransaction.count({ where: { businessId: businessA } })).toBe(
+      paymentCountBefore,
+    );
+    expect(
+      (await prisma.coinWallet.findUniqueOrThrow({
+        where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+      })).balance,
+    ).toBe(walletBefore.balance);
+
+    const receiverBody =
+      'EBIRR: ETB 5.00 credited to KAAFI account 1000123456789 from Ibrahim Kamil Ibrahim ' +
+      '(980030903) on 30/12/26 18:14:35 Ref: 803054471250';
+    const incoming = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(owner1Token))
+      .send({
+        businessId: businessA,
+        sender: 'EBIRR',
+        body: receiverBody,
+        receivedAt: '2026-12-30T15:15:00.000Z',
+        deviceId: DEVICE_A,
+      })
+      .expect(200);
+    expect(incoming.body.payment).toMatchObject({
+      transactionRef: '803054471250',
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+    });
+    expect(incoming.body.rewardCoins).toBe(5);
+
+    const duplicate = await api()
+      .post('/api/v1/sms/ingest')
+      .set(as(owner1Token))
+      .send({
+        businessId: businessA,
+        sender: 'EBIRR',
+        body: receiverBody,
+        receivedAt: '2026-12-30T15:15:05.000Z',
+        deviceId: DEVICE_A,
+      })
+      .expect(200);
+    expect(duplicate.body.duplicate).toBe(true);
+    expect(duplicate.body.rewardCoins).toBe(5);
+    const payment = await prisma.paymentTransaction.findFirstOrThrow({
+      where: { businessId: businessA, transactionRef: '803054471250', status: { not: 'DUPLICATE' } },
+    });
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment:${payment.id}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    expect(
+      (await prisma.coinWallet.findUniqueOrThrow({
+        where: { customerId_businessId: { customerId: clientId, businessId: businessA } },
+      })).balance,
+    ).toBe(walletBefore.balance + 5);
+  });
+
+  it('verifies and rewards a valid late-arriving EBirr SMS exactly once', async () => {
+    const res = await ingest({
+      transactionRef: '803054471251',
+      transactionAt: '2026-12-20T15:14:35.000Z',
+      receivedAt: '2026-12-31T06:00:00.000Z',
+    }).expect(201);
+    expect(res.body.payment).toMatchObject({
+      transactionRef: '803054471251',
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+    });
+    const replay = await ingest({
+      transactionRef: '803054471251',
+      transactionAt: '2026-12-20T15:14:35.000Z',
+      receivedAt: '2026-12-31T06:01:00.000Z',
+    }).expect(201);
+    expect(replay.body.duplicate).toBe(true);
+    const row = await prisma.paymentTransaction.findFirstOrThrow({
+      where: { businessId: businessA, transactionRef: '803054471251', status: { not: 'DUPLICATE' } },
+    });
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment:${row.id}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+  });
+
+  it('applies EBirr trusted-device auto verification when a matching scan exists first', async () => {
+    const scan = await api()
+      .post(`/api/v1/businesses/${businessA}/payments/scan`)
+      .set(as(owner1Token))
+      .send({
+        captureType: 'MANUAL',
+        providerId: 'ebirr',
+        transactionRef: '803054471252',
+        amountEtb: '5.00',
+        transactionAt: '2026-12-30T15:14:35.000Z',
+        payerName: 'Ibrahim kamil Ibrahim',
+        receiverName: 'KAAFI',
+        receiverAccount: '1*******6789',
+        customerId: clientId,
+        idempotencyKey: 'ebirr-scan-auto-1',
+      })
+      .expect(201);
+    expect(scan.body.payment).toMatchObject({ source: 'MANUAL', status: 'PENDING' });
+    const scanId = scan.body.payment.id as string;
+
+    const reconciled = await ingest({
+      transactionRef: '803054471252',
+      transactionAt: '2026-12-30T15:14:35.000Z',
+      customerPhone: CLIENT_PHONE,
+      customerName: 'Ibrahim kamil Ibrahim',
+    }).expect(201);
+    expect(reconciled.body.payment).toMatchObject({
+      id: scanId,
+      status: 'REWARDED',
+      verificationStatus: 'VERIFIED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+      transactionRef: '803054471252',
+    });
+    expect(reconciled.body.rewardCoins).toBe(5);
+    const row = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: scanId } });
+    const metadata = row.metadata as Record<string, Record<string, unknown>>;
+    expect(metadata.ebirr).toMatchObject({
+      workflowStage: 'REWARDED',
+      autoVerified: true,
+      autoRewarded: true,
+    });
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment:${scanId}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+    const replay = await ingest({
+      transactionRef: '803054471252',
+      transactionAt: '2026-12-30T15:14:35.000Z',
+      customerPhone: CLIENT_PHONE,
+      customerName: 'Ibrahim kamil Ibrahim',
+    }).expect(201);
+    expect(replay.body.duplicate).toBe(true);
+    expect(
+      await prisma.transaction.count({
+        where: { businessId: businessA, referenceId: `payment:${scanId}`, type: 'EARN' },
+      }),
+    ).toBe(1);
+  });
+
   it('rejects outgoing/failed/reversed cues, missing references and supports reversal', async () => {
     await ingest({ transactionRef: '803054471217', direction: 'DEBIT' }).expect(422);
     await ingest({ transactionRef: '803054471218', statusHint: 'FAILED' }).expect(422);

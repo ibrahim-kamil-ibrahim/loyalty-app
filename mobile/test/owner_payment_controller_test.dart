@@ -404,6 +404,49 @@ void main() {
       expect(api.calls.last['deviceId'], deviceId);
     });
 
+    test('EBirr backend outage persists parsed SMS and retries safely after app restart', () async {
+      final prefs = await enabledPrefs(providers: ['ebirr']);
+      final sms = _FakeSmsService()
+        ..permission = 'granted'
+        ..pending.add(
+          PaymentSms(
+            sender: 'EBIRR',
+            body:
+                '[-EBIRR-KAAFI-] Ref:803054471140\nConfirmed. ETB5 Received from Ibrahim kamil Ibrahim (980030903), Date: 30/12/26 18:14:35',
+            receivedAt: DateTime.utc(2026, 12, 30, 15, 20),
+          ),
+        );
+      final api = _FakeOwnerApi()..failuresRemaining = 1;
+      final container = _container(prefs: prefs, sms: sms, api: api);
+      await container.read(ownerPaymentControllerProvider.future);
+
+      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+      expect(sms.pending, isEmpty);
+      expect(api.calls, hasLength(1));
+      expect(container.read(ownerPaymentControllerProvider).value!.pendingUploadCount, 1);
+      expect(prefs.getString(PrefKeys.ownerPendingPaymentUploads), contains('803054471140'));
+      expect(
+        prefs.getString(PrefKeys.ownerPendingPaymentUploads),
+        isNot(contains('Confirmed. ETB5')),
+      );
+
+      final api2 = _FakeOwnerApi();
+      final sms2 = _FakeSmsService()..permission = 'granted';
+      final container2 = _container(prefs: prefs, sms: sms2, api: api2);
+      final restored = await container2.read(ownerPaymentControllerProvider.future);
+      expect(restored.pendingUploadCount, 1);
+      await container2.read(ownerPaymentControllerProvider.notifier).drainIncoming();
+
+      expect(api2.calls, hasLength(1));
+      expect(api2.calls.single['transactionRef'], '803054471140');
+      expect(api2.deviceRegistrations, hasLength(1));
+      expect(
+        container2.read(ownerPaymentControllerProvider).value!.pendingUploadCount,
+        0,
+      );
+      expect(prefs.getString(PrefKeys.ownerPendingPaymentUploads), '[]');
+    });
+
     test('network failure persists parsed payment, survives restart and retries idempotently', () async {
       final prefs = await enabledPrefs();
       final sms = _FakeSmsService()

@@ -482,6 +482,40 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(await prisma.transaction.count({ where: { businessId: businessA, referenceId: `payment:${paymentId}` } })).toBe(1);
   });
 
+  it('serializes concurrent OCR processing of the same screenshot', async () => {
+    ocr.result.text = smsFor('803054471414');
+    const created = await createPayment('803054471414').expect(201);
+    const paymentId = created.body.payment.id as string;
+    const uploaded = await uploadEvidence(paymentId, { buffer: png(16) }).expect(201);
+    const evidenceId = uploaded.body.evidence.id as string;
+
+    const results = await Promise.all([
+      processEvidence(paymentId, evidenceId),
+      processEvidence(paymentId, evidenceId),
+    ]);
+    for (const result of results) expect([200, 409]).toContain(result.status);
+    expect(results.some((result) => result.status === 200)).toBe(true);
+    expect(
+      await prisma.auditLog.count({
+        where: { entityId: paymentId, action: 'payment.evidence_processing' },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.auditLog.count({
+        where: { entityId: paymentId, action: 'payment.evidence_processed' },
+      }),
+    ).toBe(1);
+    expect(
+      (await prisma.paymentEvidence.findUniqueOrThrow({ where: { id: evidenceId } }))
+        .evidenceMatchStatus,
+    ).toBe('MATCHED');
+    expect((await getPayment(paymentId)).body).toMatchObject({
+      status: 'REWARDED',
+      rewardStatus: 'REWARDED',
+      evidenceStatus: 'MATCHED',
+    });
+  });
+
   it('enforces business tenancy on evidence list, upload, process and image', async () => {
     ocr.result.text = smsFor('803054471410');
     const created = await createPayment('803054471410').expect(201);

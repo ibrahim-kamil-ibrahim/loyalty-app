@@ -1771,6 +1771,7 @@ export class PaymentsService {
           transactionAt,
           receivedAt,
           await getReceiptAssessment(),
+          ebirrAutoEligible,
         );
       }
       this.logger.log(
@@ -1831,6 +1832,7 @@ export class PaymentsService {
           transactionAt,
           receivedAt,
           await getReceiptAssessment(),
+          ebirrAutoEligible,
         );
       }
     }
@@ -1854,6 +1856,7 @@ export class PaymentsService {
             transactionAt,
             receivedAt,
             await getReceiptAssessment(),
+            ebirrAutoEligible,
           );
         }
         const duplicate = await this.prisma.paymentTransaction.create({
@@ -2187,6 +2190,7 @@ export class PaymentsService {
               transactionAt,
               receivedAt,
               await getReceiptAssessment(),
+              ebirrAutoEligible,
             );
           }
           this.logger.log(
@@ -4794,6 +4798,7 @@ export class PaymentsService {
     transactionAt: Date,
     receivedAt: Date,
     receipt: ReceiptAssessment,
+    ebirrAutoEvidence: boolean,
   ): Promise<PaymentIngestResponse> {
     if ('error' in decision) {
       throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, decision.error, 'Invalid payment payload.');
@@ -4815,6 +4820,7 @@ export class PaymentsService {
               transactionAt,
               receivedAt,
               receipt,
+              ebirrAutoEvidence,
             ),
           SERIALIZABLE,
         );
@@ -4872,6 +4878,7 @@ export class PaymentsService {
     transactionAt: Date,
     receivedAt: Date,
     receipt: ReceiptAssessment,
+    ebirrAutoEvidence = false,
   ): Promise<{ payment: PaymentRow; shouldAutoProcess: boolean; duplicate: boolean }> {
     const scan = await tx.paymentTransaction.findFirst({
       where: { id: paymentId, businessId },
@@ -4938,8 +4945,16 @@ export class PaymentsService {
       receiverAccount: input.receiverAccount,
       configured: configuredAccounts,
     });
-    if (smsReceiver.status === 'MISSING') conflicts.add('RECEIVER_NOT_IDENTIFIED');
-    else for (const code of smsReceiver.conflicts) conflicts.add(code);
+    if (smsReceiver.status === 'MISSING') {
+      // A trusted owner device plus the single registered EBirr receiving
+      // account establishes receiver/device evidence for the EBirr auto path,
+      // exactly as in normal SMS ingestion. Any explicit mismatch still blocks.
+      if (!ebirrAutoEvidence) conflicts.add('RECEIVER_NOT_IDENTIFIED');
+    } else if (ebirrAutoEvidence && smsReceiver.status === 'MATCHED_HINT') {
+      // Masked receiver hint matches; trusted device + single account completes evidence.
+    } else {
+      for (const code of smsReceiver.conflicts) conflicts.add(code);
+    }
 
     const normalizedSender = normalizeReceiverName(input.senderName);
     const businessNames = new Set(
@@ -4967,9 +4982,27 @@ export class PaymentsService {
     ) {
       conflicts.add('RECEIVER_ACCOUNT_MISMATCH');
     }
-    for (const code of receipt.conflicts) conflicts.add(code);
+    for (const code of receipt.conflicts) {
+      if (
+        ebirrAutoEvidence &&
+        [
+          'RECEIPT_HOST_NOT_ALLOWED',
+          'RECEIPT_SOURCE_DISABLED',
+          'RECEIPT_PAGE_PARSER_NOT_CONFIGURED',
+        ].includes(code)
+      ) {
+        continue;
+      }
+      conflicts.add(code);
+    }
     const legacyPayload = input.direction == null || input.statusHint == null;
     if (legacyPayload) conflicts.add('LEGACY_PAYLOAD_OWNER_REVIEW');
+    if (
+      scan.providerId === 'ebirr' &&
+      input.parserReason?.trim() === 'MISSING_DATE'
+    ) {
+      conflicts.add('MISSING_DATE');
+    }
     if (
       scan.providerId === 'ebirr' &&
       typeof input.parserConfidence === 'number' &&
@@ -5077,11 +5110,17 @@ export class PaymentsService {
           ? 'VERIFIED'
           : 'PENDING_CUSTOMER_MATCH';
     const shouldAutoProcess =
-      input.autoProcess === true &&
+      (input.autoProcess === true || ebirrAutoEvidence) &&
       verified &&
       conflictList.length === 0 &&
       Boolean(resolvedCustomerId) &&
       status === 'VERIFIED';
+    const ebirrWorkflowStage =
+      conflictList.length > 0 || !verified
+        ? 'PENDING_REVIEW'
+        : resolvedCustomerId
+          ? 'VERIFIED'
+          : 'CUSTOMER_MATCH_REQUIRED';
 
     const smsMatch = {
       matchedAt: now.toISOString(),
@@ -5136,6 +5175,9 @@ export class PaymentsService {
           smsReceiver: {
             status: smsReceiver.status,
             conflicts: smsReceiver.conflicts,
+            ...(ebirrAutoEvidence
+              ? { evidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT' }
+              : {}),
           },
           scan: {
             ...scanMeta,
@@ -5143,6 +5185,24 @@ export class PaymentsService {
             scannedAmountEtb: scanMeta.scannedAmountEtb ?? scan.amountEtb.toString(),
           },
           smsMatch,
+          ...(scan.providerId === 'ebirr'
+            ? {
+                ebirr: {
+                  workflowStage: ebirrWorkflowStage,
+                  autoVerified:
+                    ebirrAutoEvidence && ebirrWorkflowStage === 'VERIFIED',
+                  autoRewarded: false,
+                  deviceTrusted: ebirrAutoEvidence,
+                  receiverEvidence: ebirrAutoEvidence
+                    ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
+                    : null,
+                  verificationReason:
+                    ebirrAutoEvidence && ebirrWorkflowStage === 'VERIFIED'
+                      ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
+                      : failureReason,
+                },
+              }
+            : {}),
         } as Prisma.InputJsonValue,
       },
       include: {

@@ -261,11 +261,22 @@ export class PaymentEvidenceService {
       return this.toResponse(evidence);
     }
 
+    // Atomically claim the row so two concurrent OCR requests cannot both run.
     await this.prisma.$transaction(async (tx) => {
-      await tx.paymentEvidence.update({
-        where: { id: evidence.id },
+      const claimed = await tx.paymentEvidence.updateMany({
+        where: {
+          id: evidence.id,
+          evidenceMatchStatus: { in: ['PENDING', 'OCR_FAILED', 'MANUAL_REVIEW'] },
+        },
         data: { evidenceMatchStatus: 'PROCESSING' },
       });
+      if (claimed.count === 0) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'EVIDENCE_PROCESSING',
+          'This screenshot is already being processed.',
+        );
+      }
       await tx.paymentTransaction.update({
         where: { id: paymentId },
         data: { evidenceStatus: 'PROCESSING' },
@@ -281,9 +292,57 @@ export class PaymentEvidenceService {
       });
     });
 
+    let ocrResult: Awaited<ReturnType<PaymentEvidenceOcr['recognize']>>;
+    let extracted: ReturnType<typeof extractEvidenceFromOcr>;
     try {
-      const ocrResult = await this.ocr.recognize(this.evidenceFilePath(evidence.originalImagePath));
-      const extracted = extractEvidenceFromOcr(ocrResult.text);
+      ocrResult = await this.ocr.recognize(this.evidenceFilePath(evidence.originalImagePath));
+      extracted = extractEvidenceFromOcr(ocrResult.text);
+    } catch (error) {
+      this.logger.warn(
+        `payment.evidence.ocr_failed evidence=${evidence.id} payment=${paymentId} businessId=${businessId} ` +
+          `error=${error instanceof Error ? error.message : String(error)}`,
+      );
+      const failed = await this.prisma.$transaction(async (tx) => {
+        const marked = await tx.paymentEvidence.updateMany({
+          where: { id: evidence.id, evidenceMatchStatus: 'PROCESSING' },
+          data: {
+            ocrExtractedData: Prisma.JsonNull,
+            ocrConfidence: null,
+            evidenceMatchStatus: 'OCR_FAILED',
+            mismatchReasons: ['OCR_FAILED'],
+            missingFields: [],
+            comparisonResults: [],
+          },
+        });
+        const row = await tx.paymentEvidence.findUniqueOrThrow({ where: { id: evidence.id } });
+        if (marked.count > 0) {
+          await tx.paymentTransaction.update({
+            where: { id: paymentId },
+            data: { evidenceStatus: 'OCR_FAILED' },
+          });
+          await tx.auditLog.create({
+            data: auditData({
+              actorId: actor.sub,
+              action: 'payment.evidence_ocr_failed',
+              entity: 'payment',
+              entityId: paymentId,
+              metadata: {
+                businessId,
+                paymentId,
+                evidenceId: evidence.id,
+                evidenceStatus: 'OCR_FAILED',
+                paymentStatusPreserved: payment.status,
+                rewardStatusPreserved: payment.rewardStatus,
+              },
+            }),
+          });
+        }
+        return row;
+      });
+      return this.toResponse(failed);
+    }
+
+    try {
       const configuredAccounts = await this.prisma.paymentReceivingAccount.findMany({
         where: { businessId, providerId: 'ebirr', active: true },
         select: { receiverName: true, accountNormalized: true },
@@ -364,45 +423,24 @@ export class PaymentEvidenceService {
       );
       return this.toResponse(updated);
     } catch (error) {
-      this.logger.warn(
-        `payment.evidence.ocr_failed evidence=${evidence.id} payment=${paymentId} businessId=${businessId} ` +
-          `error=${error instanceof Error ? error.message : String(error)}`,
-      );
-      const failed = await this.prisma.$transaction(async (tx) => {
-        const row = await tx.paymentEvidence.update({
-          where: { id: evidence.id },
-          data: {
-            ocrExtractedData: Prisma.JsonNull,
-            ocrConfidence: null,
-            evidenceMatchStatus: 'OCR_FAILED',
-            mismatchReasons: ['OCR_FAILED'],
-            missingFields: [],
-            comparisonResults: [],
-          },
+      // A technical DB/matcher error is not an OCR failure. Return the claimed
+      // row to PENDING so the owner can safely retry later.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.paymentEvidence.updateMany({
+          where: { id: evidence.id, evidenceMatchStatus: 'PROCESSING' },
+          data: { evidenceMatchStatus: 'PENDING' },
+        });
+        const latest = await tx.paymentEvidence.findFirst({
+          where: { paymentId, businessId },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true, evidenceMatchStatus: true },
         });
         await tx.paymentTransaction.update({
           where: { id: paymentId },
-          data: { evidenceStatus: 'OCR_FAILED' },
+          data: { evidenceStatus: latest?.id === evidence.id ? 'PENDING' : latest?.evidenceMatchStatus ?? 'PENDING' },
         });
-        await tx.auditLog.create({
-          data: auditData({
-            actorId: actor.sub,
-            action: 'payment.evidence_ocr_failed',
-            entity: 'payment',
-            entityId: paymentId,
-            metadata: {
-              businessId,
-              paymentId,
-              evidenceId: evidence.id,
-              evidenceStatus: 'OCR_FAILED',
-              paymentStatusPreserved: payment.status,
-              rewardStatusPreserved: payment.rewardStatus,
-            },
-          }),
-        });
-        return row;
-      });
-      return this.toResponse(failed);
+      }).catch(() => undefined);
+      throw error;
     }
   }
 

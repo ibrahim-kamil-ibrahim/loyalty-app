@@ -1,6 +1,8 @@
 import { Global, Module } from '@nestjs/common';
 import { TenancyModule } from '../tenancy/tenancy.module.js';
 import { PaymentsController } from './payments.controller.js';
+import { FsOrdersController } from './fs-orders.controller.js';
+import { FsOrdersService } from './fs-orders.service.js';
 import { PaymentEvidenceController } from './payment-evidence.controller.js';
 import {
   defaultPaymentEvidenceOcr,
@@ -18,14 +20,20 @@ import {
 @Global()
 @Module({
   imports: [TenancyModule],
-  controllers: [PaymentsController, PaymentEvidenceController, ReceiptVerificationController],
+  controllers: [
+    PaymentsController,
+    FsOrdersController,
+    PaymentEvidenceController,
+    ReceiptVerificationController,
+  ],
   providers: [
     PaymentsService,
+    FsOrdersService,
     PaymentEvidenceService,
     ReceiptVerificationService,
     { provide: RECEIPT_LINK_VERIFIER, useValue: defaultReceiptLinkVerifier },
     { provide: PAYMENT_EVIDENCE_OCR, useValue: defaultPaymentEvidenceOcr },
   ],
-  exports: [PaymentsService, PaymentEvidenceService, ReceiptVerificationService],
+  exports: [PaymentsService, FsOrdersService, PaymentEvidenceService, ReceiptVerificationService],
 })
 export class PaymentsModule {}

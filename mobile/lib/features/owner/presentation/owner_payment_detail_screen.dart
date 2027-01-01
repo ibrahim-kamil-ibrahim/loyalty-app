@@ -17,6 +17,7 @@ import '../domain/owner_models.dart';
 import '../domain/payment_models.dart';
 import '../domain/payment_scan.dart';
 import 'payment_scan_labels.dart';
+import 'widgets/evidence_crop_dialog.dart';
 import 'widgets/held_payment_review_card.dart';
 import 'widgets/owner_receipt_link_card.dart';
 import 'widgets/owner_widgets.dart';
@@ -71,11 +72,19 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     if (item.isReversed) return l10n.ownerPrimaryReversed;
     if (item.isRewarded) return l10n.ownerPrimaryRewarded;
     if (item.receiptVerification?.outcome == 'MISMATCH') return l10n.ownerPrimaryMismatch;
+    if (item.isMismatchedStatus) return l10n.ownerPrimaryMismatched;
+    if (item.isPendingConfirmation) {
+      if (item.waitingCustomerEvidence) return l10n.ownerWorkflowWaitingCustomerEvidence;
+      return l10n.ownerWorkflowWaitingOwnerSms;
+    }
+    if (item.isManualReviewStatus) return l10n.ownerPrimaryManualReview;
+    if (item.waitingCustomerIdentification) return l10n.ownerWorkflowWaitingCustomer;
     if (item.isVerified && item.isMatched) {
       if (item.isNoReward || item.isRewardFailed) return l10n.ownerPaymentVerified;
-      return l10n.ownerPrimaryVerifiedReady;
+      if (!item.hasFsOrder) return l10n.ownerWorkflowWaitingFsNo;
+      return l10n.ownerWorkflowReadyProcessing;
     }
-    if (item.isVerified && !item.isMatched) return l10n.ownerPrimaryVerifiedNeedsCustomer;
+    if (item.isVerified && !item.isMatched) return l10n.ownerWorkflowWaitingCustomer;
     return l10n.ownerPrimaryPendingReview;
   }
 
@@ -86,6 +95,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     if (item.isReversed) return AppPalette.danger;
     if (item.isRewarded) return AppPalette.success;
     if (item.receiptVerification?.outcome == 'MISMATCH') return AppPalette.danger;
+    if (item.isMismatchedStatus) return AppPalette.danger;
     if (item.isVerified) return AppPalette.success;
     return AppPalette.warning;
   }
@@ -99,7 +109,17 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     if (item.isVerified && item.isMatched) {
       if (item.isNoReward) return l10n.ownerRewardNoReward;
       if (item.isRewardFailed) return l10n.ownerRewardFailed;
-      return l10n.ownerPrimaryVerifiedReady;
+      if (!item.hasFsOrder) return l10n.ownerFsNoRequiredHint;
+      return l10n.ownerWorkflowReadyProcessing;
+    }
+    if (item.isPendingConfirmation) {
+      if (item.waitingCustomerEvidence) return l10n.ownerWorkflowWaitingCustomerEvidence;
+      return l10n.ownerWorkflowWaitingOwnerSms;
+    }
+    if (item.isManualReviewStatus ||
+        item.isMismatchedStatus ||
+        item.customerPayerEvidenceAwaitingOwner) {
+      return l10n.ownerEvidenceDualMissingOwner;
     }
     if (item.isRewarded) return null;
     return null;
@@ -197,12 +217,25 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     ref.invalidate(ownerPaymentEvidenceImageProvider);
   }
 
+  bool _isAwaitingOwnerConfirmation(PaymentEvidenceItem evidence) =>
+      evidence.evidenceMatchStatus == 'MANUAL_REVIEW' &&
+      evidence.mismatchReasons.isEmpty &&
+      evidence.missingFields.contains('OWNER_RECEIVER_EVIDENCE');
+
+  bool _evidenceNeedsAttention(PaymentEvidenceItem evidence) =>
+      evidence.isMismatched ||
+      evidence.isOcrFailed ||
+      (evidence.isManualReview && !_isAwaitingOwnerConfirmation(evidence));
+
   String _evidenceResultMessage(
     AppLocalizations l10n,
     PaymentEvidenceItem evidence,
     bool duplicate,
   ) {
     if (duplicate) return l10n.ownerEvidenceDuplicate;
+    if (_isAwaitingOwnerConfirmation(evidence)) {
+      return l10n.ownerEvidenceDualAwaitingOwner;
+    }
     return switch (evidence.evidenceMatchStatus) {
       'MATCHED' => l10n.ownerEvidenceUploadSuccessMatched,
       'MISMATCHED' => l10n.ownerEvidenceUploadSuccessMismatched,
@@ -309,8 +342,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
         ownerSnack(
           context,
           _evidenceResultMessage(l10n, result, uploaded.duplicate),
-          error: !uploaded.duplicate &&
-              (result.isMismatched || result.isOcrFailed || result.isManualReview),
+          error: !uploaded.duplicate && _evidenceNeedsAttention(result),
         );
       }
     } on ApiException catch (error) {
@@ -353,7 +385,85 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
         ownerSnack(
           context,
           _evidenceResultMessage(l10n, result, false),
-          error: result.isMismatched || result.isOcrFailed || result.isManualReview,
+          error: _evidenceNeedsAttention(result),
+        );
+      }
+    } on ApiException catch (error) {
+      if (mounted) {
+        final message = error.isNetworkError ? l10n.commonOffline : error.message;
+        setState(() => _evidenceError = message);
+        ownerSnack(context, message, error: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _evidenceError = l10n.ownerEvidenceUploadFailed);
+        ownerSnack(context, l10n.ownerEvidenceUploadFailed, error: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _evidenceBusy = false;
+          _evidenceProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _cropEvidence(PaymentItem item, PaymentEvidenceItem evidence) async {
+    if (_evidenceBusy) return;
+    final businessId = ref.read(activeOwnerBusinessIdProvider);
+    final l10n = AppLocalizations.of(context);
+    if (businessId == null) return;
+    final api = ref.read(ownerApiProvider);
+    Uint8List bytes;
+    try {
+      bytes = await api.paymentEvidenceImage(businessId, item.id, evidence.id);
+    } on ApiException catch (error) {
+      if (mounted) {
+        final message = error.isNetworkError ? l10n.commonOffline : error.message;
+        setState(() => _evidenceError = message);
+        ownerSnack(context, message, error: true);
+      }
+      return;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _evidenceError = l10n.ownerEvidenceImageFailed);
+        ownerSnack(context, l10n.ownerEvidenceImageFailed, error: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    final crop = await showDialog<Rect>(
+      context: context,
+      builder: (_) => EvidenceCropDialog(
+        imageBytes: bytes,
+        title: l10n.ownerEvidenceCropTitle,
+        hint: l10n.ownerEvidenceCropHint,
+        applyLabel: l10n.ownerEvidenceCropApply,
+      ),
+    );
+    if (crop == null || !mounted) return;
+    setState(() {
+      _evidenceBusy = true;
+      _evidenceError = null;
+      _evidenceProgress = l10n.ownerEvidenceProcessingStage;
+    });
+    try {
+      final result = await api.cropPaymentEvidence(
+        businessId,
+        item.id,
+        evidence.id,
+        left: crop.left,
+        top: crop.top,
+        width: crop.width,
+        height: crop.height,
+      );
+      _invalidateEvidence();
+      if (mounted) {
+        ownerSnack(
+          context,
+          _evidenceResultMessage(l10n, result, false),
+          error: _evidenceNeedsAttention(result),
         );
       }
     } on ApiException catch (error) {
@@ -416,6 +526,13 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final extracted = evidence.ocrExtractedData ?? const <String, dynamic>{};
+    String? textOf(String key) {
+      final value = extracted[key];
+      if (value == null) return null;
+      final text = '$value'.trim();
+      return text.isEmpty ? null : text;
+    }
+
     final comparison = evidence.comparisonResults;
     return showDialog<void>(
       context: context,
@@ -448,9 +565,9 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   Text(l10n.ownerEvidenceMismatchReasons,
                       style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
-                  ...evidence.mismatchReasons.map(
-                    (reason) => Text(
-                      '• ${evidenceReasonLabel(l10n, reason)}',
+                  ...uniqueEvidenceReasonLabels(l10n, evidence.mismatchReasons).map(
+                    (label) => Text(
+                      '• $label',
                       style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
                     ),
                   ),
@@ -460,29 +577,19 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   Text(l10n.ownerEvidenceMissingFields,
                       style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
-                  ...evidence.missingFields.map(
-                    (reason) => Text(
-                      '• ${evidenceReasonLabel(l10n, reason)}',
+                  ...uniqueEvidenceReasonLabels(l10n, evidence.missingFields).map(
+                    (label) => Text(
+                      '• $label',
                       style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.warning),
                     ),
                   ),
                 ],
                 if (extracted.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  Text(l10n.ownerEvidenceExtracted,
-                      style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  ...extracted.entries
-                      .where((entry) => entry.value != null && '${entry.value}'.isNotEmpty)
-                      .map(
-                        (entry) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Text(
-                            '${entry.key}: ${entry.value}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                      ),
+                  _EvidenceExtractedSummary(
+                    evidence: evidence,
+                    textOf: (_, key) => textOf(key),
+                  ),
                 ],
                 if (comparison.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -492,6 +599,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   ...comparison.map((row) {
                     final matched = row['matched'];
                     final reason = row['reason'] as String?;
+                    final field = row['field'] as String?;
                     final label = matched == true
                         ? l10n.ownerEvidenceMatched
                         : matched == false
@@ -500,7 +608,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        '${row['field']}: $label',
+                        '${evidenceComparisonFieldLabel(l10n, field)}: $label',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: matched == true
                               ? AppPalette.success
@@ -579,15 +687,12 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
       confirmPriorRewardedPayment = confirmation.priorConfirmed;
     }
 
-    final autoProcess =
-        ref.read(ownerPaymentControllerProvider).value?.settings.autoProcessTrusted ?? false;
     await _run(() async {
       await ref.read(ownerApiProvider).verifyPayment(
             businessId,
             item.id,
             approved: decision,
             note: noteText,
-            autoProcess: autoProcess,
             confirmedReference: confirmedReference,
             confirmedAmountEtb: confirmedAmountEtb,
             confirmPriorRewardedPayment: confirmPriorRewardedPayment,
@@ -832,7 +937,6 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
               businessId,
               item.id,
               approved: true,
-              autoProcess: false,
             );
       }
       final updated = await ref.read(ownerApiProvider).processPayment(
@@ -894,16 +998,43 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     if (businessId == null) return;
     final customer = await _pickCustomer(businessId);
     if (customer == null || !mounted) return;
-    final autoProcess =
-        ref.read(ownerPaymentControllerProvider).value?.settings.autoProcessTrusted ?? false;
     await _run(() async {
       await ref.read(ownerApiProvider).matchPaymentCustomer(
             businessId,
             item.id,
             customerId: customer.id,
-            autoProcess: autoProcess,
           );
       if (mounted) ownerSnack(context, l10n.ownerPaymentUpdated);
+    });
+  }
+
+  Future<void> _selectFsOrder(PaymentItem item) async {
+    final businessId = ref.read(activeOwnerBusinessIdProvider);
+    final l10n = AppLocalizations.of(context);
+    if (businessId == null) return;
+    final selected = await showModalBottomSheet<PaymentFsOrder>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _FsOrderPickerSheet(
+        businessId: businessId,
+        api: ref.read(ownerApiProvider),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await _run(() async {
+      final updated = await ref.read(ownerApiProvider).selectPaymentFsOrder(
+            businessId,
+            item.id,
+            fsOrderId: selected.id,
+          );
+      if (mounted) {
+        ownerSnack(
+          context,
+          updated.isRewarded
+              ? '${l10n.ownerPaymentRewardSuccess} (+${updated.coinsAwarded})'
+              : l10n.ownerFsNoSelected,
+        );
+      }
     });
   }
 
@@ -977,8 +1108,6 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
       ownerSnack(context, l10n.ownerNotAvailable, error: true);
       return;
     }
-    final autoProcess =
-        ref.read(ownerPaymentControllerProvider).value?.settings.autoProcessTrusted ?? false;
     await _run(() async {
       final customer = await ref.read(ownerApiProvider).addCustomer(businessId, {
         'phone': phoneValue,
@@ -990,7 +1119,6 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
             businessId,
             item.id,
             customerId: customer.id,
-            autoProcess: autoProcess,
           );
       if (mounted) ownerSnack(context, l10n.ownerPaymentUpdated);
     });
@@ -1177,11 +1305,13 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       !duplicate &&
                       item.isVerified &&
                       item.isMatched &&
+                      item.hasFsOrder &&
                       !item.isRewarded &&
                       !item.isNoReward &&
-                      !item.isRewardFailed &&
                       !item.isReversed &&
-                      !item.isIgnored;
+                      !item.isIgnored &&
+                      (item.isRewardFailed ||
+                          item.failureReason == 'SIMILAR_SCAN_PAYMENT_FOUND');
                   final canReviewManual = !outgoing &&
                       !duplicate &&
                       !item.isRewarded &&
@@ -1453,6 +1583,17 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                 const SizedBox(height: 14),
                 OwnerReceiptLinkCard(receiptUrl: item.receiptUrl!),
               ],
+              const SizedBox(height: 14),
+              _FsOrderSection(
+                item: item,
+                busy: _busy,
+                canSelect: !_isOutgoingItem(item) &&
+                    !_isDuplicateItem(item) &&
+                    !item.isRewarded &&
+                    !item.isIgnored &&
+                    !item.isReversed,
+                onSelect: () => _selectFsOrder(item),
+              ),
               ...[
                 const SizedBox(height: 14),
                 _PaymentEvidenceSection(
@@ -1464,6 +1605,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   onPickGallery: () => _pickEvidence(item, ImageSource.gallery),
                   onPickCamera: () => _pickEvidence(item, ImageSource.camera),
                   onRetry: (evidence) => _retryEvidenceOcr(item, evidence),
+                  onCrop: (evidence) => _cropEvidence(item, evidence),
                   onViewImage: (evidence) => _viewEvidenceImage(item, evidence),
                   onReview: _reviewEvidence,
                 ),
@@ -1623,7 +1765,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                     _HistoryLine(
                       time: item.createdAt,
                       text:
-                          '${l10n.ownerPaymentDetails} · ${paymentStatusLabel(l10n, item.status)}',
+                          '${l10n.ownerPaymentDetails} · ${paymentWorkflowStatusLabel(l10n, item)}',
                     ),
                     if (item.autoMatchedByName)
                       _HistoryLine(
@@ -1693,19 +1835,15 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   ],
                   if (!item.isRewarded &&
                       !item.isNoReward &&
+                      item.isRewardFailed &&
+                      item.hasFsOrder &&
                       item.isVerified &&
-                      item.isMatched &&
-                      !(item.failureReason == 'SIMILAR_SCAN_PAYMENT_FOUND' &&
-                          item.similarPayments.isNotEmpty)) ...[
+                      item.isMatched) ...[
                     const SizedBox(height: 10),
                     FilledButton.icon(
                       onPressed: _busy ? null : () => _process(item),
-                      icon: const Icon(Icons.auto_awesome_rounded),
-                      label: Text(
-                        item.isRewardFailed
-                            ? l10n.ownerRetryProcessing
-                            : l10n.ownerProcessReward,
-                      ),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(l10n.ownerRetryProcessing),
                     ),
                   ],
                   if (item.isRewarded) ...[
@@ -1765,6 +1903,236 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
   }
 }
 
+class _FsOrderSection extends StatelessWidget {
+  const _FsOrderSection({
+    required this.item,
+    required this.busy,
+    required this.canSelect,
+    required this.onSelect,
+  });
+
+  final PaymentItem item;
+  final bool busy;
+  final bool canSelect;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final hasOrder = item.hasFsOrder;
+    final guest = {
+      if (item.fsOrderGuestName != null && item.fsOrderGuestName!.trim().isNotEmpty)
+        item.fsOrderGuestName!,
+      if (item.matchedCustomerName != null) item.matchedCustomerName!,
+    }.join(' / ');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OwnerSectionTitle(l10n.ownerFsNoSectionTitle),
+        OwnerCard(
+          color: AppPalette.info.withValues(alpha: 0.04),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.confirmation_number_outlined,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.ownerFsNoLabel,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  if (hasOrder)
+                    OwnerBadge(
+                      item.fsOrderStatus ?? 'OPEN',
+                      color: AppPalette.info,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (hasOrder) ...[
+                _Row(label: l10n.ownerFsNoLabel, value: item.fsNo!),
+                if (guest.trim().isNotEmpty)
+                  _Row(label: l10n.ownerFsNoGuest, value: guest),
+                if (item.fsOrderOrderInfo != null && item.fsOrderOrderInfo!.trim().isNotEmpty)
+                  _Row(label: l10n.ownerFsNoInfo, value: item.fsOrderOrderInfo!),
+                if (item.fsOrderStatus != null)
+                  _Row(label: l10n.ownerFsNoStatus, value: item.fsOrderStatus!),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.ownerFsNoSelected,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppPalette.success,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ] else ...[
+                Text(
+                  l10n.ownerFsNoRequiredHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppPalette.warning,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l10n.ownerFsNoEmptyHint,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+                  ),
+                ),
+                if (canSelect) ...[
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: busy ? null : onSelect,
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: Text(l10n.ownerFsNoSelect),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FsOrderPickerSheet extends StatefulWidget {
+  const _FsOrderPickerSheet({required this.businessId, required this.api});
+
+  final String businessId;
+  final OwnerApi api;
+
+  @override
+  State<_FsOrderPickerSheet> createState() => _FsOrderPickerSheetState();
+}
+
+class _FsOrderPickerSheetState extends State<_FsOrderPickerSheet> {
+  final TextEditingController _search = TextEditingController();
+  late Future<List<PaymentFsOrder>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<List<PaymentFsOrder>> _load() =>
+      widget.api.fsOrders(widget.businessId, search: _search.text, active: true, limit: 50);
+
+  void _reload() => setState(() => _future = _load());
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.78,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l10n.ownerFsNoSelect,
+                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  hintText: l10n.ownerFsNoSearchHint,
+                  prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                ),
+                onChanged: (_) => _reload(),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: FutureBuilder<List<PaymentFsOrder>>(
+                  future: _future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return ErrorView(
+                        message: messageForError(context, snapshot.error!),
+                        onRetry: _reload,
+                      );
+                    }
+                    final orders = snapshot.data ?? const <PaymentFsOrder>[];
+                    if (orders.isEmpty) {
+                      return OwnerEmptyState(
+                        icon: Icons.confirmation_number_outlined,
+                        title: l10n.ownerFsNoNotFound,
+                        body: l10n.ownerFsNoEmptyHint,
+                      );
+                    }
+                    return ListView.separated(
+                      itemCount: orders.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (_, index) {
+                        final order = orders[index];
+                        final linked = order.linkedPaymentId != null;
+                        final unavailable = !order.eligible || linked;
+                        final subtitle = [
+                          if ((order.guestName ?? order.customerName ?? '').trim().isNotEmpty)
+                            order.guestName ?? order.customerName!,
+                          if ((order.customerPhone ?? '').trim().isNotEmpty) order.customerPhone!,
+                          if ((order.orderInfo ?? '').trim().isNotEmpty) order.orderInfo!,
+                          '${order.orderStatus} · ${order.active ? l10n.ownerFsNoActive : l10n.ownerFsNoInactive}',
+                        ].join(' · ');
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          enabled: !unavailable,
+                          title: Text(
+                            order.fsNo,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          subtitle: Text(
+                            linked ? '${l10n.ownerFsNoAlreadyLinked} · $subtitle' : subtitle,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: unavailable
+                              ? Icon(
+                                  linked ? Icons.link_off_rounded : Icons.block_rounded,
+                                  size: 20,
+                                  color: AppPalette.warning,
+                                )
+                              : const Icon(Icons.chevron_right_rounded),
+                          onTap: unavailable
+                              ? null
+                              : () => Navigator.of(context).pop(order),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _EvidenceImagePreview extends ConsumerWidget {
   const _EvidenceImagePreview({required this.args, this.height = 180});
 
@@ -1807,6 +2175,7 @@ class _PaymentEvidenceSection extends ConsumerWidget {
     required this.onPickGallery,
     required this.onPickCamera,
     required this.onRetry,
+    required this.onCrop,
     required this.onViewImage,
     required this.onReview,
   });
@@ -1819,6 +2188,7 @@ class _PaymentEvidenceSection extends ConsumerWidget {
   final VoidCallback onPickGallery;
   final VoidCallback onPickCamera;
   final void Function(PaymentEvidenceItem evidence) onRetry;
+  final void Function(PaymentEvidenceItem evidence) onCrop;
   final void Function(PaymentEvidenceItem evidence) onViewImage;
   final void Function(PaymentEvidenceItem evidence) onReview;
 
@@ -1829,6 +2199,46 @@ class _PaymentEvidenceSection extends ConsumerWidget {
     return text.isEmpty ? null : text;
   }
 
+  PaymentEvidenceItem? _firstWhere(
+    List<PaymentEvidenceItem> items,
+    bool Function(PaymentEvidenceItem) test,
+  ) {
+    for (final item in items) {
+      if (test(item)) return item;
+    }
+    return null;
+  }
+
+  String _dualExplanation(
+    AppLocalizations l10n,
+    PaymentItem item,
+    PaymentEvidenceItem? customerEvidence,
+  ) {
+    final trusted = item.hasTrustedOwnerEvidence;
+    if (!trusted && customerEvidence == null) {
+      return l10n.ownerEvidenceNoCustomerEvidence;
+    }
+    final status = customerEvidence?.evidenceMatchStatus ??
+        (item.evidenceStatus == 'NOT_PROVIDED' ? null : item.evidenceStatus);
+    if (status == 'MISMATCHED') return l10n.ownerEvidenceDualMismatch;
+    if (trusted) {
+      if (customerEvidence == null) return l10n.ownerEvidenceOwnerOnly;
+      if (status == 'MATCHED') return l10n.ownerEvidenceDualMatched;
+      return l10n.ownerEvidenceDualMissingOwner;
+    }
+    final awaitingOwner = customerEvidence != null &&
+        status == 'MANUAL_REVIEW' &&
+        customerEvidence.mismatchReasons.isEmpty &&
+        customerEvidence.missingFields.contains('OWNER_RECEIVER_EVIDENCE');
+    if (awaitingOwner ||
+        status == 'PENDING' ||
+        status == 'PROCESSING' ||
+        status == 'MATCHED') {
+      return l10n.ownerEvidenceDualAwaitingOwner;
+    }
+    return l10n.ownerEvidenceDualMissingOwner;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
@@ -1837,15 +2247,43 @@ class _PaymentEvidenceSection extends ConsumerWidget {
       ownerPaymentEvidenceProvider((businessId: businessId, paymentId: item.id)),
     );
     final summary = evidenceAsync.value;
-    final latest = summary?.latest;
+    final items = summary?.items ?? const <PaymentEvidenceItem>[];
+    final customerEvidence = _firstWhere(items, (e) => e.isCustomerPayerEvidence) ??
+        _firstWhere(
+          items,
+          (e) => e.evidenceRole == null && !e.isOwnerReceiverEvidence,
+        );
+    final ownerScreenshotEvidence = _firstWhere(items, (e) => e.isOwnerReceiverEvidence);
+    final latest = customerEvidence ?? summary?.latest;
+    final trusted = item.hasTrustedOwnerEvidence;
     final sender = [
-      if (item.customerName != null) item.customerName!,
-      if (item.customerPhone != null) OwnerFormat.phone(item.customerPhone),
+      if (item.payerName != null)
+        item.payerName!
+      else if (item.customerName != null)
+        item.customerName!,
+      if (item.payerPhone != null)
+        item.payerPhone!
+      else if (item.customerPhone != null)
+        OwnerFormat.phone(item.customerPhone!),
     ].join('\n');
     final receiver = [
       if (item.receiverName != null) item.receiverName!,
       if (item.receiverAccountMasked != null) item.receiverAccountMasked!,
     ].join('\n');
+    final data = customerEvidence?.ocrExtractedData;
+    final customerName = _text(data, 'senderName') ??
+        item.payerName ??
+        item.customerName ??
+        item.matchedCustomerName;
+    final customerAmount = _text(data, 'amountEtb') ?? item.amountEtb;
+    final customerDirection = _text(data, 'direction') ??
+        (customerEvidence == null
+            ? null
+            : customerEvidence.isCustomerPayerEvidence
+                ? 'OUTGOING'
+                : null);
+    final customerRef = _text(data, 'transactionRef') ?? item.transactionRef;
+    final explanation = _dualExplanation(l10n, item, customerEvidence);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1857,44 +2295,64 @@ class _PaymentEvidenceSection extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.sms_outlined, size: 18, color: theme.colorScheme.primary),
+                  Icon(Icons.account_balance_outlined,
+                      size: 18, color: theme.colorScheme.primary),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      l10n.ownerEvidencePrimaryTitle,
+                      l10n.evidenceRoleOwnerReceiver,
                       style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                l10n.ownerEvidenceOwnerSms,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  OwnerBadge(
+                    trusted
+                        ? l10n.ownerEvidenceTrustedSmsVerified
+                        : l10n.ownerEvidenceAwaitingOwnerSms,
+                    color: trusted ? AppPalette.success : AppPalette.warning,
+                  ),
+                  if (ownerScreenshotEvidence != null)
+                    OwnerBadge(
+                      '${l10n.ownerEvidenceStatus}: ${evidenceStatusLabel(l10n, ownerScreenshotEvidence.evidenceMatchStatus)}',
+                      color: OwnerBadge.colorFor(ownerScreenshotEvidence.evidenceMatchStatus),
+                    ),
+                ],
               ),
               const SizedBox(height: 8),
               _Row(
-                label: l10n.ownerPaymentStatus,
-                value: paymentStatusLabel(l10n, item.status),
+                label: l10n.ownerEvidenceTrustedSmsStatus,
+                value: trusted
+                    ? l10n.ownerEvidenceTrustedSmsVerified
+                    : l10n.ownerEvidenceAwaitingOwnerSms,
               ),
               _Row(
-                label: l10n.ownerVerificationStatus,
-                value: item.verificationStatus,
+                label: l10n.ownerEvidenceDirection,
+                value: trusted
+                    ? evidenceDirectionLabel(l10n, 'RECEIVED')
+                    : evidenceDirectionLabel(l10n, 'UNKNOWN'),
               ),
-              _Row(
-                label: l10n.ownerTransactionRef,
-                value: item.transactionRef ?? l10n.scanNoReference,
-              ),
-              _Row(label: l10n.ownerPaymentAmount, value: OwnerFormat.etb(item.amountEtb)),
               _Row(
                 label: l10n.ownerEvidenceSender,
                 value: sender.isEmpty ? l10n.ownerUnknownCustomer : sender,
               ),
+              _Row(label: l10n.ownerEvidenceCustomerAmount, value: OwnerFormat.etb(item.amountEtb)),
               _Row(
-                label: l10n.ownerEvidenceReceiver,
+                label: l10n.ownerTransactionRef,
+                value: item.transactionRef ?? l10n.scanNoReference,
+              ),
+              _Row(
+                label: l10n.ownerEvidenceReceiverAccount,
                 value: receiver.isEmpty ? l10n.ownerEvidenceNotProvided : receiver,
+              ),
+              _Row(
+                label: l10n.ownerPaymentStatus,
+                value: paymentWorkflowStatusLabel(l10n, item),
               ),
             ],
           ),
@@ -1907,12 +2365,12 @@ class _PaymentEvidenceSection extends ConsumerWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.photo_camera_front_outlined,
+                  Icon(Icons.person_pin_circle_outlined,
                       size: 18, color: theme.colorScheme.primary),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      l10n.ownerEvidenceCustomerTitle,
+                      l10n.evidenceRoleCustomerPayer,
                       style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -1924,12 +2382,14 @@ class _PaymentEvidenceSection extends ConsumerWidget {
                 runSpacing: 6,
                 children: [
                   OwnerBadge(
-                    '${l10n.ownerEvidenceStatus}: ${evidenceStatusLabel(l10n, summary?.evidenceStatus ?? item.evidenceStatus)}',
-                    color: OwnerBadge.colorFor(summary?.evidenceStatus ?? item.evidenceStatus),
+                    '${l10n.ownerEvidenceStatus}: ${evidenceStatusLabel(l10n, customerEvidence?.evidenceMatchStatus ?? item.evidenceStatus)}',
+                    color: OwnerBadge.colorFor(
+                      customerEvidence?.evidenceMatchStatus ?? item.evidenceStatus,
+                    ),
                   ),
-                  if (latest != null && latest.ocrConfidence != null)
+                  if (customerEvidence?.ocrConfidence != null)
                     OwnerBadge(
-                      'OCR ${(latest.ocrConfidence! * 100).round()}%',
+                      'OCR ${(customerEvidence!.ocrConfidence! * 100).round()}%',
                       color: AppPalette.info,
                     ),
                 ],
@@ -1942,7 +2402,53 @@ class _PaymentEvidenceSection extends ConsumerWidget {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
+              Text(
+                explanation,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: customerEvidence?.evidenceMatchStatus == 'MATCHED'
+                      ? AppPalette.success
+                      : customerEvidence?.evidenceMatchStatus == 'MISMATCHED'
+                          ? AppPalette.danger
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.75),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (customerEvidence != null) ...[
+                _Row(
+                  label: l10n.ownerEvidenceCustomerName,
+                  value: customerName ?? l10n.ownerUnknownCustomer,
+                ),
+                _Row(
+                  label: l10n.ownerEvidenceCustomerAmount,
+                  value: OwnerFormat.etb(customerAmount),
+                ),
+                _Row(
+                  label: l10n.ownerEvidenceCustomerDirection,
+                  value: customerDirection == null
+                      ? l10n.evidenceDirectionUnknown
+                      : evidenceDirectionLabel(l10n, customerDirection),
+                ),
+                _Row(
+                  label: l10n.ownerEvidenceCustomerReference,
+                  value: customerRef ?? l10n.scanNoReference,
+                ),
+                _Row(
+                  label: l10n.ownerEvidenceCustomerProvider,
+                  value: item.providerName,
+                ),
+                if (customerEvidence.ocrConfidence != null)
+                  _Row(
+                    label: l10n.ownerEvidenceCustomerOcrConfidence,
+                    value: '${(customerEvidence.ocrConfidence! * 100).round()}%',
+                  ),
+                _Row(
+                  label: l10n.ownerEvidenceCustomerEvidenceStatus,
+                  value: evidenceStatusLabel(l10n, customerEvidence.evidenceMatchStatus),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (busy) ...[
                 const LinearProgressIndicator(),
                 const SizedBox(height: 6),
@@ -1971,9 +2477,11 @@ class _PaymentEvidenceSection extends ConsumerWidget {
                   l10n.ownerEvidenceImageFailed,
                   style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
                 )
-              else if (latest == null)
+              else if (customerEvidence == null)
                 Text(
-                  l10n.ownerEvidenceNoEvidence,
+                  trusted
+                      ? l10n.ownerEvidenceNoCustomerEvidence
+                      : l10n.ownerEvidenceNoCustomerEvidence,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                   ),
@@ -1981,36 +2489,36 @@ class _PaymentEvidenceSection extends ConsumerWidget {
               else ...[
                 InkWell(
                   borderRadius: BorderRadius.circular(AppRadius.md),
-                  onTap: busy ? null : () => onViewImage(latest),
+                  onTap: busy ? null : () => onViewImage(customerEvidence),
                   child: _EvidenceImagePreview(
                     args: (
                       businessId: businessId,
                       paymentId: item.id,
-                      evidenceId: latest.id,
+                      evidenceId: customerEvidence.id,
                     ),
                   ),
                 ),
                 const SizedBox(height: 10),
-                _EvidenceExtractedSummary(evidence: latest, textOf: _text),
-                if (latest.mismatchReasons.isNotEmpty) ...[
+                _EvidenceExtractedSummary(evidence: customerEvidence, textOf: _text),
+                if (customerEvidence.mismatchReasons.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  ...latest.mismatchReasons.map(
-                    (reason) => Padding(
+                  ...uniqueEvidenceReasonLabels(l10n, customerEvidence.mismatchReasons).map(
+                    (label) => Padding(
                       padding: const EdgeInsets.only(bottom: 3),
                       child: Text(
-                        '• ${evidenceReasonLabel(l10n, reason)}',
+                        '• $label',
                         style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.danger),
                       ),
                     ),
                   ),
                 ],
-                if (latest.missingFields.isNotEmpty) ...[
+                if (customerEvidence.missingFields.isNotEmpty) ...[
                   const SizedBox(height: 4),
-                  ...latest.missingFields.map(
-                    (reason) => Padding(
+                  ...uniqueEvidenceReasonLabels(l10n, customerEvidence.missingFields).map(
+                    (label) => Padding(
                       padding: const EdgeInsets.only(bottom: 3),
                       child: Text(
-                        '• ${evidenceReasonLabel(l10n, reason)}',
+                        '• $label',
                         style: theme.textTheme.bodySmall?.copyWith(color: AppPalette.warning),
                       ),
                     ),
@@ -2038,6 +2546,12 @@ class _PaymentEvidenceSection extends ConsumerWidget {
                       icon: const Icon(Icons.image_outlined, size: 18),
                       label: Text(l10n.ownerEvidenceViewUploaded),
                     ),
+                  if (latest != null)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => onCrop(latest),
+                      icon: const Icon(Icons.crop_rounded, size: 18),
+                      label: Text(l10n.ownerEvidenceCrop),
+                    ),
                   if (latest != null && latest.canRetryOcr)
                     OutlinedButton.icon(
                       onPressed: busy ? null : () => onRetry(latest),
@@ -2055,7 +2569,7 @@ class _PaymentEvidenceSection extends ConsumerWidget {
               if (latest != null) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '${OwnerFormat.dateTime(latest.createdAt)} · ${evidenceStatusLabel(l10n, latest.evidenceMatchStatus)}',
+                  '${OwnerFormat.dateTime(latest.createdAt)} Â· ${evidenceStatusLabel(l10n, latest.evidenceMatchStatus)}',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                   ),
@@ -2079,6 +2593,8 @@ class _EvidenceExtractedSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final data = evidence.ocrExtractedData;
+    final directionValue = textOf(data, 'direction');
+    final statusValue = textOf(data, 'transactionStatus');
     final rows = <(String, String?)>[
       (l10n.ownerTransactionRef, textOf(data, 'transactionRef')),
       (l10n.ownerPaymentAmount, textOf(data, 'amountEtb')),
@@ -2087,19 +2603,51 @@ class _EvidenceExtractedSummary extends StatelessWidget {
       (l10n.ownerEvidenceReceiver, textOf(data, 'receiverName')),
       (l10n.ownerEvidenceReceiverAccount, textOf(data, 'receiverAccount')),
       (l10n.ownerTransactionDate, textOf(data, 'transactionDate') ?? textOf(data, 'transactionAt')),
-      (l10n.ownerEvidenceDirection, textOf(data, 'direction')),
-      (l10n.ownerEvidenceTransactionStatus, textOf(data, 'transactionStatus')),
+      (
+        l10n.ownerEvidenceDirection,
+        directionValue == null ? null : evidenceDirectionLabel(l10n, directionValue),
+      ),
+      (
+        l10n.ownerEvidenceTransactionStatus,
+        statusValue == null ? null : evidenceTransactionStatusLabel(l10n, statusValue),
+      ),
     ].where((row) => row.$2 != null).toList(growable: false);
-    if (rows.isEmpty) return const SizedBox.shrink();
+    final ocrText = evidence.ocrText?.trim();
+    if (rows.isEmpty && (ocrText == null || ocrText.isEmpty)) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          l10n.ownerEvidenceExtracted,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 4),
-        ...rows.map((row) => _Row(label: row.$1, value: row.$2!)),
+        if (rows.isNotEmpty) ...[
+          Text(
+            l10n.ownerEvidenceExtracted,
+            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          ...rows.map((row) => _Row(label: row.$1, value: row.$2!)),
+        ],
+        if (ocrText != null && ocrText.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            l10n.ownerEvidenceExtractedText,
+            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SelectableText(
+              ocrText,
+              style: theme.textTheme.bodySmall?.copyWith(height: 1.35),
+            ),
+          ),
+        ],
       ],
     );
   }

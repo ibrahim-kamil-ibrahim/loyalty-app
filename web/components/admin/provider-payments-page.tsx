@@ -18,7 +18,7 @@ import { useApi, usePaged } from '@/lib/hooks/use-api';
 import { formatDateTime, formatNumber } from '@/lib/utils';
 import { Badge, StatusBadge } from '@/components/admin/badge';
 import { DataTable, type Column } from '@/components/admin/data-table';
-import { DetailRow, Drawer, JsonBlock } from '@/components/admin/drawer';
+import { DetailRow, Drawer } from '@/components/admin/drawer';
 import { PageHeader } from '@/components/admin/page-header';
 import { PaginationBar } from '@/components/admin/pagination-bar';
 import { StatCard } from '@/components/admin/stat-card';
@@ -380,6 +380,14 @@ function EbirrPaymentDetailDrawer({
                   : ''}
               </DetailRow>
               <DetailRow label={t('matchStatus')}>{item.payment.matchStatus}</DetailRow>
+              <DetailRow label="FS No (Order ID)">{item.payment.fsNo ?? '—'}</DetailRow>
+              <DetailRow label="Workflow stage">{item.payment.workflowStage ?? '—'}</DetailRow>
+              <DetailRow label="Owner SMS trusted">
+                {item.payment.ownerEvidenceTrusted ? 'Yes' : 'No'}
+              </DetailRow>
+              <DetailRow label="Customer evidence matched">
+                {item.payment.customerEvidenceMatched ? 'Yes' : 'No'}
+              </DetailRow>
               <DetailRow label={t('date')}>{formatDateTime(item.payment.transactionAt)}</DetailRow>
               <DetailRow label={t('reason')}>
                 {item.payment.rewardReason ??
@@ -483,6 +491,25 @@ function EvidenceCard({
 }) {
   const t = useTranslations('admin.ebirrPayments');
   const extracted = evidence.ocrExtractedData ?? {};
+  const readText = (key: string): string | null => {
+    const value = extracted[key];
+    if (value == null) return null;
+    const text = String(value).trim();
+    return text.length > 0 ? text : null;
+  };
+  const extractedRows = [
+    ['Provider', readText('providerId')],
+    [t('reference'), readText('transactionRef')],
+    [t('amount'), readText('amountEtb')],
+    ['Sender name', readText('senderName')],
+    ['Sender phone', readText('senderPhone')],
+    [t('receiver'), readText('receiverName')],
+    ['Receiver account', readText('receiverAccount')],
+    ['Date', readText('transactionDate') ?? readText('transactionAt')],
+    ['Direction', readText('direction')],
+    ['Transaction status', readText('transactionStatus')],
+  ].filter((row): row is [string, string] => row[1] != null);
+  const ocrText = readText('ocrText');
   const canRunOcr =
     evidence.evidenceMatchStatus === 'PENDING' ||
     evidence.evidenceMatchStatus === 'OCR_FAILED' ||
@@ -490,7 +517,12 @@ function EvidenceCard({
   return (
     <div className="rounded-xl border border-brand/10 p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <StatusBadge status={evidence.evidenceMatchStatus} />
+        <div className="flex flex-wrap items-center gap-2">
+          {evidence.evidenceRole ? (
+            <Badge tone="info">{evidence.evidenceRole}</Badge>
+          ) : null}
+          <StatusBadge status={evidence.evidenceMatchStatus} />
+        </div>
         <span className="text-[11px] text-foreground/45">{formatDateTime(evidence.createdAt)}</span>
       </div>
       {canRunOcr && onRetry ? (
@@ -523,10 +555,25 @@ function EvidenceCard({
           ))}
         </div>
       ) : null}
-      <div className="mt-3">
-        <p className="mb-1 text-xs font-semibold">{t('ocrExtracted')}</p>
-        <JsonBlock value={extracted} />
-      </div>
+      {extractedRows.length > 0 || ocrText ? (
+        <div className="mt-3">
+          <p className="mb-1 text-xs font-semibold">{t('ocrExtracted')}</p>
+          {extractedRows.length > 0 ? (
+            <dl className="rounded-lg border border-brand/10 bg-brand-soft/20 p-2.5 text-xs">
+              {extractedRows.map(([label, value]) => (
+                <DetailRow key={label} label={label}>
+                  <span className="break-words">{value}</span>
+                </DetailRow>
+              ))}
+            </dl>
+          ) : null}
+          {ocrText ? (
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950/95 p-3 text-xs leading-relaxed text-emerald-100">
+              {ocrText}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
       {evidence.comparisonResults.length > 0 ? (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-[11px]">
@@ -541,7 +588,12 @@ function EvidenceCard({
             <tbody>
               {evidence.comparisonResults.map((field) => (
                 <tr key={field.field} className="border-t border-brand/5">
-                  <td className="py-1 pe-2 font-medium">{field.field}</td>
+                  <td className="py-1 pe-2 font-medium">
+                    {field.field
+                      .replace(/([a-z])([A-Z])/g, '$1 $2')
+                      .replaceAll('_', ' ')
+                      .replace(/^./, (char) => char.toUpperCase())}
+                  </td>
                   <td className="py-1 pe-2 break-all">{field.expected ?? 'ÔÇö'}</td>
                   <td className="py-1 pe-2 break-all">{field.actual ?? 'ÔÇö'}</td>
                   <td className="py-1">
@@ -565,22 +617,30 @@ function EvidenceCard({
 
 function EvidenceImage({ imageUrl, alt }: { imageUrl: string; alt: string }) {
   const t = useTranslations('admin.ebirrPayments');
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{
+    source: string;
+    url: string | null;
+    error: string | null;
+  }>({ source: '', url: null, error: null });
+  const current = loaded.source === imageUrl ? loaded : { source: imageUrl, url: null, error: null };
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    setUrl(null);
-    setError(null);
     getAdminEvidenceBlob(imageUrl)
       .then((blob) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
+        setLoaded({ source: imageUrl, url: objectUrl, error: null });
       })
       .catch((caught: unknown) => {
-        if (active) setError(caught instanceof Error ? caught.message : t('imageLoadFailed'));
+        if (active) {
+          setLoaded({
+            source: imageUrl,
+            url: null,
+            error: caught instanceof Error ? caught.message : t('imageLoadFailed'),
+          });
+        }
       });
     return () => {
       active = false;
@@ -588,8 +648,8 @@ function EvidenceImage({ imageUrl, alt }: { imageUrl: string; alt: string }) {
     };
   }, [imageUrl, t]);
 
-  if (error) return <Alert tone="error">{error}</Alert>;
-  if (!url) {
+  if (current.error) return <Alert tone="error">{current.error}</Alert>;
+  if (!current.url) {
     return (
       <div className="grid h-32 place-items-center rounded-lg bg-slate-50 text-xs text-foreground/50">
         {t('loading')}
@@ -597,5 +657,5 @@ function EvidenceImage({ imageUrl, alt }: { imageUrl: string; alt: string }) {
     );
   }
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={url} alt={alt} className="max-h-72 w-full rounded-lg object-contain" />;
+  return <img src={current.url} alt={alt} className="max-h-72 w-full rounded-lg object-contain" />;
 }

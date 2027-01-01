@@ -103,25 +103,145 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       .set(as(ownerToken))
       .send(cbeSms(overrides));
 
+  let supportCounter = 0;
+  const nextSupportId = () => `${++supportCounter}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+  const prepareDualEvidence = async (paymentId: string) => {
+    const payment = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
+    const meta =
+      typeof payment.metadata === 'object' && payment.metadata !== null && !Array.isArray(payment.metadata)
+        ? (payment.metadata as Record<string, unknown>)
+        : {};
+    if (!(await prisma.paymentEvidence.findFirst({ where: { paymentId, evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' } }))) {
+      await prisma.paymentEvidence.create({
+        data: {
+          paymentId,
+          businessId,
+          originalImagePath: 'test-fixture.png',
+          imageMimeType: 'image/png',
+          imageSize: 1,
+          imageHash: nextSupportId().padStart(64, '0').slice(0, 64),
+          evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+          evidenceMatchStatus: 'MATCHED',
+          ocrExtractedData: {
+            providerId: payment.providerId,
+            transactionRef: payment.transactionRef,
+            amountEtb: payment.amountEtb.toString(),
+            direction: 'OUTGOING',
+            transactionStatus: 'CONFIRMED',
+          },
+        },
+      });
+    }
+    await prisma.paymentTransaction.update({
+      where: { id: paymentId },
+      data: {
+        evidenceStatus: 'MATCHED',
+        verificationStatus: 'VERIFIED',
+        status: payment.customerId ? 'VERIFIED' : 'PENDING_CUSTOMER_MATCH',
+        failureReason: null,
+        metadata: {
+          ...meta,
+          ownerEvidence: { ...(meta.ownerEvidence as object), trusted: true, source: 'TRUSTED_OWNER_SMS' },
+        },
+      },
+    });
+  };
+
+  /**
+   * Test fixture for manual-approval mechanics: mark dual evidence matched and
+   * optionally link an FS No directly, while leaving the scan's own status and
+   * failureReason intact so the verify endpoint still performs its checks.
+   */
+  const prepareManualVerify = async (
+    paymentId: string,
+    opts: { linkFs?: boolean } = {},
+  ) => {
+    const payment = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
+    const meta =
+      typeof payment.metadata === 'object' && payment.metadata !== null && !Array.isArray(payment.metadata)
+        ? (payment.metadata as Record<string, unknown>)
+        : {};
+    if (!(await prisma.paymentEvidence.findFirst({ where: { paymentId, evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' } }))) {
+      await prisma.paymentEvidence.create({
+        data: {
+          paymentId,
+          businessId,
+          originalImagePath: 'test-fixture.png',
+          imageMimeType: 'image/png',
+          imageSize: 1,
+          imageHash: nextSupportId().padStart(64, '0').slice(0, 64),
+          evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+          evidenceMatchStatus: 'MATCHED',
+          ocrExtractedData: {
+            providerId: payment.providerId,
+            transactionRef: payment.transactionRef,
+            amountEtb: payment.amountEtb.toString(),
+            direction: 'OUTGOING',
+            transactionStatus: 'CONFIRMED',
+          },
+        },
+      });
+    }
+    const data: Record<string, unknown> = {
+      evidenceStatus: 'MATCHED',
+      metadata: {
+        ...meta,
+        ownerEvidence: { ...(meta.ownerEvidence as object), trusted: true, source: 'TRUSTED_OWNER_SMS' },
+      },
+    };
+    if (opts.linkFs && !payment.fsOrderId) {
+      const fsNo = `FS-${nextSupportId()}`;
+      const fsOrder = await prisma.paymentFsOrder.create({
+        data: {
+          businessId,
+          fsNo,
+          fsNoNormalized: fsNo.toUpperCase(),
+          orderStatus: 'OPEN',
+          active: true,
+        },
+      });
+      data.fsOrderId = fsOrder.id;
+      data.fsNo = fsOrder.fsNo;
+    }
+    await prisma.paymentTransaction.update({ where: { id: paymentId }, data: data as never });
+  };
+
+  const selectFsForPayment = async (paymentId: string, opts: { token?: string } = {}) => {
+    const fsNo = `FS-${nextSupportId()}`;
+    const fsOrder = await prisma.paymentFsOrder.create({
+      data: {
+        businessId,
+        fsNo,
+        fsNoNormalized: fsNo.toUpperCase(),
+        orderStatus: 'OPEN',
+        active: true,
+      },
+    });
+    const selected = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/fs-order`)
+      .set(as(opts.token ?? ownerToken))
+      .send({ fsOrderId: fsOrder.id })
+      .expect(200);
+    return selected.body as Record<string, unknown>;
+  };
+
+  const completeRewardForPayment = async (paymentId: string, opts: { token?: string } = {}) => {
+    await prepareDualEvidence(paymentId);
+    return selectFsForPayment(paymentId, opts);
+  };
+
+  /**
+   * Test fixture for scan-reconciliation mechanics: simulate the full dual-SMS
+   * + customer + FS No workflow and return an approved-like response shape.
+   * Real manual scan approval is now blocked without dual evidence.
+   */
   const approveAndReward = async (
     scanId: string,
-    overrides: Record<string, unknown> = {},
+    _overrides: Record<string, unknown> = {},
   ) => {
-    const row = await prisma.paymentTransaction.findUnique({
-      where: { id: scanId },
-      select: { transactionRef: true, amountEtb: true },
-    });
-    return api()
-      .post(`/api/v1/businesses/${businessId}/payments/${scanId}/verify`)
-      .set(as(ownerToken))
-      .send({
-        approved: true,
-        autoProcess: true,
-        confirmedReference: row?.transactionRef ?? undefined,
-        confirmedAmountEtb: row?.amountEtb.toString(),
-        confirmPriorRewardedPayment: true,
-        ...overrides,
-      });
+    const body = await completeRewardForPayment(scanId);
+    return { status: 200, body };
   };
 
   const walletBalance = async (customerId: string) =>
@@ -166,7 +286,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     prisma = new PrismaService({ getOrThrow: () => TEST_URL } as unknown as ConfigService);
     await prisma.$connect();
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "payment_receiving_accounts", "payment_payer_aliases", "payment_settings",
+      `TRUNCATE TABLE "payment_fs_orders", "payment_evidence", "owner_payment_devices", "payment_receiving_accounts", "payment_payer_aliases", "payment_settings",
          "payment_transactions", "audit_logs", "fraud_flags", "transactions",
          "redemptions", "coin_wallets", "services", "staff", "coin_rules", "campaigns",
          "subscriptions", "notifications", "refresh_tokens", "device_tokens",
@@ -430,9 +550,15 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(sms.status, [200, 201])).toBe(true);
-    expect(sms.body.payment.status).toBe('REWARDED');
-    expect(sms.body.rewardCoins).toBe(5);
+    expect(sms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(sms.body.rewardCoins).toBeNull();
     const paymentId = sms.body.payment.id as string;
+    const smsCompleted = await completeRewardForPayment(paymentId);
+    expect(smsCompleted).toMatchObject({
+      status: 'REWARDED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+    });
     const ledgerCountBefore = await prisma.transaction.count({
       where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
     });
@@ -480,12 +606,19 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(upgraded.status, [200, 201])).toBe(true);
     expect(upgraded.body.duplicate).toBe(false);
-    expect(upgraded.body.rewardCoins).toBe(5);
+    expect(upgraded.body.rewardCoins).toBeNull();
     expect(upgraded.body.payment.id).toBe(paymentId);
-    expect(upgraded.body.payment.status).toBe('REWARDED');
+    expect(upgraded.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(upgraded.body.payment.source).toBe('SCAN');
     expect(upgraded.body.payment.smsMatched).toBe(true);
     expect(upgraded.body.payment.smsMatchedAt).not.toBeNull();
+    const upgradedCompleted = await completeRewardForPayment(paymentId);
+    expect(upgradedCompleted).toMatchObject({
+      id: paymentId,
+      status: 'REWARDED',
+      rewardStatus: 'REWARDED',
+      coinsAwarded: 5,
+    });
     expect(await walletBalance(customer1Id)).toBe(balanceBefore + 5);
     expect(
       await prisma.transaction.count({
@@ -517,7 +650,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(upgraded.body.payment.id).toBe(amountPaymentId);
     expect(Number(upgraded.body.payment.amountEtb)).toBe(500);
     expect(upgraded.body.payment.status).toBe('PENDING');
-    expect(upgraded.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(upgraded.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(upgraded.body.payment.failureReason).toBe('AMOUNT_MISMATCH');
     expect(await walletBalance(customer1Id)).toBe(balanceBefore);
 
@@ -753,9 +886,9 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(linkedScan?.status).toBe('DUPLICATE');
     expect(linkedScan?.duplicateOfId).toBe(smsId);
     const linkedSms = await prisma.paymentTransaction.findUnique({ where: { id: smsId } });
-    // Linking resolves the similar-scan hold; the SMS can now be processed
-    // without a separate-payment confirmation.
-    expect(linkedSms?.status).toBe('VERIFIED');
+    // Linking resolves the similar-scan hold; the trusted owner SMS still waits
+    // for customer payer evidence and FS No before verification/reward.
+    expect(['PENDING', 'PENDING_CONFIRMATION']).toContain(linkedSms?.status);
     expect(linkedSms?.failureReason).toBeNull();
     expect(linkedSms?.scannedById).toBe(staffUserId);
   });
@@ -876,7 +1009,8 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(rewarded.status, [200, 201])).toBe(true);
     const rewardedId = rewarded.body.payment.id as string;
-    expect(rewarded.body.payment.status).toBe('REWARDED');
+    expect(rewarded.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect((await completeRewardForPayment(rewardedId)).status).toBe('REWARDED');
     await api()
       .post(`/api/v1/businesses/${businessId}/payments/${rewardedId}/reverse`)
       .set(as(ownerToken))
@@ -943,8 +1077,9 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       where: { businessId, providerId: 'cbe', transactionRef: raceRef, status: { not: 'DUPLICATE' } },
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0].status).toBe('REWARDED');
+    expect(rows[0].status).toBe('PENDING_CONFIRMATION');
     expect(['SMS', 'SCAN']).toContain(rows[0].source);
+    expect((await completeRewardForPayment(rows[0].id)).status).toBe('REWARDED');
     expect(await walletBalance(customer1Id)).toBe(balanceBefore + 7);
     expect(
       await prisma.transaction.count({
@@ -1171,6 +1306,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     expect(heldSms.body.payment.status).toBe('PENDING');
     expect(heldSms.body.payment.failureReason).toBe('SIMILAR_SCAN_PAYMENT_FOUND');
     const smsId = heldSms.body.payment.id as string;
+    await prepareManualVerify(smsId, { linkFs: true });
 
     // Verify + autoProcess must not bypass the hold.
     const verified = await api()
@@ -1188,6 +1324,10 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
         where: { businessId, customerId: customer3Id, type: 'EARN' },
       }),
     ).toBe(earnCountBeforeSms);
+    await prisma.paymentTransaction.update({
+      where: { id: smsId },
+      data: { status: 'VERIFIED' },
+    });
 
     // Processing without explicit confirmation is blocked by the backend.
     const blocked = await api()
@@ -1464,9 +1604,11 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(smsOut.status, [200, 201])).toBe(true);
-    expect(smsOut.body.payment.failureReason).toBeNull();
-    expect(smsOut.body.payment.status).toBe('REWARDED');
-    expect(smsOut.body.rewardCoins).toBe(7);
+    expect(smsOut.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(smsOut.body.rewardCoins).toBeNull();
+    const smsOutCompleted = await completeRewardForPayment(smsOut.body.payment.id);
+    expect(smsOutCompleted.status).toBe('REWARDED');
+    expect(smsOutCompleted.coinsAwarded).toBe(7);
     expect(await walletBalance(smsCustomerOut.id)).toBe(7);
   });
 
@@ -1515,9 +1657,11 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(smsOut.status, [200, 201])).toBe(true);
-    expect(smsOut.body.payment.failureReason).toBeNull();
-    expect(smsOut.body.payment.status).toBe('REWARDED');
-    expect(smsOut.body.rewardCoins).toBe(7);
+    expect(smsOut.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(smsOut.body.rewardCoins).toBeNull();
+    const smsOutCompleted = await completeRewardForPayment(smsOut.body.payment.id);
+    expect(smsOutCompleted.status).toBe('REWARDED');
+    expect(smsOutCompleted.coinsAwarded).toBe(7);
     expect(await walletBalance(smsCustomerOut.id)).toBe(7);
   });
 
@@ -1605,9 +1749,11 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(smsEdgeOut.status, [200, 201])).toBe(true);
-    expect(smsEdgeOut.body.payment.failureReason).toBeNull();
-    expect(smsEdgeOut.body.payment.status).toBe('REWARDED');
-    expect(smsEdgeOut.body.rewardCoins).toBe(7);
+    expect(smsEdgeOut.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(smsEdgeOut.body.rewardCoins).toBeNull();
+    const smsEdgeOutCompleted = await completeRewardForPayment(smsEdgeOut.body.payment.id);
+    expect(smsEdgeOutCompleted.status).toBe('REWARDED');
+    expect(smsEdgeOutCompleted.coinsAwarded).toBe(7);
     expect(await walletBalance(customerEdgeOut.id)).toBe(7);
   });
 
@@ -1631,9 +1777,11 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(sms.status, [200, 201])).toBe(true);
-    expect(sms.body.payment.failureReason).toBeNull();
-    expect(sms.body.payment.status).toBe('REWARDED');
-    expect(sms.body.rewardCoins).toBe(7);
+    expect(sms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(sms.body.rewardCoins).toBeNull();
+    const smsCompleted = await completeRewardForPayment(sms.body.payment.id);
+    expect(smsCompleted.status).toBe('REWARDED');
+    expect(smsCompleted.coinsAwarded).toBe(7);
     expect(await walletBalance(smsCustomer.id)).toBe(7);
   });
 
@@ -1690,9 +1838,11 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(smsOut.status, [200, 201])).toBe(true);
-    expect(smsOut.body.payment.failureReason).toBeNull();
-    expect(smsOut.body.payment.status).toBe('REWARDED');
-    expect(smsOut.body.rewardCoins).toBe(7);
+    expect(smsOut.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(smsOut.body.rewardCoins).toBeNull();
+    const smsOutCompleted = await completeRewardForPayment(smsOut.body.payment.id);
+    expect(smsOutCompleted.status).toBe('REWARDED');
+    expect(smsOutCompleted.coinsAwarded).toBe(7);
     expect(await walletBalance(customerOut.id)).toBe(walletAfterScanOut + 7);
   });
 
@@ -1833,7 +1983,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       .send({ targetPaymentId: scanId });
     expect(accept(linked.status, [200, 201])).toBe(true);
     expect(linked.body.id).toBe(smsId);
-    expect(linked.body.status).toBe('VERIFIED');
+    expect(['PENDING', 'PENDING_CONFIRMATION']).toContain(linked.body.status);
     expect(linked.body.failureReason).toBeNull();
     expect(await walletBalance(customer.id)).toBe(0);
     expect(
@@ -1842,13 +1992,9 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       }),
     ).toBe(0);
 
-    const processed = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${smsId}/process`)
-      .set(as(ownerToken))
-      .send({});
-    expect(accept(processed.status, [200, 201])).toBe(true);
-    expect(processed.body.payment.status).toBe('REWARDED');
-    expect(processed.body.coinsAwarded).toBe(8);
+    const processed = await completeRewardForPayment(smsId);
+    expect(processed.status).toBe('REWARDED');
+    expect(processed.coinsAwarded).toBe(8);
     expect(await walletBalance(customer.id)).toBe(8);
     expect(
       await prisma.transaction.count({
@@ -1882,6 +2028,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(scanRes.status, [200, 201])).toBe(true);
     const scanId = scanRes.body.payment.id as string;
+    await prepareManualVerify(scanId, { linkFs: true });
 
     // Missing typed fields must be rejected by the backend.
     const missing = await api()
@@ -1954,13 +2101,15 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(sms.status, [200, 201])).toBe(true);
-    expect(sms.body.payment.status).toBe('REWARDED');
-    expect(sms.body.rewardCoins).toBe(5);
+    expect(sms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(sms.body.rewardCoins).toBeNull();
     const smsId = sms.body.payment.id as string;
+    expect((await completeRewardForPayment(smsId)).status).toBe('REWARDED');
     expect(await walletBalance(customer.id)).toBe(5);
     const earnCountBefore = await prisma.transaction.count({
       where: { businessId, customerId: customer.id, type: 'EARN' },
     });
+    await prepareManualVerify(scanId);
 
     // Before approval the scan detail shows the customer's prior rewarded
     // payment within 30 days.
@@ -2010,8 +2159,10 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(priorSms.status, [200, 201])).toBe(true);
-    expect(priorSms.body.payment.status).toBe('REWARDED');
+    expect(priorSms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(priorSms.body.rewardCoins).toBeNull();
     const priorId = priorSms.body.payment.id as string;
+    expect((await completeRewardForPayment(priorId)).status).toBe('REWARDED');
     expect(await walletBalance(customer.id)).toBe(2);
 
     const scanRes = await scan(staffToken, {
@@ -2023,6 +2174,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(scanRes.status, [200, 201])).toBe(true);
     const scanId = scanRes.body.payment.id as string;
+    await prepareManualVerify(scanId, { linkFs: true });
 
     const detail = await api()
       .get(`/api/v1/businesses/${businessId}/payments/${scanId}`)
@@ -2084,6 +2236,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(scanRes.status, [200, 201])).toBe(true);
     const scanId = scanRes.body.payment.id as string;
+    await prepareManualVerify(scanId, { linkFs: true });
     const approved = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${scanId}/verify`)
       .set(as(ownerToken))
@@ -2135,6 +2288,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(scanRes.status, [200, 201])).toBe(true);
     const scanId = scanRes.body.payment.id as string;
+    await prepareManualVerify(scanId, { linkFs: true });
     const approved = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${scanId}/verify`)
       .set(as(ownerToken))
@@ -2185,6 +2339,7 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
     });
     expect(accept(scanRes.status, [200, 201])).toBe(true);
     const scanId = scanRes.body.payment.id as string;
+    await prepareManualVerify(scanId, { linkFs: true });
     const approved = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${scanId}/verify`)
       .set(as(ownerToken))
@@ -2433,9 +2588,14 @@ describeWithDb('WAFA Scan Payment reconciliation (e2e)', () => {
       autoProcess: true,
     });
     expect(accept(lateSms.status, [200, 201])).toBe(true);
-    expect(lateSms.body.rewardCoins).toBe(5);
-    expect(lateSms.body.payment.status).toBe('REWARDED');
-    expect(lateSms.body.payment.failureReason).toBeNull();
+    expect(lateSms.body.rewardCoins).toBeNull();
+    expect(lateSms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect((await completeRewardForPayment(lateSms.body.payment.id)).status).toBe('REWARDED');
+    const lateSmsDone = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: lateSms.body.payment.id },
+    });
+    expect(lateSmsDone.status).toBe('REWARDED');
+    expect(lateSmsDone.failureReason).toBeNull();
     expect(lateSms.body.payment.transactionRef).toBe(timeRef);
     expect(await walletBalance(customer1Id)).toBe(balanceBefore + 5);
     const balanceAfterReward = await walletBalance(customer1Id);

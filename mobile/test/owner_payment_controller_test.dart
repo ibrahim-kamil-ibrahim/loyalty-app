@@ -131,7 +131,6 @@ class _FakeOwnerApi extends OwnerApi {
     double? parserConfidence,
     String? parserReason,
     String? currency,
-    bool autoProcess = false,
   }) async {
     calls.add({
       'businessId': businessId,
@@ -158,7 +157,6 @@ class _FakeOwnerApi extends OwnerApi {
       'parserConfidence': parserConfidence,
       'parserReason': parserReason,
       'currency': currency,
-      'autoProcess': autoProcess,
     });
     if (failuresRemaining > 0) {
       failuresRemaining -= 1;
@@ -175,18 +173,18 @@ class _FakeOwnerApi extends OwnerApi {
       amountEtb: amountEtb,
       transactionAt: transactionAt,
       receivedAt: DateTime.now().toUtc(),
-      status: autoProcess ? 'REWARDED' : 'VERIFIED',
+      status: 'VERIFIED',
       verificationStatus: 'VERIFIED',
       matchStatus: 'MATCHED',
-      rewardStatus: autoProcess ? 'REWARDED' : 'NOT_PROCESSED',
-      coinsAwarded: autoProcess ? 5 : 0,
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
       createdAt: DateTime.now().toUtc(),
       updatedAt: DateTime.now().toUtc(),
     );
     return PaymentIngestResult(
       payment: payment,
       duplicate: false,
-      rewardCoins: autoProcess ? 5 : null,
+      rewardCoins: null,
     );
   }
 }
@@ -322,74 +320,46 @@ void main() {
     });
   });
 
-  group('auto-process, durable queue, and retry', () {
-    test('auto-process defaults off for new and legacy settings', () async {
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final container = _container(
-        prefs: prefs,
-        sms: _FakeSmsService()..permission = 'granted',
-        api: _FakeOwnerApi(),
-      );
-      final initial = await container.read(ownerPaymentControllerProvider.future);
-      expect(initial.settings.autoProcessTrusted, isFalse);
-
-      SharedPreferences.setMockInitialValues({
-        PrefKeys.ownerPaymentSettings: jsonEncode({
-          'version': 1,
-          'monitoringEnabled': false,
-          'enabledProviderIds': ['telebirr'],
-        }),
-      });
-      final legacyPrefs = await SharedPreferences.getInstance();
-      final legacyContainer = _container(
-        prefs: legacyPrefs,
-        sms: _FakeSmsService()..permission = 'granted',
-        api: _FakeOwnerApi(),
-      );
-      final legacy = await legacyContainer.read(ownerPaymentControllerProvider.future);
-      expect(legacy.settings.autoProcessTrusted, isFalse);
-    });
-
-    Future<SharedPreferences> enabledPrefs({
-      bool autoProcess = true,
-      List<String> providers = const ['telebirr'],
-    }) async {
+  group('durable queue, retry, and automatic workflow', () {
+    test('legacy local auto-process setting is ignored and never sent', () async {
       SharedPreferences.setMockInitialValues({
         PrefKeys.ownerPaymentSettings: jsonEncode({
           'version': 2,
           'monitoringEnabled': true,
-          'autoProcessTrusted': autoProcess,
-          'enabledProviderIds': providers,
+          'autoProcessTrusted': true,
+          'enabledProviderIds': ['telebirr'],
         }),
       });
-      return SharedPreferences.getInstance();
-    }
-
-    test('Auto-process enabled sends autoProcess=true; disabled keeps manual and persists setting', () async {
-      final prefs = await enabledPrefs(autoProcess: false);
+      final prefs = await SharedPreferences.getInstance();
       final sms = _FakeSmsService()
         ..permission = 'granted'
         ..pending.add(_telebirrSms(ref: 'TB11111111'));
       final api = _FakeOwnerApi();
       final container = _container(prefs: prefs, sms: sms, api: api);
-      await container.read(ownerPaymentControllerProvider.future);
+      final state = await container.read(ownerPaymentControllerProvider.future);
+      expect(state.settings.enabledProviderIds, contains('telebirr'));
 
       await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
-      expect(api.calls.single['autoProcess'], isFalse);
-
+      expect(api.calls.single.containsKey('autoProcess'), isFalse);
+      final current = container.read(ownerPaymentControllerProvider).value!;
       await container
           .read(ownerPaymentControllerProvider.notifier)
-          .updateSettings(
-            container.read(ownerPaymentControllerProvider).value!.settings.copyWith(
-                  autoProcessTrusted: true,
-                ),
-          );
-      sms.pending.add(_telebirrSms(ref: 'TB22222222'));
-      await container.read(ownerPaymentControllerProvider.notifier).drainIncoming();
-      expect(api.calls.last['autoProcess'], isTrue);
-      expect(prefs.getString(PrefKeys.ownerPaymentSettings), contains('"autoProcessTrusted":true'));
+          .updateSettings(current.settings.copyWith(showNotificationPreview: true));
+      expect(prefs.getString(PrefKeys.ownerPaymentSettings), isNot(contains('"autoProcessTrusted"')));
     });
+
+    Future<SharedPreferences> enabledPrefs({
+      List<String> providers = const ['telebirr'],
+    }) async {
+      SharedPreferences.setMockInitialValues({
+        PrefKeys.ownerPaymentSettings: jsonEncode({
+          'version': 3,
+          'monitoringEnabled': true,
+          'enabledProviderIds': providers,
+        }),
+      });
+      return SharedPreferences.getInstance();
+    }
 
     test('Telebirr registers the owner device once and sends parser metadata for verification', () async {
       final prefs = await enabledPrefs(providers: ['telebirr']);
@@ -424,7 +394,7 @@ void main() {
       expect(call['parserTemplate'], 'telebirr-merchant-received-v1');
       expect(call['parserConfidence'] as double, greaterThanOrEqualTo(0.75));
       expect(call['currency'], 'ETB');
-      expect(call['autoProcess'], isTrue);
+      expect(call.containsKey('autoProcess'), isFalse);
 
       sms.pending.add(PaymentSms(
         sender: 'Telebirr',
@@ -489,7 +459,7 @@ void main() {
       expect(api.calls.single['transactionRef'], '803054471133');
       expect(api.calls.single['deviceId'], deviceId);
       expect(api.calls.single['customerPhone'], '+251980030903');
-      expect(api.calls.single['autoProcess'], isTrue);
+      expect(api.calls.single.containsKey('autoProcess'), isFalse);
 
       sms.pending.add(
         PaymentSms(
@@ -578,7 +548,7 @@ void main() {
 
       expect(api2.calls, hasLength(1));
       expect(api2.calls.first['transactionRef'], 'TBOFFLINE01');
-      expect(api2.calls.first['autoProcess'], isTrue);
+      expect(api2.calls.first.containsKey('autoProcess'), isFalse);
       expect(container2.read(ownerPaymentControllerProvider).value!.pendingUploadCount, 0);
       expect(prefs.getString(PrefKeys.ownerPendingPaymentUploads), '[]');
     });
@@ -606,7 +576,7 @@ void main() {
       expect((firstCall['smsFingerprint'] as String).length, 64);
       expect(firstCall['smsFingerprint'], firstCall['clientKey']);
       expect(firstCall['smsDistinctive'], isFalse);
-      expect(firstCall['autoProcess'], isTrue);
+      expect(firstCall.containsKey('autoProcess'), isFalse);
       expect(
         prefs.getString(PrefKeys.ownerPendingPaymentUploads),
         isNot(contains('You have received')),
@@ -618,7 +588,7 @@ void main() {
       await container2.read(ownerPaymentControllerProvider.notifier).drainIncoming();
       expect(api2.calls.single['clientKey'], firstCall['clientKey']);
       expect(api2.calls.single['smsFingerprint'], firstCall['smsFingerprint']);
-      expect(api2.calls.single['autoProcess'], isTrue);
+      expect(api2.calls.single.containsKey('autoProcess'), isFalse);
     });
 
     test('CBE reference-less SMS uploads only hash + distinctiveness, never raw body', () async {
@@ -647,7 +617,7 @@ void main() {
       expect(call['smsFingerprint'], hasLength(64));
       expect(RegExp(r'^[a-f0-9]{64}$').hasMatch(call['smsFingerprint'] as String), isTrue);
       expect(call['smsDistinctive'], isTrue);
-      expect(call['autoProcess'], isTrue);
+      expect(call.containsKey('autoProcess'), isFalse);
       final persisted = prefs.getString(PrefKeys.ownerPendingPaymentUploads)!;
       expect(persisted, contains('"smsFingerprint":"${call['smsFingerprint']}"'));
       expect(persisted, contains('"smsDistinctive":true'));
@@ -791,7 +761,6 @@ class _RejectingOwnerApi extends OwnerApi {
     double? parserConfidence,
     String? parserReason,
     String? currency,
-    bool autoProcess = false,
   }) async {
     throw ApiException(
       statusCode: 422,

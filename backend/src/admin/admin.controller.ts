@@ -16,7 +16,9 @@ import {
 } from '@nestjs/common';
 import { createReadStream } from 'node:fs';
 import type { Response } from 'express';
+import { FsOrdersService } from '../payments/fs-orders.service.js';
 import { PaymentEvidenceService } from '../payments/payment-evidence.service.js';
+import { UpdateFsOrderInput } from '../payments/dto/fs-order.dto.js';
 import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -24,7 +26,10 @@ import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from '../coin-engine/client.controller.js';
 import { AdminService } from './admin.service.js';
 import {
+  AdminCreateFsOrderInput,
   AdminCustomerQuery,
+  AdminFsOrderQuery,
+  AdminImportFsOrdersInput,
   AuditLogQuery,
   BroadcastNotificationInput,
   RegisterCustomerInput,
@@ -46,6 +51,7 @@ export class AdminController {
   constructor(
     private readonly admin: AdminService,
     private readonly paymentEvidence: PaymentEvidenceService,
+    private readonly fsOrders: FsOrdersService,
   ) {}
 
   @Get('stats')
@@ -250,6 +256,58 @@ export class AdminController {
   @ApiOkResponse({ description: 'Telebirr payment detail with optional SMS evidence and audit history.' })
   telebirrPaymentDetail(@Param('paymentId', ParseUUIDPipe) paymentId: string) {
     return this.admin.ebirrPaymentDetail(paymentId, 'telebirr');
+  }
+
+  @Get('fs-orders')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Search/filter FS No records across businesses.' })
+  adminFsOrders(@Query() query: AdminFsOrderQuery) {
+    return this.admin.listFsOrders(query);
+  }
+
+  @Post('fs-orders')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOkResponse({ description: 'Creates an FS No record for a business.' })
+  createAdminFsOrder(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: AdminCreateFsOrderInput,
+  ) {
+    return this.fsOrders.create(requireUser(request), input.businessId, input);
+  }
+
+  @Post('fs-orders/import')
+  @Roles(Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: 'Idempotent import/upsert of FS No records.' })
+  importAdminFsOrders(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: AdminImportFsOrdersInput,
+  ) {
+    return this.fsOrders.importOrders(requireUser(request), input.businessId, input);
+  }
+
+  @Get('fs-orders/:orderId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'FS No detail with linked payment and audit history.' })
+  async adminFsOrderDetail(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+  ) {
+    const row = await this.admin.fsOrderBusinessId(orderId);
+    return this.fsOrders.get(requireUser(request), row, orderId);
+  }
+
+  @Patch('fs-orders/:orderId')
+  @Roles(Role.SUPER_ADMIN)
+  @ApiOkResponse({ description: 'Updates/activates/deactivates an FS No record.' })
+  async updateAdminFsOrder(
+    @Req() request: AuthenticatedRequest,
+    @Param('orderId', ParseUUIDPipe) orderId: string,
+    @Body() input: UpdateFsOrderInput,
+  ) {
+    const businessId = await this.admin.fsOrderBusinessId(orderId);
+    return this.fsOrders.update(requireUser(request), businessId, orderId, input);
   }
 
   @Get('payment-evidence/:evidenceId/image')

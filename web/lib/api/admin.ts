@@ -384,6 +384,8 @@ export type EbirrPaymentRow = {
   customerName: string | null;
   customerPhone: string | null;
   workflowStage: string | null;
+  fsNo?: string | null;
+  fsOrderId?: string | null;
   autoVerified: boolean;
   autoRewarded: boolean;
   verificationReason: string | null;
@@ -408,6 +410,7 @@ export type EbirrEvidenceDetail = {
   id: string;
   paymentId: string;
   businessId: string;
+  evidenceRole?: 'CUSTOMER_PAYER_EVIDENCE' | 'OWNER_RECEIVER_EVIDENCE' | null;
   evidenceMatchStatus: EbirrEvidenceStatus;
   imageUrl: string;
   imageMimeType: string;
@@ -446,6 +449,11 @@ export type EbirrPaymentDetail = {
     evidenceStatus: EbirrEvidenceStatus;
     coinsAwarded: number;
     failureReason: string | null;
+    fsOrderId?: string | null;
+    fsNo?: string | null;
+    workflowStage?: string | null;
+    ownerEvidenceTrusted?: boolean | null;
+    customerEvidenceMatched?: boolean | null;
     ownerSms: {
       senderId: string;
       customerPhone: string | null;
@@ -571,5 +579,157 @@ export function listEbirrPayments(query: {
     );
     if (!response.ok) throw await errorFromResponse(response);
     return (await response.json()) as Page<EbirrPaymentRow>;
+  });
+}
+
+// --- FS No (hotel Order ID) registry ---------------------------------------
+
+export type AdminFsOrderRow = {
+  id: string;
+  businessId: string;
+  businessName: string;
+  fsNo: string;
+  customerId: string | null;
+  customerName: string | null;
+  customerPhone: string | null;
+  guestName: string | null;
+  orderInfo: string | null;
+  orderStatus: string;
+  active: boolean;
+  eligible: boolean;
+  externalSource: string;
+  externalReference: string | null;
+  linkedPayment: {
+    id: string;
+    status: string;
+    verificationStatus: string;
+    rewardStatus: string;
+    transactionRef: string | null;
+    amountEtb: string;
+    customerId: string | null;
+    customerName: string | null;
+    customerPhone: string | null;
+    coinsAwarded: number;
+    createdAt: string;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AdminFsOrderDetail = AdminFsOrderRow & {
+  audit: Array<{
+    id: string;
+    action: string;
+    entity: string;
+    entityId: string | null;
+    metadata: Record<string, unknown> | null;
+    createdAt: string;
+  }>;
+};
+
+export function listAdminFsOrders(query: {
+  businessId?: string;
+  search?: string;
+  active?: boolean;
+  status?: string;
+  limit?: number;
+} = {}): Promise<{ data: AdminFsOrderRow[] }> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const params = new URLSearchParams();
+    if (query.businessId) params.set('businessId', query.businessId);
+    if (query.search) params.set('search', query.search);
+    if (query.active !== undefined) params.set('active', String(query.active));
+    if (query.status) params.set('status', query.status);
+    if (query.limit) params.set('limit', String(query.limit));
+    const qs = params.toString();
+    const response = await fetch(`${API_URL}/api/v1/admin/fs-orders${qs ? `?${qs}` : ''}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as { data: AdminFsOrderRow[] };
+  });
+}
+
+export function getAdminFsOrderDetail(orderId: string): Promise<AdminFsOrderDetail> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/fs-orders/${orderId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as AdminFsOrderDetail;
+  });
+}
+
+export function createAdminFsOrder(input: {
+  businessId: string;
+  fsNo: string;
+  guestName?: string;
+  customerId?: string;
+  orderInfo?: string;
+  orderStatus?: string;
+  active?: boolean;
+  externalSource?: string;
+  externalReference?: string;
+}): Promise<AdminFsOrderRow> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/fs-orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as AdminFsOrderRow;
+  });
+}
+
+export function importAdminFsOrders(input: {
+  businessId: string;
+  orders: Array<{
+    fsNo: string;
+    guestName?: string;
+    orderInfo?: string;
+    orderStatus?: string;
+    active?: boolean;
+    externalSource?: string;
+    externalReference?: string;
+  }>;
+}): Promise<{ created: number; updated: number; total: number }> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/fs-orders/import`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as { created: number; updated: number; total: number };
+  });
+}
+
+export function updateAdminFsOrder(
+  orderId: string,
+  input: { active?: boolean; orderStatus?: string; guestName?: string; orderInfo?: string },
+): Promise<AdminFsOrderRow> {
+  return withReauth(async () => {
+    const token = getAccessToken();
+    const response = await fetch(`${API_URL}/api/v1/admin/fs-orders/${orderId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as AdminFsOrderRow;
   });
 }

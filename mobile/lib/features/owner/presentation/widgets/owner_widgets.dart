@@ -143,6 +143,7 @@ class OwnerBadge extends StatelessWidget {
           AppPalette.success,
         'PENDING' ||
         'PENDING_CUSTOMER_MATCH' ||
+        'PENDING_CONFIRMATION' ||
         'UNVERIFIED' ||
         'NO_REWARD' ||
         'MANUAL_REVIEW' ||

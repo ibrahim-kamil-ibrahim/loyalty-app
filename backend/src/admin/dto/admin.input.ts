@@ -1,20 +1,28 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   IsUUID,
   Length,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 import { normalizeEthiopianPhone } from '../../common/phone.js';
 import { PaginationQuery } from '../../common/dto/pagination.query.js';
 import { Role } from '../../generated/prisma/client.js';
+import {
+  CreateFsOrderInput,
+  ImportFsOrdersInput,
+} from '../../payments/dto/fs-order.dto.js';
 
 /** Blank form fields ("", null, undefined) mean "not provided" for optional inputs. */
 function isBlank(value: unknown): boolean {
@@ -159,6 +167,54 @@ export class AuditLogQuery extends PaginationQuery {
   @IsString()
   @MaxLength(60)
   entity?: string;
+}
+
+/** GET /admin/fs-orders */
+export class AdminFsOrderQuery {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Filter to one business.' })
+  @IsOptional()
+  @IsUUID()
+  businessId?: string;
+
+  @ApiPropertyOptional({ description: 'FS No, guest/customer name, phone or order info.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  search?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  active?: boolean;
+
+  @ApiPropertyOptional({ example: 'OPEN' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  status?: string;
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+/** POST /admin/fs-orders */
+export class AdminCreateFsOrderInput extends CreateFsOrderInput {
+  @ApiProperty({ format: 'uuid', description: 'Business that owns this FS No.' })
+  @IsUUID()
+  businessId!: string;
+}
+
+/** POST /admin/fs-orders/import */
+export class AdminImportFsOrdersInput extends ImportFsOrdersInput {
+  @ApiProperty({ format: 'uuid', description: 'Business that owns these FS No records.' })
+  @IsUUID()
+  businessId!: string;
 }
 
 /** POST /admin/notifications/broadcast */

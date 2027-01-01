@@ -269,6 +269,11 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     ownerToken = await tokenFor(OWNER_EMAIL);
     otherOwnerToken = await tokenFor(OTHER_OWNER_EMAIL);
     staffToken = await tokenFor(STAFF_EMAIL);
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/devices`)
+      .set(as(ownerToken))
+      .send({ providerId: 'telebirr', deviceId: 'receipt-device-telebirr-0001' })
+      .expect(201);
   }, 60_000);
 
   afterAll(async () => {
@@ -276,7 +281,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     await prisma?.$disconnect();
   });
 
-  it('verifies a valid receipt from a photo, shows Verified, and rewards only on manual Process once', async () => {
+  it('holds a receipt photo without trusted owner SMS for review and never verifies or rewards', async () => {
     const ref = 'TSTPHOTO01';
     const time = recentTime();
     const link = receiptUrl(ref, { time: time.iso });
@@ -301,42 +306,32 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .attach('file', png(1), { filename: 'receipt.png', contentType: 'image/png' })
       .expect(201);
 
-    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
-    expect(response.body.receiptVerification.reasonCode).toBeNull();
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
     expect(response.body.receiptVerification.receipt).toMatchObject({
       status: 'PARSED',
       host: TEST_HOST,
     });
-    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
-    expect(response.body.payment.status).toBe('VERIFIED');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(response.body.payment.coinsAwarded).toBe(0);
-    expect(response.body.payment.failureReason).toBeNull();
-    expect(response.body.payment.customerId).toBe(customerId);
+    expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(response.body.payment.failureReason).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
     expect(response.body.payment.receiptUrl).toBe(link);
 
     const paymentId = response.body.payment.id as string;
     expect(await prisma.transaction.count({ where: { businessId } })).toBe(0);
 
-    const processed = await api()
+    await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
       .set(as(ownerToken))
       .send({})
-      .expect(201);
-    expect(processed.body.coinsAwarded).toBe(5);
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
-
-    // Repeated owner Process Reward is idempotent and never awards twice.
-    const processedAgain = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
-      .set(as(ownerToken))
-      .send({})
-      .expect(201);
-    expect(processedAgain.body.alreadyRewarded).toBe(true);
-    expect(processedAgain.body.coinsAwarded).toBe(5);
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+      .expect(409)
+      .expect((res) => expect(res.body.code).toBe('PAYMENT_REWARD_WORKFLOW_INCOMPLETE'));
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(0);
 
     const audit = await prisma.auditLog.findFirst({
-      where: { action: 'payment.receipt_verified', entityId: paymentId },
+      where: { action: 'payment.receipt_manual_review', entityId: paymentId },
     });
     expect(audit).toBeTruthy();
   }, 30_000);
@@ -364,7 +359,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments/${response.body.payment.id}/process`)
       .set(as(ownerToken))
       .send({})
-      .expect(422);
+      .expect(409);
   });
 
   it('flags a wrong receiver as Mismatch against registered receiving accounts', async () => {
@@ -407,12 +402,12 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
 
     expect(response.body.receiptVerification.outcome).toBe('DUPLICATE');
     expect(response.body.receiptVerification.reasonCode).toBe('DUPLICATE_REFERENCE');
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(0);
   });
 
-  it('rejects debit/outgoing SMS (JSON and photo) and never records or rewards it', async () => {
+  it('holds customer outgoing SMS/photo as untrusted payer evidence and never verifies or rewards it', async () => {
     const ref = 'TSTDEBIT07';
-    await api()
+    const jsonResponse = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
       .set(as(ownerToken))
       .send(
@@ -422,10 +417,20 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
           receiptUrl: receiptUrl(ref),
         }),
       )
-      .expect(422);
+      .expect(201);
+    expect(jsonResponse.body.payment).toMatchObject({
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+    });
+    expect(jsonResponse.body.receiptVerification).toMatchObject({
+      outcome: 'MANUAL_REVIEW',
+      reasonCode: 'OWNER_RECEIVER_EVIDENCE_PENDING',
+    });
     expect(
       await prisma.paymentTransaction.count({ where: { businessId, transactionRef: ref } }),
-    ).toBe(0);
+    ).toBe(1);
 
     ocr.result = {
       confidence: 0.95,
@@ -435,7 +440,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     };
     ocr.error = null;
     const before = await prisma.paymentTransaction.count({ where: { businessId } });
-    await api()
+    const photoResponse = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
       .set(as(ownerToken))
       .field('captureType', 'OCR')
@@ -443,9 +448,15 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('amountEtb', '500.00')
       .field('idempotencyKey', 'verify-photo-debit-0001')
       .attach('file', png(2), { filename: 'debit.png', contentType: 'image/png' })
-      .expect(422);
-    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before);
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+      .expect(201);
+    expect(['MANUAL_REVIEW', 'MISMATCHED']).toContain(photoResponse.body.payment.status);
+    expect(photoResponse.body.payment).toMatchObject({
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+    });
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before + 1);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(0);
   });
 
   it('holds a look-alike receipt domain for Manual review without fetching it', async () => {
@@ -507,7 +518,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.receiptVerification.reasonCode).toBe('LOW_OCR_CONFIDENCE');
     expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(response.body.payment.coinsAwarded).toBe(0);
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(0);
   });
 
   it('keeps a ZamZam date-only OCR SMS as date-only and Manual review (host disabled), never scan-date-missing', async () => {
@@ -544,10 +555,10 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.payment.receiverAccountMasked).toBe('*******000000');
     expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(response.body.payment.coinsAwarded).toBe(0);
-    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(0);
   }, 30_000);
 
-  it('lets staff submit verification, but keeps tenant isolation and owner-only reward', async () => {
+  it('lets staff submit receipt evidence but cannot verify or reward it, with tenant isolation', async () => {
     const ref = 'TSTSTAFF09';
     const verified = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
@@ -559,9 +570,11 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         }),
       )
       .expect(201);
-    expect(verified.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(verified.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(verified.body.receiptVerification.reasonCode).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
     expect(verified.body.payment.coinsAwarded).toBe(0);
-    expect(verified.body.payment.status).toBe('VERIFIED');
+    expect(verified.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(verified.body.payment.verificationStatus).toBe('UNVERIFIED');
 
     await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verified.body.payment.id}/process`)
@@ -592,7 +605,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .expect(403);
   }, 30_000);
 
-  it('verifies a photo without owner SMS when exact payer phone matches, never auto-rewards, and links a late owner SMS once', async () => {
+  it('holds a photo without owner SMS as untrusted evidence and links a late owner SMS without rewarding', async () => {
     const ref = 'TSTAUTOPHOTO1';
     const time = recentTime(5);
     const link = receiptUrl(ref, { time: time.iso });
@@ -619,13 +632,12 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .attach('file', png(5), { filename: 'auto.png', contentType: 'image/png' })
       .expect(201);
 
-    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
-    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
-    // Verified does NOT award coins automatically; owner must Process Reward.
-    expect(response.body.payment.status).toBe('VERIFIED');
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
-    expect(response.body.payment.customerId).toBe(customerId);
-    expect(response.body.payment.matchStatus).toBe('MATCHED');
+    expect(response.body.payment.customerId).toBeNull();
     expect(response.body.payment.smsMatched).toBe(false);
     expect(response.body.payment.coinsAwarded).toBe(0);
 
@@ -635,29 +647,14 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
       }),
     ).toBe(0);
-    const walletBeforeProcess = await prisma.coinWallet.findUniqueOrThrow({
-      where: { customerId_businessId: { customerId, businessId } },
-    });
-    expect(walletBeforeProcess.balance).toBe(walletBefore.balance);
-
-    const processed = await api()
+    await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
       .set(as(ownerToken))
       .send({})
-      .expect(201);
-    expect(processed.body.coinsAwarded).toBe(5);
-    expect(
-      await prisma.transaction.count({
-        where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
-      }),
-    ).toBe(1);
-    const walletAfter = await prisma.coinWallet.findUniqueOrThrow({
-      where: { customerId_businessId: { customerId, businessId } },
-    });
-    expect(walletAfter.balance).toBe(walletBefore.balance + 5);
+      .expect(409);
 
-    // A later owner SMS with the same reference links to the same payment and
-    // preserves the single reward.
+    // A later owner SMS with the same reference links to the same payment but
+    // still waits for customer payer evidence and a valid FS No.
     const lateSms = await api()
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
@@ -677,15 +674,17 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         parserTemplate: 'telebirr-merchant-received-v1',
         parserConfidence: 0.99,
         currency: 'ETB',
+        deviceId: 'receipt-device-telebirr-0001',
       })
       .expect(201);
 
     expect(lateSms.body.payment.id).toBe(paymentId);
-    expect(lateSms.body.payment.status).toBe('REWARDED');
-    expect(lateSms.body.payment.rewardStatus).toBe('REWARDED');
+    expect(lateSms.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(lateSms.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(lateSms.body.payment.rewardStatus).toBe('NOT_PROCESSED');
     expect(lateSms.body.payment.smsMatched).toBe(true);
     expect(lateSms.body.payment.smsMatchedAt).not.toBeNull();
-    expect(lateSms.body.payment.coinsAwarded).toBe(5);
+    expect(lateSms.body.payment.coinsAwarded).toBe(0);
     expect(await prisma.paymentTransaction.count({
       where: { businessId, providerId: 'telebirr', transactionRef: ref },
     })).toBe(1);
@@ -693,14 +692,14 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       await prisma.transaction.count({
         where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
       }),
-    ).toBe(1);
+    ).toBe(0);
     const walletFinal = await prisma.coinWallet.findUniqueOrThrow({
       where: { customerId_businessId: { customerId, businessId } },
     });
-    expect(walletFinal.balance).toBe(walletAfter.balance);
+    expect(walletFinal.balance).toBe(walletBefore.balance);
   }, 30_000);
 
-  it('sends a verified photo to owner review when the payer does not match the customer', async () => {
+  it('holds a photo for review when the payer does not match the customer and never rewards', async () => {
     const ref = 'TSTPAYERMISMATCH1';
     const time = recentTime(5);
     const link = receiptUrl(ref, {
@@ -728,13 +727,14 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .attach('file', png(6), { filename: 'payer-mismatch.png', contentType: 'image/png' })
       .expect(201);
 
-    expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
-    expect(response.body.payment.verificationStatus).toBe('VERIFIED');
-    expect(response.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(response.body.receiptVerification.reasonCode).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
+    expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(response.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(response.body.payment.customerId).toBeNull();
     expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
     expect(response.body.payment.coinsAwarded).toBe(0);
-    expect(response.body.payment.failureReason).toBe('PAYER_NOT_IDENTIFIED');
+    expect(response.body.payment.failureReason).toBe('OWNER_RECEIVER_EVIDENCE_PENDING');
     expect(
       await prisma.transaction.count({
         where: { businessId, referenceId: `payment:${response.body.payment.id}` },
@@ -744,7 +744,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .post(`/api/v1/businesses/${businessId}/payments/${response.body.payment.id}/process`)
       .set(as(ownerToken))
       .send({})
-      .expect(422);
+      .expect(409);
   }, 30_000);
 
   it('keeps a photo older than 24 hours in owner manual review and never auto-rewards', async () => {
@@ -835,7 +835,8 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .expect(201);
     const trustedId = created.body.payment.id as string;
     expect(created.body.payment.source).toBe('SMS');
-    expect(created.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(created.body.payment.verificationStatus).toBe('UNVERIFIED');
 
     ocr.result = {
       confidence: 0.95,
@@ -858,7 +859,8 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .expect(201);
     expect(linked.body.payment.id).toBe(trustedId);
     expect(linked.body.payment.providerId).toBe('coopay');
-    expect(linked.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(linked.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+    expect(linked.body.receiptVerification.reasonCode).toBe('CUSTOMER_EVIDENCE_PENDING');
     expect(
       await prisma.paymentTransaction.count({
         where: { businessId, transactionRef: ref },
@@ -913,7 +915,8 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       }),
     ).toBe(1);
 
-    // Payer-side (outgoing) COOPay screenshot is rejected immediately: no record.
+    // Payer-side (outgoing) COOPay screenshot is linked as supplementary
+    // customer payer evidence to the same trusted payment; no duplicate row.
     ocr.result = {
       confidence: 0.95,
       text:
@@ -921,7 +924,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         `date: ${time.display}`,
     };
     ocr.error = null;
-    await api()
+    const outgoingLinked = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
       .set(as(ownerToken))
       .field('captureType', 'OCR')
@@ -929,16 +932,28 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('amountEtb', '100.00')
       .field('idempotencyKey', 'verify-coopay-outgoing-0001')
       .attach('file', png(10), { filename: 'outgoing.png', contentType: 'image/png' })
-      .expect(422);
+      .expect(201);
+    expect(outgoingLinked.body.payment.id).toBe(trustedId);
     expect(
       await prisma.paymentTransaction.count({
         where: { businessId, transactionRef: ref },
       }),
     ).toBe(1);
+    const customerEvidence = await api()
+      .get(`/api/v1/businesses/${businessId}/payments/${trustedId}/evidence`)
+      .set(as(ownerToken))
+      .expect(200);
+    expect(
+      customerEvidence.body.data.some(
+        (row: { evidenceRole?: string }) => row.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE',
+      ),
+    ).toBe(true);
   }, 30_000);
 
-  it('rejects exact payer-side Telebirr/Ebirr app confirmations without creating a payment', async () => {
+  it('holds payer-side Telebirr/Ebirr/COOPay confirmations as untrusted evidence without verifying or rewarding', async () => {
     const before = await prisma.paymentTransaction.count({ where: { businessId } });
+    const earnBefore = await prisma.transaction.count({ where: { businessId, type: 'EARN' } });
+
     ocr.result = {
       confidence: 0.95,
       text:
@@ -947,7 +962,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         'Transaction Number: EA15GGT9FP Service Fee: -1.00 ETB ethio telecom',
     };
     ocr.error = null;
-    await api()
+    const telebirrOut = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
       .set(as(ownerToken))
       .field('captureType', 'OCR')
@@ -955,17 +970,23 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('amountEtb', '101.00')
       .field('idempotencyKey', 'verify-outgoing-app-receipt-0001')
       .attach('file', png(11), { filename: 'telebirr-app.png', contentType: 'image/png' })
-      .expect(422);
+      .expect(201);
+    expect(telebirrOut.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(telebirrOut.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(telebirrOut.body.payment.coinsAwarded).toBe(0);
+    expect(['MANUAL_REVIEW', 'MISMATCHED', 'PENDING_CONFIRMATION']).toContain(
+      telebirrOut.body.payment.status,
+    );
 
     ocr.result = {
       confidence: 0.95,
       text:
-        'EBIRR-KAAFI-> Id: 803064047508, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 ' +
+        'EBIRR-KAAFI-> Id: 803064047510, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 ' +
         'to adam omar yusuf(928078282) at 01/01/27 10:43:48, Your Balance is ETB8,370.24. ' +
         'https://receipt.ebirr.com/kaafimf/wHU3vzBEOAJ1DVCfpTk6Wg',
     };
     ocr.error = null;
-    await api()
+    const ebirrOut = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
       .set(as(ownerToken))
       .field('captureType', 'OCR')
@@ -973,18 +994,23 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('amountEtb', '100.00')
       .field('idempotencyKey', 'verify-outgoing-ebirr-0001')
       .attach('file', png(12), { filename: 'ebirr-outgoing.png', contentType: 'image/png' })
-      .expect(422);
+      .expect(201);
+    expect(ebirrOut.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(ebirrOut.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(['MANUAL_REVIEW', 'MISMATCHED', 'PENDING_CONFIRMATION']).toContain(
+      ebirrOut.body.payment.status,
+    );
 
-    // Low-confidence outgoing OCR is still rejected explicitly, never saved as
-    // a pending "low OCR confidence" manual-review payment.
+    // Low-confidence outgoing OCR is held for manual review as customer payer
+    // evidence, never classified as outgoing/debit or auto-verified.
     ocr.result = {
       confidence: 0.22,
       text:
-        '[–EBIRR–COOPay–] Ref: 3074678811 Sent ETB100 to adem omer yusuf(251928078282), ' +
+        '[–EBIRR–COOPay–] Ref: 3074678899 Sent ETB100 to adem omer yusuf(251928078282), ' +
         'date: 01/01/27 10:44:33',
     };
     ocr.error = null;
-    await api()
+    const lowConfidence = await api()
       .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
       .set(as(ownerToken))
       .field('captureType', 'OCR')
@@ -992,8 +1018,13 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('amountEtb', '100.00')
       .field('idempotencyKey', 'verify-low-confidence-outgoing-0001')
       .attach('file', png(15), { filename: 'low-outgoing.png', contentType: 'image/png' })
-      .expect(422);
-    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before);
+      .expect(201);
+    expect(lowConfidence.body.payment.status).toBe('MANUAL_REVIEW');
+    expect(lowConfidence.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(lowConfidence.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(lowConfidence.body.receiptVerification.reasonCode).toBe('LOW_OCR_CONFIDENCE');
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before + 3);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(earnBefore);
 
     // Different reference with the same amount never merges with another payment.
     const beforeDifferent = await prisma.paymentTransaction.count({ where: { businessId } });
@@ -1013,10 +1044,9 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(
       beforeDifferent + 1,
     );
-    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before + 1);
   }, 30_000);
 
-  it('rejects outgoing customer evidence with an explicit direction mismatch, not low-confidence review', async () => {
+  it('flags outgoing customer evidence with provider/reference mismatches instead of a direction rejection', async () => {
     const time = recentTime(3);
     const ref = 'TSTEVIDENCE01';
     const created = await api()
@@ -1062,14 +1092,20 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .send({ evidenceId })
       .expect(200);
     expect(processed.body.evidenceMatchStatus).toBe('MISMATCHED');
-    expect(processed.body.mismatchReasons).toContain('DIRECTION_NOT_RECEIVED');
-    const audit = await prisma.auditLog.findFirst({
-      where: {
-        action: 'payment.evidence_outgoing_rejected',
-        entityId: paymentId,
-      },
+    expect(processed.body.evidenceRole).toBe('CUSTOMER_PAYER_EVIDENCE');
+    expect(processed.body.mismatchReasons).toEqual(
+      expect.arrayContaining(['PROVIDER_MISMATCH', 'TRANSACTION_REFERENCE_MISMATCH']),
+    );
+    expect(processed.body.mismatchReasons).not.toContain('DIRECTION_NOT_RECEIVED');
+    const alert = await prisma.auditLog.findFirst({
+      where: { action: 'payment.evidence_mismatch_alert', entityId: paymentId },
     });
-    expect(audit).toBeTruthy();
+    expect(alert).toBeTruthy();
+    expect(
+      await prisma.auditLog.findFirst({
+        where: { action: 'payment.evidence_outgoing_rejected', entityId: paymentId },
+      }),
+    ).toBeNull();
   }, 30_000);
 
   it('requires receiving-account configuration and never auto-verifies a missing account', async () => {

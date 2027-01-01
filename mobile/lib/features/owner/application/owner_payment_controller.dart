@@ -299,7 +299,7 @@ class OwnerPaymentState {
 
 class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
   static const _maxEvents = 25;
-  static const _settingsVersion = 2;
+  static const _settingsVersion = 3;
   Timer? _retryTimer;
   final Set<String> _registeredPaymentDevices = {};
 
@@ -369,7 +369,6 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
       final legacy = version < _settingsVersion;
       return PaymentProcessingSettings(
         monitoringEnabled: json['monitoringEnabled'] as bool? ?? false,
-        autoProcessTrusted: json['autoProcessTrusted'] as bool? ?? false,
         manualReviewUncertain: json['manualReviewUncertain'] as bool? ?? true,
         showNotificationPreview: json['showNotificationPreview'] as bool? ?? false,
         enabledProviderIds:
@@ -410,7 +409,6 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
   Map<String, dynamic> _settingsJson(PaymentProcessingSettings settings) => {
         'version': _settingsVersion,
         'monitoringEnabled': settings.monitoringEnabled,
-        'autoProcessTrusted': settings.autoProcessTrusted,
         'manualReviewUncertain': settings.manualReviewUncertain,
         'showNotificationPreview': settings.showNotificationPreview,
         'enabledProviderIds': settings.enabledProviderIds.toList(),
@@ -780,7 +778,6 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
       var index = 0;
       while (index < pending.length) {
         final item = pending[index];
-        final settings = state.value?.settings ?? current.settings;
         final now = DateTime.now().toUtc();
         try {
           String? deviceId;
@@ -823,7 +820,6 @@ class OwnerPaymentController extends AsyncNotifier<OwnerPaymentState> {
             parserConfidence: item.parserConfidence,
             parserReason: item.parserReason,
             currency: item.currency,
-            autoProcess: settings.autoProcessTrusted,
           );
           pending.removeAt(index);
           await _savePending(pending);

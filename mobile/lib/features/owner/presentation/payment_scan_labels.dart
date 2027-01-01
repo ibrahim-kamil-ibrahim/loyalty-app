@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_design.dart';
 import '../../../l10n/generated/app_localizations.dart';
+import '../domain/payment_models.dart';
 
 /// Localized labels for the five Scan Payment result states.
 String scanStatusLabel(AppLocalizations l10n, String status) =>
@@ -89,6 +90,12 @@ String receiptReasonLabel(AppLocalizations l10n, String code) =>
       'LOW_OCR_CONFIDENCE' => l10n.receiptReasonLowConfidence,
       'OCR_PROVIDER_UNSUPPORTED' || 'OCR_PROVIDER_UNKNOWN' => l10n.receiptReasonProviderUnsupported,
       'PROVIDER_MISMATCH' => l10n.receiptReasonProviderMismatch,
+      'OWNER_RECEIVER_EVIDENCE_PENDING' ||
+      'OWNER_RECEIVER_EVIDENCE' ||
+      'OWNER_RECEIVER_EVIDENCE_REQUIRED' =>
+        l10n.evidenceReasonOwnerReceiverPending,
+      'DIRECTION_NOT_OUTGOING' => l10n.evidenceReasonDirectionNotOutgoing,
+      'PROVIDER_MISSING' || 'PAYMENT_PROVIDER_MISSING' => l10n.evidenceReasonProviderMissing,
       _ => l10n.receiptReasonGeneric,
     };
 
@@ -148,6 +155,12 @@ String scanConflictLabel(AppLocalizations l10n, String code) =>
       'PAYMENT_DATE_IN_FUTURE' => l10n.receiptReasonPaymentFuture,
       'PAYMENT_NOT_SUCCESSFUL' => l10n.receiptReasonPaymentNotSuccessful,
       'MISSING_REFERENCE' => l10n.receiptReasonReferenceMissing,
+      'OWNER_RECEIVER_EVIDENCE_PENDING' ||
+      'OWNER_RECEIVER_EVIDENCE' ||
+      'OWNER_RECEIVER_EVIDENCE_REQUIRED' =>
+        l10n.evidenceReasonOwnerReceiverPending,
+      'PROVIDER_MISMATCH' => l10n.receiptReasonProviderMismatch,
+      'PROVIDER_MISSING' || 'PAYMENT_PROVIDER_MISSING' => l10n.evidenceReasonProviderMissing,
       _ => l10n.scanConflictGeneric,
     };
 
@@ -202,6 +215,14 @@ const _receiptReasonCodes = <String>{
   'PAYMENT_NOT_CREDIT',
   'SMS_NOT_INCOMING_PAYMENT',
   'DIRECTION_NOT_RECEIVED',
+  'DIRECTION_NOT_OUTGOING',
+  'OWNER_RECEIVER_EVIDENCE_PENDING',
+  'OWNER_RECEIVER_EVIDENCE',
+  'OWNER_RECEIVER_EVIDENCE_REQUIRED',
+  'PROVIDER_MISSING',
+  'PAYMENT_PROVIDER_MISSING',
+  'EVIDENCE_MANUAL_REVIEW',
+  'EVIDENCE_MISMATCH',
 };
 
 String paymentReasonLabel(AppLocalizations l10n, String code) =>
@@ -230,6 +251,9 @@ String paymentStatusLabel(AppLocalizations l10n, String status) =>
     switch (status.toUpperCase()) {
       'PENDING' => l10n.ownerPrimaryPendingReview,
       'PENDING_CUSTOMER_MATCH' => l10n.ownerPrimaryVerifiedNeedsCustomer,
+      'PENDING_CONFIRMATION' => l10n.ownerPrimaryPendingConfirmation,
+      'MANUAL_REVIEW' => l10n.ownerPrimaryManualReview,
+      'MISMATCHED' => l10n.ownerPrimaryMismatched,
       'VERIFIED' => l10n.ownerPaymentVerified,
       'REWARDED' => l10n.ownerPrimaryRewarded,
       'FAILED' => l10n.ownerTabFailed,
@@ -238,6 +262,26 @@ String paymentStatusLabel(AppLocalizations l10n, String status) =>
       'DUPLICATE' => l10n.ownerPrimaryDuplicate,
       _ => status,
     };
+
+/// Status text that incorporates the dual-SMS + FS No workflow stage without
+/// adding duplicate status enum values to the backend.
+String paymentWorkflowStatusLabel(AppLocalizations l10n, PaymentItem item) {
+  if (item.isPendingConfirmation) {
+    return item.waitingCustomerEvidence
+        ? l10n.ownerWorkflowWaitingCustomerEvidence
+        : l10n.ownerWorkflowWaitingOwnerSms;
+  }
+  if (item.waitingCustomerIdentification) return l10n.ownerWorkflowWaitingCustomer;
+  if (item.isVerified &&
+      item.isMatched &&
+      !item.isRewarded &&
+      !item.isNoReward &&
+      !item.isRewardFailed &&
+      !item.hasFsOrder) {
+    return l10n.ownerWorkflowWaitingFsNo;
+  }
+  return paymentStatusLabel(l10n, item.status);
+}
 
 /// Semantic colors: never green for unverified/unmatched.
 Color verificationStatusColor(String status) => switch (status.toUpperCase()) {
@@ -288,11 +332,13 @@ String evidenceReasonLabel(AppLocalizations l10n, String code) =>
         l10n.evidenceReasonOcrFailed,
       'LOW_OCR_CONFIDENCE' => l10n.evidenceReasonLowConfidence,
       'TRANSACTION_REFERENCE_MISMATCH' => l10n.evidenceReasonReferenceMismatch,
+      'TRANSACTION_REFERENCE' ||
       'TRANSACTION_REFERENCE_MISSING' ||
+      'PAYMENT_TRANSACTION_REFERENCE' ||
       'PAYMENT_TRANSACTION_REFERENCE_MISSING' =>
         l10n.evidenceReasonReferenceMissing,
       'AMOUNT_MISMATCH' => l10n.evidenceReasonAmountMismatch,
-      'AMOUNT_MISSING' => l10n.evidenceReasonAmountMissing,
+      'AMOUNT' || 'AMOUNT_MISSING' => l10n.evidenceReasonAmountMissing,
       'SENDER_PHONE_MISMATCH' => l10n.evidenceReasonSenderPhoneMismatch,
       'SENDER_NAME_MISMATCH' => l10n.evidenceReasonSenderNameMismatch,
       'RECEIVER_ACCOUNT_MISMATCH' ||
@@ -300,6 +346,14 @@ String evidenceReasonLabel(AppLocalizations l10n, String code) =>
       'RECEIVER_MISMATCH' =>
         l10n.evidenceReasonReceiverMismatch,
       'DIRECTION_NOT_RECEIVED' => l10n.evidenceReasonDirection,
+      'DIRECTION_NOT_OUTGOING' => l10n.evidenceReasonDirectionNotOutgoing,
+      'OWNER_RECEIVER_EVIDENCE' ||
+      'OWNER_RECEIVER_EVIDENCE_PENDING' ||
+      'OWNER_RECEIVER_EVIDENCE_REQUIRED' =>
+        l10n.evidenceReasonOwnerReceiverPending,
+      'PROVIDER_MISMATCH' => l10n.evidenceReasonProviderMismatch,
+      'PROVIDER_MISSING' || 'PAYMENT_PROVIDER_MISSING' => l10n.evidenceReasonProviderMissing,
+      'EVIDENCE_MANUAL_REVIEW' || 'EVIDENCE_MISMATCH' => l10n.receiptReasonGeneric,
       'TRANSACTION_STATUS_NOT_CONFIRMED' => l10n.evidenceReasonStatus,
       'TRANSACTION_DATE_MISMATCH' => l10n.evidenceReasonDateMismatch,
       'RECEIVER_EVIDENCE' ||
@@ -309,10 +363,14 @@ String evidenceReasonLabel(AppLocalizations l10n, String code) =>
       'SENDER_NAME' ||
       'SENDER_PHONE_MISSING' ||
       'SENDER_NAME_MISSING' ||
+      'PAYMENT_SENDER_NAME' ||
+      'PAYMENT_SENDER_NAME_MISSING' ||
+      'PAYMENT_SENDER_PHONE' ||
       'PAYMENT_SENDER_PHONE_MISSING' =>
         l10n.evidenceReasonSenderMissing,
       'TRANSACTION_DATE' ||
       'TRANSACTION_DATE_MISSING' ||
+      'PAYMENT_TRANSACTION_DATE' ||
       'PAYMENT_TRANSACTION_DATE_MISSING' =>
         l10n.evidenceReasonDateMissing,
       'TRANSACTION_STATUS' ||
@@ -323,6 +381,69 @@ String evidenceReasonLabel(AppLocalizations l10n, String code) =>
       'RECEIVER_ACCOUNT_NOT_CONFIGURED' => l10n.evidenceReasonReceiverNotConfigured,
       _ => code.replaceAll('_', ' '),
     };
+
+/// Localized, deduplicated messages for evidence mismatch/missing code lists.
+List<String> uniqueEvidenceReasonLabels(
+  AppLocalizations l10n,
+  Iterable<String> codes,
+) {
+  final seen = <String>{};
+  final result = <String>[];
+  for (final code in codes) {
+    final label = evidenceReasonLabel(l10n, code);
+    if (seen.add(label)) result.add(label);
+  }
+  return result;
+}
+
+String evidenceRoleLabel(AppLocalizations l10n, String? role) =>
+    switch ((role ?? '').toUpperCase()) {
+      'CUSTOMER_PAYER_EVIDENCE' => l10n.evidenceRoleCustomerPayer,
+      'OWNER_RECEIVER_EVIDENCE' => l10n.evidenceRoleOwnerReceiver,
+      _ => l10n.ownerEvidenceNotProvided,
+    };
+
+String evidenceDirectionLabel(AppLocalizations l10n, String? value) =>
+    switch ((value ?? '').toUpperCase()) {
+      'RECEIVED' => l10n.evidenceDirectionReceived,
+      'OUTGOING' => l10n.evidenceDirectionOutgoing,
+      _ => l10n.evidenceDirectionUnknown,
+    };
+
+String evidenceTransactionStatusLabel(AppLocalizations l10n, String? value) =>
+    switch ((value ?? '').toUpperCase()) {
+      'CONFIRMED' => l10n.evidenceStatusConfirmed,
+      'FAILED' => l10n.evidenceStatusFailed,
+      'REVERSED' => l10n.evidenceStatusReversed,
+      _ => l10n.evidenceStatusUnknown,
+    };
+
+/// User-facing label for a stored evidence comparison field. Internal field
+/// names are never shown to operators.
+String evidenceComparisonFieldLabel(AppLocalizations l10n, String? field) {
+  switch ((field ?? '').trim()) {
+    case 'providerId':
+      return l10n.ownerEvidenceCustomerProvider;
+    case 'transactionRef':
+      return l10n.ownerEvidenceCustomerReference;
+    case 'amountEtb':
+      return l10n.ownerEvidenceCustomerAmount;
+    case 'senderPhone':
+      return l10n.ownerEvidenceSenderPhone;
+    case 'senderName':
+      return l10n.ownerEvidenceCustomerName;
+    case 'receiver':
+      return l10n.ownerEvidenceReceiver;
+    case 'transactionStatus':
+      return l10n.ownerEvidenceTransactionStatus;
+    case 'direction':
+      return l10n.ownerEvidenceDirection;
+    case 'transactionDate':
+      return l10n.ownerTransactionDate;
+    default:
+      return l10n.ownerEvidenceComparison;
+  }
+}
 
 String paymentSourceLabel(AppLocalizations l10n, String source) =>
     switch (source.toUpperCase()) {

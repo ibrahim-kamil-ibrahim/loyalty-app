@@ -50,9 +50,14 @@ PaymentItem _payment({
   String? rewardReason,
   int coinsAwarded = 0,
   String? receiptUrl,
+  String? fsNo,
+  String? workflowStage,
 }) =>
     PaymentItem.fromJson({
       'receiptUrl': receiptUrl,
+      'fsNo': ?fsNo,
+      if (fsNo != null) 'fsOrderId': 'fs-1',
+      'workflowStage': ?workflowStage,
       'id': 'p1',
       'businessId': 'biz-1',
       'providerId': 'ebirr',
@@ -118,12 +123,56 @@ void main() {
     expect(find.text('Failed'), findsNothing);
   });
 
+  testWidgets('verified payment requires FS No selection before automatic reward', (tester) async {
+    await _pump(
+      tester,
+      _payment(rewardStatus: 'NOT_PROCESSED'),
+    );
+
+    expect(
+      find.text('Verified — select FS No (Order ID) to award coins'),
+      findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Select FS No (Order ID)'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      find.text('A valid FS No (Order ID) is required before coins can be awarded.'),
+      findsWidgets,
+    );
+    expect(find.text('Select FS No (Order ID)'), findsOneWidget);
+    expect(find.text('Process reward'), findsNothing);
+  });
+
+  testWidgets('shows linked FS No details on the payment', (tester) async {
+    await _pump(
+      tester,
+      _payment(
+        rewardStatus: 'REWARDED',
+        coinsAwarded: 5,
+        fsNo: 'FS-2027-0009',
+        workflowStage: 'REWARDED',
+      ),
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('FS-2027-0009'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('FS-2027-0009'), findsOneWidget);
+    expect(find.text('FS No selected. Coins are awarded automatically when all checks pass.'), findsOneWidget);
+  });
+
   testWidgets('shows recoverable REWARD_FAILED with reward retry only', (tester) async {
     await _pump(
       tester,
       _payment(
         rewardStatus: 'REWARD_FAILED',
         rewardReason: 'COIN_RULE_NOT_CONFIGURED',
+        fsNo: 'FS-2027-0001',
       ),
     );
 
@@ -293,6 +342,240 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Review this payment manually'), findsNothing);
+    expect(find.text('Process reward'), findsNothing);
+  });
+
+  testWidgets('shows OCR text, localized deduplicated missing fields and crop action', (tester) async {
+    final evidence = PaymentEvidenceSummary.fromJson({
+      'paymentId': 'p1',
+      'evidenceStatus': 'MANUAL_REVIEW',
+      'data': [
+        {
+          'id': 'ev-ocr',
+          'paymentId': 'p1',
+          'businessId': 'biz-1',
+          'evidenceMatchStatus': 'MANUAL_REVIEW',
+          'imageUrl': '/api/v1/businesses/biz-1/payments/p1/evidence/ev-ocr/image',
+          'imageMimeType': 'image/png',
+          'imageSize': 68,
+          'ocrExtractedData': {
+            'transactionRef': null,
+            'amountEtb': null,
+            'direction': 'UNKNOWN',
+            'transactionStatus': 'UNKNOWN',
+          },
+          'ocrText': 'EBIRR-KAAFI-> Id: 803064047508 partial text',
+          'ocrConfidence': 0.42,
+          'mismatchReasons': [],
+          'missingFields': [
+            'AMOUNT',
+            'DIRECTION',
+            'RECEIVER_EVIDENCE',
+            'SENDER_NAME',
+            'SENDER_PHONE',
+            'TRANSACTION_DATE',
+            'TRANSACTION_REFERENCE',
+            'TRANSACTION_STATUS',
+          ],
+          'comparisonResults': [],
+          'createdAt': '2026-12-30T18:00:00.000Z',
+          'updatedAt': '2026-12-30T18:00:01.000Z',
+        },
+      ],
+    });
+    await _pump(
+      tester,
+      _payment(rewardStatus: 'NO_REWARD', rewardReason: 'AMOUNT_TOO_SMALL'),
+      evidence: evidence,
+    );
+    await tester.scrollUntilVisible(
+      find.text('Extracted text'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Extracted text'), findsOneWidget);
+    expect(find.text('EBIRR-KAAFI-> Id: 803064047508 partial text'), findsOneWidget);
+    expect(find.textContaining('Amount was not found'), findsOneWidget);
+    expect(find.textContaining('Transaction reference was not found'), findsOneWidget);
+    expect(find.textContaining('Transaction status or direction is missing'), findsOneWidget);
+    expect(find.textContaining('Sender identity evidence is missing'), findsOneWidget);
+    expect(find.textContaining('Receiver evidence is missing'), findsOneWidget);
+    expect(find.textContaining('Transaction date is missing'), findsOneWidget);
+    expect(find.textContaining('UNKNOWN'), findsNothing);
+    expect(find.text('Crop photo'), findsOneWidget);
+  });
+
+  testWidgets('shows customer payer evidence and trusted owner confirmation separately with dual-match explanation',
+      (tester) async {
+    final evidence = PaymentEvidenceSummary.fromJson({
+      'paymentId': 'p1',
+      'evidenceStatus': 'MATCHED',
+      'data': [
+        {
+          'id': 'ev-dual',
+          'paymentId': 'p1',
+          'businessId': 'biz-1',
+          'evidenceRole': 'CUSTOMER_PAYER_EVIDENCE',
+          'evidenceMatchStatus': 'MATCHED',
+          'imageUrl': '/api/v1/businesses/biz-1/payments/p1/evidence/ev-dual/image',
+          'imageMimeType': 'image/png',
+          'imageSize': 68,
+          'ocrExtractedData': {
+            'transactionRef': '803064047508',
+            'amountEtb': '100.00',
+            'senderName': 'Ibrahim kamil Ibrahim',
+            'direction': 'OUTGOING',
+            'transactionStatus': 'CONFIRMED',
+            'providerId': 'ebirr',
+          },
+          'ocrText': 'You sent ETB100 to Adam',
+          'ocrConfidence': 0.93,
+          'mismatchReasons': [],
+          'missingFields': [],
+          'comparisonResults': [],
+          'createdAt': '2026-12-30T18:00:00.000Z',
+          'updatedAt': '2026-12-30T18:00:01.000Z',
+        },
+      ],
+    });
+    final item = PaymentItem.fromJson({
+      'id': 'p1',
+      'businessId': 'biz-1',
+      'providerId': 'ebirr',
+      'providerName': 'Ebirr',
+      'senderId': 'EBIRR',
+      'transactionRef': '803064047508',
+      'amountEtb': '100.00',
+      'transactionAt': '2026-12-30T17:45:27.000Z',
+      'receivedAt': '2026-12-30T17:45:27.000Z',
+      'status': 'VERIFIED',
+      'verificationStatus': 'VERIFIED',
+      'matchStatus': 'MATCHED',
+      'rewardStatus': 'NOT_PROCESSED',
+      'evidenceStatus': 'MATCHED',
+      'customerId': 'c1',
+      'customerName': 'Ibrahim kamil Ibrahim',
+      'customerPhone': '+251980030903',
+      'payerName': 'Ibrahim kamil Ibrahim',
+      'payerPhone': '+251980030903',
+      'receiverName': 'Adam',
+      'receiverAccountMasked': '****6789',
+      'smsMatched': true,
+      'ownerReceiverEvidence': {
+        'trusted': true,
+        'direction': 'RECEIVED',
+        'source': 'TRUSTED_OWNER_SMS',
+        'status': 'TRUSTED_VERIFIED',
+      },
+      'customerPayerEvidence': {
+        'present': true,
+        'status': 'MATCHED',
+        'awaitingOwnerConfirmation': false,
+      },
+      'coinsAwarded': 0,
+      'createdAt': '2026-12-30T17:45:27.000Z',
+      'updatedAt': '2026-12-30T17:45:27.000Z',
+    });
+    await _pump(tester, item, evidence: evidence);
+    await tester.scrollUntilVisible(
+      find.text('Customer payment evidence matches the trusted owner confirmation.'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Owner bank/wallet confirmation'), findsOneWidget);
+    expect(find.text('Customer payment evidence'), findsOneWidget);
+    expect(find.text('Trusted owner incoming SMS verified'), findsWidgets);
+    expect(
+      find.text('Customer payment evidence matches the trusted owner confirmation.'),
+      findsOneWidget,
+    );
+    expect(find.text('Incoming (received)'), findsWidgets);
+    expect(find.text('Outgoing (sent)'), findsWidgets);
+    expect(find.text('Customer name'), findsOneWidget);
+    expect(find.text('OCR confidence'), findsOneWidget);
+    expect(find.textContaining('ETB 100.00'), findsWidgets);
+  });
+
+  testWidgets('shows pending confirmation and awaiting owner SMS explanation', (tester) async {
+    final evidence = PaymentEvidenceSummary.fromJson({
+      'paymentId': 'p1',
+      'evidenceStatus': 'MANUAL_REVIEW',
+      'data': [
+        {
+          'id': 'ev-pending',
+          'paymentId': 'p1',
+          'businessId': 'biz-1',
+          'evidenceRole': 'CUSTOMER_PAYER_EVIDENCE',
+          'evidenceMatchStatus': 'MANUAL_REVIEW',
+          'imageUrl': '/api/v1/businesses/biz-1/payments/p1/evidence/ev-pending/image',
+          'imageMimeType': 'image/png',
+          'imageSize': 68,
+          'ocrExtractedData': {
+            'transactionRef': 'EA15GGT9FP',
+            'amountEtb': '100.00',
+            'direction': 'OUTGOING',
+            'transactionStatus': 'CONFIRMED',
+            'providerId': 'telebirr',
+          },
+          'ocrText': 'You have transferred ETB 100.00 to Adam',
+          'ocrConfidence': 0.95,
+          'mismatchReasons': [],
+          'missingFields': ['OWNER_RECEIVER_EVIDENCE'],
+          'comparisonResults': [],
+          'createdAt': '2026-12-30T18:00:00.000Z',
+          'updatedAt': '2026-12-30T18:00:01.000Z',
+        },
+      ],
+    });
+    final item = PaymentItem.fromJson({
+      'id': 'p1',
+      'businessId': 'biz-1',
+      'providerId': 'telebirr',
+      'providerName': 'Telebirr',
+      'senderId': 'SCAN',
+      'source': 'SCAN',
+      'transactionRef': 'EA15GGT9FP',
+      'amountEtb': '100.00',
+      'transactionAt': '2026-12-30T17:45:27.000Z',
+      'receivedAt': '2026-12-30T17:45:27.000Z',
+      'status': 'PENDING_CONFIRMATION',
+      'verificationStatus': 'UNVERIFIED',
+      'matchStatus': 'UNMATCHED',
+      'rewardStatus': 'NOT_PROCESSED',
+      'evidenceStatus': 'MANUAL_REVIEW',
+      'payerName': 'Firomsa',
+      'receiverName': 'Adam',
+      'smsMatched': false,
+      'ownerReceiverEvidence': {
+        'trusted': false,
+        'status': 'AWAITING_TRUSTED_OWNER_SMS',
+      },
+      'customerPayerEvidence': {
+        'present': true,
+        'status': 'MANUAL_REVIEW',
+        'awaitingOwnerConfirmation': true,
+      },
+      'coinsAwarded': 0,
+      'createdAt': '2026-12-30T17:45:27.000Z',
+      'updatedAt': '2026-12-30T17:45:27.000Z',
+    });
+    await _pump(tester, item, evidence: evidence);
+    expect(find.text('Waiting for owner incoming SMS'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text(
+        'Customer payment evidence received. Payment will be verified only after the trusted owner incoming SMS arrives.',
+      ),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Customer payment evidence'), findsOneWidget);
+    expect(
+      find.text(
+        'Customer payment evidence received. Payment will be verified only after the trusted owner incoming SMS arrives.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Waiting for trusted owner incoming SMS'), findsWidgets);
     expect(find.text('Process reward'), findsNothing);
   });
 

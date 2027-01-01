@@ -82,6 +82,7 @@ class _OwnerPaymentEvidenceScreenState extends ConsumerState<OwnerPaymentEvidenc
     final providers = <(String?, String)>[
       (null, l10n.ownerAll),
       ('ebirr', 'EBirr'),
+      ('coopay', 'COOPay'),
       ('telebirr', 'Telebirr'),
     ];
     final statuses = <String?>[

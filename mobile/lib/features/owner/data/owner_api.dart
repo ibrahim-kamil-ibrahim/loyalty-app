@@ -516,7 +516,6 @@ class OwnerApi {
     double? parserConfidence,
     String? parserReason,
     String? currency,
-    bool autoProcess = false,
   }) async {
     final response = await mapDioErrors(
       () => _dio.post<Map<String, dynamic>>(
@@ -530,7 +529,6 @@ class OwnerApi {
           'transactionTimeUnknown': transactionTimeUnknown,
           'direction': 'CREDIT',
           'statusHint': 'SUCCESS',
-          'autoProcess': autoProcess,
           'transactionRef': ?transactionRef,
           'customerPhone': ?customerPhone,
           'customerName': ?customerName,
@@ -630,12 +628,124 @@ class OwnerApi {
     return PaymentItem.fromJson(response.data!);
   }
 
+  Future<List<PaymentFsOrder>> fsOrders(
+    String businessId, {
+    String? search,
+    bool? active,
+    String? status,
+    int limit = 50,
+  }) async {
+    final data = await mapDioErrors(
+      () => _getMap('${_base(businessId)}/fs-orders', query: {
+        'limit': limit,
+        if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+        if (active != null) 'active': active ? 'true' : 'false',
+        if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
+      }),
+    );
+    return ((data['data'] as List<dynamic>?) ?? const [])
+        .whereType<Map>()
+        .map((row) => PaymentFsOrder.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
+  }
+
+  Future<Map<String, dynamic>> fsOrderDetail(String businessId, String orderId) async {
+    final data = await mapDioErrors(
+      () => _getMap('${_base(businessId)}/fs-orders/$orderId'),
+    );
+    return data;
+  }
+
+  Future<PaymentFsOrder> createFsOrder(
+    String businessId, {
+    required String fsNo,
+    String? guestName,
+    String? customerId,
+    String? orderInfo,
+    String? orderStatus,
+    String? externalSource,
+    String? externalReference,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/fs-orders',
+        data: {
+          'fsNo': fsNo.trim(),
+          if (guestName != null && guestName.trim().isNotEmpty)
+            'guestName': guestName.trim(),
+          if (customerId != null && customerId.isNotEmpty) 'customerId': customerId,
+          if (orderInfo != null && orderInfo.trim().isNotEmpty)
+            'orderInfo': orderInfo.trim(),
+          if (orderStatus != null && orderStatus.trim().isNotEmpty)
+            'orderStatus': orderStatus.trim(),
+          'externalSource': externalSource ?? 'MANUAL',
+          if (externalReference != null && externalReference.trim().isNotEmpty)
+            'externalReference': externalReference.trim(),
+        },
+      ),
+    );
+    return PaymentFsOrder.fromJson(response.data!);
+  }
+
+  Future<Map<String, dynamic>> importFsOrders(
+    String businessId,
+    List<Map<String, dynamic>> orders,
+  ) async {
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/fs-orders/import',
+        data: {'orders': orders},
+      ),
+    );
+    return response.data ?? const {};
+  }
+
+  Future<PaymentFsOrder> updateFsOrder(
+    String businessId,
+    String orderId, {
+    bool? active,
+    String? guestName,
+    String? orderInfo,
+    String? orderStatus,
+    String? customerId,
+    String? fsNo,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.patch<Map<String, dynamic>>(
+        '${_base(businessId)}/fs-orders/$orderId',
+        data: {
+          'active': ?active,
+          'guestName': ?guestName,
+          'orderInfo': ?orderInfo,
+          if (orderStatus != null && orderStatus.trim().isNotEmpty)
+            'orderStatus': orderStatus.trim(),
+          if (customerId != null && customerId.isNotEmpty) 'customerId': customerId,
+          if (fsNo != null && fsNo.trim().isNotEmpty) 'fsNo': fsNo.trim(),
+        },
+      ),
+    );
+    return PaymentFsOrder.fromJson(response.data!);
+  }
+
+  Future<PaymentItem> selectPaymentFsOrder(
+    String businessId,
+    String paymentId, {
+    required String fsOrderId,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/$paymentId/fs-order',
+        data: {'fsOrderId': fsOrderId},
+      ),
+    );
+    return PaymentItem.fromJson(response.data!);
+  }
+
   Future<PaymentItem> matchPaymentCustomer(
     String businessId,
     String paymentId, {
     String? customerId,
     String? phone,
-    bool autoProcess = false,
   }) async {
     final response = await mapDioErrors(
       () => _dio.post<Map<String, dynamic>>(
@@ -643,7 +753,6 @@ class OwnerApi {
         data: {
           'customerId': ?customerId,
           'phone': ?phone,
-          'autoProcess': autoProcess,
         },
       ),
     );
@@ -655,7 +764,6 @@ class OwnerApi {
     String paymentId, {
     required bool approved,
     String? note,
-    bool autoProcess = false,
     String? confirmedReference,
     String? confirmedAmountEtb,
     bool confirmPriorRewardedPayment = false,
@@ -665,7 +773,6 @@ class OwnerApi {
         '${_base(businessId)}/payments/$paymentId/verify',
         data: {
           'approved': approved,
-          'autoProcess': autoProcess,
           if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
           if (confirmedReference != null && confirmedReference.trim().isNotEmpty)
             'confirmedReference': confirmedReference.trim(),
@@ -748,6 +855,29 @@ class OwnerApi {
       () => _dio.post<Map<String, dynamic>>(
         '${_base(businessId)}/payments/$paymentId/evidence/process',
         data: {'evidenceId': evidenceId},
+      ),
+    );
+    return PaymentEvidenceItem.fromJson(response.data!);
+  }
+
+  Future<PaymentEvidenceItem> cropPaymentEvidence(
+    String businessId,
+    String paymentId,
+    String evidenceId, {
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+  }) async {
+    final response = await mapDioErrors(
+      () => _dio.post<Map<String, dynamic>>(
+        '${_base(businessId)}/payments/$paymentId/evidence/$evidenceId/crop',
+        data: {
+          'left': left,
+          'top': top,
+          'width': width,
+          'height': height,
+        },
       ),
     );
     return PaymentEvidenceItem.fromJson(response.data!);

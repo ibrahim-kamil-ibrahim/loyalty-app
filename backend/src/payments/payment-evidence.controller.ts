@@ -28,7 +28,9 @@ import {
   MAX_EVIDENCE_BYTES,
 } from '../uploads.js';
 import {
+  CropPaymentEvidenceInput,
   ProcessPaymentEvidenceInput,
+  UploadPaymentEvidenceInput,
   type PaymentEvidenceListResponse,
   type PaymentEvidenceResponse,
   type UploadPaymentEvidenceResponse,
@@ -67,7 +69,13 @@ export class PaymentEvidenceController {
     schema: {
       type: 'object',
       required: ['file'],
-      properties: { file: { type: 'string', format: 'binary' } },
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        evidenceRole: {
+          type: 'string',
+          enum: ['CUSTOMER_PAYER_EVIDENCE', 'OWNER_RECEIVER_EVIDENCE'],
+        },
+      },
     },
   })
   @ApiOkResponse({ description: 'Stores an optional customer screenshot evidence row.' })
@@ -75,9 +83,10 @@ export class PaymentEvidenceController {
     @Req() request: AuthenticatedRequest,
     @Param('businessId', ParseUUIDPipe) businessId: string,
     @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() input: UploadPaymentEvidenceInput,
     @UploadedFile() file?: Express.Multer.File,
   ): Promise<UploadPaymentEvidenceResponse> {
-    return this.evidence.upload(requireUser(request), businessId, paymentId, file);
+    return this.evidence.upload(requireUser(request), businessId, paymentId, file, input ?? {});
   }
 
   @Get(':paymentId/evidence')
@@ -102,6 +111,20 @@ export class PaymentEvidenceController {
     @Body() input: ProcessPaymentEvidenceInput,
   ): Promise<PaymentEvidenceResponse> {
     return this.evidence.process(requireUser(request), businessId, paymentId, input ?? {});
+  }
+
+  @Post(':paymentId/evidence/:evidenceId/crop')
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({ description: 'Crops the stored evidence image in place and reruns OCR.' })
+  crop(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Param('evidenceId', ParseUUIDPipe) evidenceId: string,
+    @Body() input: CropPaymentEvidenceInput,
+  ): Promise<PaymentEvidenceResponse> {
+    return this.evidence.crop(requireUser(request), businessId, paymentId, evidenceId, input);
   }
 
   @Get(':paymentId/evidence/:evidenceId/image')

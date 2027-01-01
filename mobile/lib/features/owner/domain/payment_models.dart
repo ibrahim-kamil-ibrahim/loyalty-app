@@ -285,6 +285,19 @@ class PaymentItem {
     this.receiptVerification,
     this.similarPayments = const [],
     this.priorRewardedPayments = const [],
+    this.ownerEvidenceTrusted,
+    this.ownerEvidenceStatus,
+    this.customerPayerEvidencePresent = false,
+    this.customerPayerEvidenceStatus,
+    this.customerPayerEvidenceAwaitingOwner = false,
+    this.fsOrderId,
+    this.fsNo,
+    this.fsOrderStatus,
+    this.fsOrderGuestName,
+    this.fsOrderCustomerId,
+    this.fsOrderOrderInfo,
+    this.workflowStage,
+    this.customerEvidenceMatched = false,
   });
 
   final String id;
@@ -356,12 +369,40 @@ class PaymentItem {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Explicit dual-SMS evidence state returned by the backend.
+  final bool? ownerEvidenceTrusted;
+  final String? ownerEvidenceStatus;
+  final bool customerPayerEvidencePresent;
+  final String? customerPayerEvidenceStatus;
+  final bool customerPayerEvidenceAwaitingOwner;
+
+  /// Mandatory FS No (hotel order id) link and explicit workflow state.
+  final String? fsOrderId;
+  final String? fsNo;
+  final String? fsOrderStatus;
+  final String? fsOrderGuestName;
+  final String? fsOrderCustomerId;
+  final String? fsOrderOrderInfo;
+  final String? workflowStage;
+  final bool customerEvidenceMatched;
+
   bool get isRewarded => rewardStatus == 'REWARDED' || status == 'REWARDED';
   bool get isNoReward => rewardStatus == 'NO_REWARD';
   bool get isRewardFailed => rewardStatus == 'REWARD_FAILED';
   bool get isReversed => status == 'REVERSED' || rewardStatus == 'REVERSED';
   bool get isVerified => verificationStatus == 'VERIFIED';
   bool get isPaymentFailed => status == 'FAILED';
+  bool get isPendingConfirmation => status == 'PENDING_CONFIRMATION';
+  bool get isManualReviewStatus => status == 'MANUAL_REVIEW';
+  bool get isMismatchedStatus => status == 'MISMATCHED';
+  bool get hasTrustedOwnerEvidence => ownerEvidenceTrusted ?? smsMatched;
+  bool get hasFsOrder => fsOrderId != null && fsNo != null && fsNo!.trim().isNotEmpty;
+  bool get waitingOwnerEvidence => workflowStage == 'WAITING_OWNER_EVIDENCE';
+  bool get waitingCustomerEvidence => workflowStage == 'WAITING_CUSTOMER_EVIDENCE';
+  bool get waitingCustomerIdentification =>
+      workflowStage == 'WAITING_CUSTOMER_IDENTIFICATION';
+  bool get waitingFsNo => workflowStage == 'WAITING_FS_NO';
+  bool get readyForReward => workflowStage == 'READY_FOR_REWARD';
   bool get isMatched => matchStatus != 'UNMATCHED' && customerId != null;
   bool get needsCustomer => !isMatched && status != 'IGNORED' && status != 'DUPLICATE';
   bool get isIgnored => status == 'IGNORED';
@@ -370,7 +411,13 @@ class PaymentItem {
   /// A reward retry is only valid for a verified payment whose reward hit a
   /// genuine recoverable processing failure. NO_REWARD is terminal/no-retry.
   bool get canRetryReward =>
-      isVerified && isMatched && isRewardFailed && !isReversed && !isIgnored && !isDuplicate;
+      isVerified &&
+      isMatched &&
+      hasFsOrder &&
+      isRewardFailed &&
+      !isReversed &&
+      !isIgnored &&
+      !isDuplicate;
 
   factory PaymentItem.fromJson(Map<String, dynamic> json) => PaymentItem(
         id: json['id'] as String,
@@ -448,7 +495,105 @@ class PaymentItem {
             DateTime.now().toUtc(),
         updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
             DateTime.now().toUtc(),
+        ownerEvidenceTrusted: json['ownerEvidenceTrusted'] as bool? ??
+            (json['ownerReceiverEvidence'] is Map
+                ? (json['ownerReceiverEvidence'] as Map)['trusted'] as bool?
+                : null),
+        ownerEvidenceStatus: json['ownerReceiverEvidence'] is Map
+            ? (json['ownerReceiverEvidence'] as Map)['status'] as String?
+            : null,
+        customerPayerEvidencePresent: json['customerPayerEvidence'] is Map &&
+            (json['customerPayerEvidence'] as Map)['present'] == true,
+        customerPayerEvidenceStatus: json['customerPayerEvidence'] is Map
+            ? (json['customerPayerEvidence'] as Map)['status'] as String?
+            : null,
+        customerPayerEvidenceAwaitingOwner: json['customerPayerEvidence'] is Map &&
+            (json['customerPayerEvidence'] as Map)['awaitingOwnerConfirmation'] == true,
+        fsOrderId: json['fsOrderId'] as String?,
+        fsNo: json['fsNo'] as String?,
+        fsOrderStatus: json['fsOrderStatus'] as String?,
+        fsOrderGuestName: json['fsOrderGuestName'] as String?,
+        fsOrderCustomerId: json['fsOrderCustomerId'] as String?,
+        fsOrderOrderInfo: json['fsOrderOrderInfo'] as String?,
+        workflowStage: json['workflowStage'] as String?,
+        customerEvidenceMatched: json['customerEvidenceMatched'] as bool? ?? false,
       );
+}
+
+/// WAFA-managed FS No (hotel Order ID) record for mandatory payment linking.
+class PaymentFsOrder {
+  const PaymentFsOrder({
+    required this.id,
+    required this.businessId,
+    required this.fsNo,
+    required this.active,
+    required this.eligible,
+    required this.orderStatus,
+    this.customerId,
+    this.customerName,
+    this.customerPhone,
+    this.guestName,
+    this.orderInfo,
+    this.externalSource = 'MANUAL',
+    this.externalReference,
+    this.linkedPaymentId,
+    this.linkedPaymentStatus,
+    this.linkedPaymentRewardStatus,
+    this.linkedPaymentRef,
+    this.linkedPaymentAmountEtb,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  final String id;
+  final String businessId;
+  final String fsNo;
+  final String? customerId;
+  final String? customerName;
+  final String? customerPhone;
+  final String? guestName;
+  final String? orderInfo;
+  final String orderStatus;
+  final bool active;
+  final bool eligible;
+  final String externalSource;
+  final String? externalReference;
+  final String? linkedPaymentId;
+  final String? linkedPaymentStatus;
+  final String? linkedPaymentRewardStatus;
+  final String? linkedPaymentRef;
+  final String? linkedPaymentAmountEtb;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  factory PaymentFsOrder.fromJson(Map<String, dynamic> json) {
+    final linked = json['linkedPayment'] is Map
+        ? Map<String, dynamic>.from(json['linkedPayment'] as Map)
+        : null;
+    return PaymentFsOrder(
+      id: json['id'] as String,
+      businessId: json['businessId'] as String? ?? '',
+      fsNo: json['fsNo'] as String? ?? '',
+      customerId: json['customerId'] as String?,
+      customerName: json['customerName'] as String?,
+      customerPhone: json['customerPhone'] as String?,
+      guestName: json['guestName'] as String?,
+      orderInfo: json['orderInfo'] as String?,
+      orderStatus: json['orderStatus'] as String? ?? 'OPEN',
+      active: json['active'] as bool? ?? true,
+      eligible: json['eligible'] as bool? ?? (json['active'] as bool? ?? true),
+      externalSource: json['externalSource'] as String? ?? 'MANUAL',
+      externalReference: json['externalReference'] as String?,
+      linkedPaymentId:
+          linked?['id'] as String? ?? json['linkedPaymentId'] as String?,
+      linkedPaymentStatus: linked?['status'] as String?,
+      linkedPaymentRewardStatus: linked?['rewardStatus'] as String?,
+      linkedPaymentRef: linked?['transactionRef'] as String?,
+      linkedPaymentAmountEtb: linked?['amountEtb']?.toString(),
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '')?.toUtc(),
+      updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc(),
+    );
+  }
 }
 
 class PaymentEvidenceItem {
@@ -457,10 +602,12 @@ class PaymentEvidenceItem {
     required this.paymentId,
     required this.businessId,
     required this.evidenceMatchStatus,
+    this.evidenceRole,
     required this.imageUrl,
     required this.imageMimeType,
     required this.imageSize,
     required this.ocrExtractedData,
+    this.ocrText,
     required this.ocrConfidence,
     required this.mismatchReasons,
     required this.missingFields,
@@ -473,10 +620,14 @@ class PaymentEvidenceItem {
   final String paymentId;
   final String businessId;
   final String evidenceMatchStatus;
+  final String? evidenceRole;
   final String imageUrl;
   final String imageMimeType;
   final int imageSize;
   final Map<String, dynamic>? ocrExtractedData;
+
+  /// Raw OCR text from the last OCR pass. Shown to the owner to verify/crop.
+  final String? ocrText;
   final double? ocrConfidence;
   final List<String> mismatchReasons;
   final List<String> missingFields;
@@ -490,6 +641,13 @@ class PaymentEvidenceItem {
   bool get isMismatched => evidenceMatchStatus == 'MISMATCHED';
   bool get isManualReview => evidenceMatchStatus == 'MANUAL_REVIEW';
   bool get isOcrFailed => evidenceMatchStatus == 'OCR_FAILED';
+  bool get isCustomerPayerEvidence =>
+      evidenceRole == 'CUSTOMER_PAYER_EVIDENCE' ||
+      ocrExtractedData?['evidenceRole'] == 'CUSTOMER_PAYER_EVIDENCE' ||
+      ocrExtractedData?['direction'] == 'OUTGOING';
+  bool get isOwnerReceiverEvidence =>
+      evidenceRole == 'OWNER_RECEIVER_EVIDENCE' ||
+      ocrExtractedData?['evidenceRole'] == 'OWNER_RECEIVER_EVIDENCE';
   bool get canRetryOcr =>
       evidenceMatchStatus == 'PENDING' ||
       evidenceMatchStatus == 'OCR_FAILED' ||
@@ -500,12 +658,19 @@ class PaymentEvidenceItem {
         paymentId: json['paymentId'] as String,
         businessId: json['businessId'] as String,
         evidenceMatchStatus: json['evidenceMatchStatus'] as String? ?? 'PENDING',
+        evidenceRole: json['evidenceRole'] as String?,
         imageUrl: json['imageUrl'] as String? ?? '',
         imageMimeType: json['imageMimeType'] as String? ?? 'image/png',
         imageSize: (json['imageSize'] as num?)?.toInt() ?? 0,
         ocrExtractedData: json['ocrExtractedData'] is Map
             ? Map<String, dynamic>.from(json['ocrExtractedData'] as Map)
             : null,
+        ocrText: json['ocrText'] is String
+            ? json['ocrText'] as String
+            : (json['ocrExtractedData'] is Map &&
+                    (json['ocrExtractedData'] as Map)['ocrText'] is String
+                ? (json['ocrExtractedData'] as Map)['ocrText'] as String
+                : null),
         ocrConfidence: (json['ocrConfidence'] as num?)?.toDouble(),
         mismatchReasons: ((json['mismatchReasons'] as List<dynamic>?) ?? const [])
             .whereType<String>()
@@ -726,7 +891,11 @@ class PaymentScanRequest {
     this.customerCode,
     this.inputSource,
     this.classification,
+    this.evidenceRole,
   });
+
+  /// CUSTOMER_PAYER_EVIDENCE | OWNER_RECEIVER_EVIDENCE
+  final String? evidenceRole;
 
   /// QR | OCR | MANUAL
   final String captureType;
@@ -777,6 +946,8 @@ class PaymentScanRequest {
           'inputSource': inputSource,
         if (classification != null && classification!.isNotEmpty)
           'classification': classification,
+        if (evidenceRole != null && evidenceRole!.isNotEmpty)
+          'evidenceRole': evidenceRole,
         'idempotencyKey': idempotencyKey,
         if (transactionRef != null && transactionRef!.trim().isNotEmpty)
           'transactionRef': transactionRef!.trim(),
@@ -948,28 +1119,24 @@ const defaultPaymentProviderIds = <String>{
 class PaymentProcessingSettings {
   const PaymentProcessingSettings({
     this.monitoringEnabled = false,
-    this.autoProcessTrusted = false,
     this.manualReviewUncertain = true,
     this.showNotificationPreview = false,
     this.enabledProviderIds = defaultPaymentProviderIds,
   });
 
   final bool monitoringEnabled;
-  final bool autoProcessTrusted;
   final bool manualReviewUncertain;
   final bool showNotificationPreview;
   final Set<String> enabledProviderIds;
 
   PaymentProcessingSettings copyWith({
     bool? monitoringEnabled,
-    bool? autoProcessTrusted,
     bool? manualReviewUncertain,
     bool? showNotificationPreview,
     Set<String>? enabledProviderIds,
   }) =>
       PaymentProcessingSettings(
         monitoringEnabled: monitoringEnabled ?? this.monitoringEnabled,
-        autoProcessTrusted: autoProcessTrusted ?? this.autoProcessTrusted,
         manualReviewUncertain: manualReviewUncertain ?? this.manualReviewUncertain,
         showNotificationPreview: showNotificationPreview ?? this.showNotificationPreview,
         enabledProviderIds: enabledProviderIds ?? this.enabledProviderIds,

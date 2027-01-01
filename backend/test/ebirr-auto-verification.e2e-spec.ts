@@ -61,11 +61,78 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       .set(as(token))
       .send(payload(overrides));
 
+  let supportCounter = 0;
+  const nextSupportId = () => `${++supportCounter}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+  /** Test fixture for the workflow events already covered by dual-SMS E2E. */
+  const completeReward = async (
+    paymentId: string,
+    opts: { token?: string; business?: string } = {},
+  ) => {
+    const token = opts.token ?? owner1Token;
+    const business = opts.business ?? businessA;
+    const payment = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
+    const meta =
+      typeof payment.metadata === 'object' && payment.metadata !== null && !Array.isArray(payment.metadata)
+        ? (payment.metadata as Record<string, unknown>)
+        : {};
+    if (!(await prisma.paymentEvidence.findFirst({ where: { paymentId, evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' } }))) {
+      await prisma.paymentEvidence.create({
+        data: {
+          paymentId,
+          businessId: business,
+          originalImagePath: 'test-fixture.png',
+          imageMimeType: 'image/png',
+          imageSize: 1,
+          imageHash: nextSupportId().padStart(64, '0').slice(0, 64),
+          evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+          evidenceMatchStatus: 'MATCHED',
+          ocrExtractedData: {
+            providerId: payment.providerId,
+            transactionRef: payment.transactionRef,
+            amountEtb: payment.amountEtb.toString(),
+            direction: 'OUTGOING',
+            transactionStatus: 'CONFIRMED',
+          },
+        },
+      });
+    }
+    await prisma.paymentTransaction.update({
+      where: { id: paymentId },
+      data: {
+        evidenceStatus: 'MATCHED',
+        verificationStatus: 'VERIFIED',
+        status: payment.customerId ? 'VERIFIED' : 'PENDING_CUSTOMER_MATCH',
+        failureReason: null,
+        metadata: {
+          ...meta,
+          ownerEvidence: { ...(meta.ownerEvidence as object), trusted: true, source: 'TRUSTED_OWNER_SMS' },
+        },
+      },
+    });
+    const fsNo = `FS-${nextSupportId()}`;
+    const fsOrder = await prisma.paymentFsOrder.create({
+      data: {
+        businessId: business,
+        fsNo,
+        fsNoNormalized: fsNo.toUpperCase(),
+        orderStatus: 'OPEN',
+        active: true,
+      },
+    });
+    const selected = await api()
+      .post(`/api/v1/businesses/${business}/payments/${paymentId}/fs-order`)
+      .set(as(token))
+      .send({ fsOrderId: fsOrder.id })
+      .expect(200);
+    return selected.body as Record<string, unknown>;
+  };
+
   beforeAll(async () => {
     prisma = new PrismaService({ getOrThrow: () => TEST_URL } as unknown as ConfigService);
     await prisma.$connect();
     await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "owner_payment_devices", "income_expense_entry_history",
+      `TRUNCATE TABLE "payment_fs_orders", "payment_evidence", "owner_payment_devices", "income_expense_entry_history",
          "income_expense_entries", "income_expense_accounts", "payment_receiving_accounts",
          "payment_payer_aliases", "payment_settings", "payment_transactions", "audit_logs",
          "fraud_flags", "transactions", "redemptions", "coin_wallets", "services", "staff",
@@ -174,6 +241,29 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       providerId: 'ebirr',
       transactionRef: '803054471133',
       amountEtb: '5',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+      customerId: clientId,
+    });
+    expect(res.body.rewardCoins).toBeNull();
+    const pendingRow = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: res.body.payment.id },
+    });
+    const pendingMeta = pendingRow.metadata as Record<string, Record<string, unknown>>;
+    expect(pendingMeta.ebirr).toMatchObject({
+      workflowStage: 'CUSTOMER_EVIDENCE_REQUIRED',
+      autoVerified: true,
+      autoRewarded: false,
+      deviceTrusted: true,
+      receiverEvidence: 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT',
+      verificationReason: 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT',
+    });
+
+    const completed = await completeReward(res.body.payment.id);
+    expect(completed).toMatchObject({
       status: 'REWARDED',
       verificationStatus: 'VERIFIED',
       matchStatus: 'MATCHED',
@@ -181,9 +271,6 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       coinsAwarded: 5,
       customerId: clientId,
     });
-    expect(res.body.rewardCoins).toBe(5);
-    expect(res.body.rewardError).toBeNull();
-
     const row = await prisma.paymentTransaction.findUniqueOrThrow({
       where: { id: res.body.payment.id },
     });
@@ -241,6 +328,7 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     });
     const primary = rows.find((row) => row.status !== 'DUPLICATE');
     expect(primary).toBeTruthy();
+    expect((await completeReward(primary!.id)).status).toBe('REWARDED');
     expect(
       await prisma.transaction.count({
         where: { businessId: businessA, referenceId: `payment:${primary!.id}`, type: 'EARN' },
@@ -365,39 +453,37 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       customerName: 'Unknown Person',
     }).expect(201);
     expect(res.body.payment).toMatchObject({
-      status: 'PENDING_CUSTOMER_MATCH',
-      verificationStatus: 'VERIFIED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
       matchStatus: 'UNMATCHED',
+      customerId: null,
     });
     expect(res.body.rewardCoins).toBeNull();
     const row = await prisma.paymentTransaction.findUniqueOrThrow({
       where: { id: res.body.payment.id },
     });
     const meta = row.metadata as Record<string, Record<string, unknown>>;
-    expect(meta.ebirr.workflowStage).toBe('CUSTOMER_MATCH_REQUIRED');
+    expect(meta.ebirr.workflowStage).toBe('CUSTOMER_EVIDENCE_REQUIRED');
   });
 
-  it('auto-joins an existing client without a business wallet once', async () => {
+  it('does not auto-create a wallet or reward for an unjoined client without wallet', async () => {
     const res = await ingest({
       transactionRef: '803054471216',
       customerPhone: NO_WALLET_PHONE,
       customerName: 'No Wallet Client',
     }).expect(201);
     expect(res.body.payment).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
-      matchStatus: 'MATCHED',
-      customerId: noWalletClientId,
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      matchStatus: 'UNMATCHED',
+      customerId: null,
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
     });
-    expect(res.body.rewardCoins).toBe(5);
-    const wallet = await prisma.coinWallet.findUniqueOrThrow({
-      where: { customerId_businessId: { customerId: noWalletClientId, businessId: businessA } },
-    });
-    expect(wallet.balance).toBe(5);
-    expect(wallet.customerCode).toBeTruthy();
+    expect(res.body.rewardCoins).toBeNull();
     expect(
       await prisma.coinWallet.count({ where: { customerId: noWalletClientId, businessId: businessA } }),
-    ).toBe(1);
+    ).toBe(0);
 
     const replay = await ingest({
       transactionRef: '803054471216',
@@ -405,11 +491,6 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       customerName: 'No Wallet Client',
     }).expect(201);
     expect(replay.body.duplicate).toBe(true);
-    expect(
-      (await prisma.coinWallet.findUniqueOrThrow({
-        where: { customerId_businessId: { customerId: noWalletClientId, businessId: businessA } },
-      })).balance,
-    ).toBe(5);
   });
 
   it('keeps a verified EBirr payment VERIFIED with NO_REWARD when calculated coins are zero', async () => {
@@ -423,7 +504,9 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     });
     try {
       const res = await ingest({ transactionRef: '803054471230' }).expect(201);
-      expect(res.body.payment).toMatchObject({
+      expect(res.body.payment.status).toBe('PENDING_CONFIRMATION');
+      const completed = await completeReward(res.body.payment.id);
+      expect(completed).toMatchObject({
         status: 'VERIFIED',
         verificationStatus: 'VERIFIED',
         matchStatus: 'MATCHED',
@@ -433,8 +516,6 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
         failureReason: null,
         transactionId: null,
       });
-      expect(res.body.rewardCoins).toBe(0);
-      expect(res.body.rewardError).toBeNull();
 
       const row = await prisma.paymentTransaction.findUniqueOrThrow({
         where: { id: res.body.payment.id },
@@ -511,7 +592,9 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     try {
       const res = await ingest({ transactionRef: '803054471231' }).expect(201);
       paymentId = res.body.payment.id as string;
-      expect(res.body.payment).toMatchObject({
+      expect(res.body.payment.status).toBe('PENDING_CONFIRMATION');
+      const completed = await completeReward(paymentId);
+      expect(completed).toMatchObject({
         status: 'VERIFIED',
         verificationStatus: 'VERIFIED',
         matchStatus: 'MATCHED',
@@ -520,8 +603,6 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
         coinsAwarded: 0,
         failureReason: null,
       });
-      expect(res.body.rewardCoins).toBeNull();
-      expect(res.body.rewardError).toContain('no active coin rule');
 
       const failedRow = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
       expect(failedRow.status).toBe('VERIFIED');
@@ -639,13 +720,20 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
       .expect(200);
     expect(incoming.body.payment).toMatchObject({
       transactionRef: '803054471250',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+    });
+    expect(incoming.body.rewardCoins).toBeNull();
+    const incomingCompleted = await completeReward(incoming.body.payment.id);
+    expect(incomingCompleted).toMatchObject({
       status: 'REWARDED',
       verificationStatus: 'VERIFIED',
-      matchStatus: 'MATCHED',
       rewardStatus: 'REWARDED',
       coinsAwarded: 5,
     });
-    expect(incoming.body.rewardCoins).toBe(5);
 
     const duplicate = await api()
       .post('/api/v1/sms/ingest')
@@ -683,9 +771,16 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     }).expect(201);
     expect(res.body.payment).toMatchObject({
       transactionRef: '803054471251',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      matchStatus: 'MATCHED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+    });
+    const lateCompleted = await completeReward(res.body.payment.id);
+    expect(lateCompleted).toMatchObject({
       status: 'REWARDED',
       verificationStatus: 'VERIFIED',
-      matchStatus: 'MATCHED',
       rewardStatus: 'REWARDED',
       coinsAwarded: 5,
     });
@@ -733,13 +828,21 @@ describeWithDb('EBirr automatic verification and reward (e2e)', () => {
     }).expect(201);
     expect(reconciled.body.payment).toMatchObject({
       id: scanId,
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
+      transactionRef: '803054471252',
+    });
+    expect(reconciled.body.rewardCoins).toBeNull();
+    const scanCompleted = await completeReward(scanId);
+    expect(scanCompleted).toMatchObject({
+      id: scanId,
       status: 'REWARDED',
       verificationStatus: 'VERIFIED',
       rewardStatus: 'REWARDED',
       coinsAwarded: 5,
-      transactionRef: '803054471252',
     });
-    expect(reconciled.body.rewardCoins).toBe(5);
     const row = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: scanId } });
     const metadata = row.metadata as Record<string, Record<string, unknown>>;
     expect(metadata.ebirr).toMatchObject({

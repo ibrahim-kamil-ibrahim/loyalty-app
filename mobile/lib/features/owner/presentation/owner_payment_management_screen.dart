@@ -32,6 +32,12 @@ class OwnerPaymentManagementScreen extends ConsumerWidget {
         '/owner/payment-evidence',
       ),
       (
+        Icons.confirmation_number_outlined,
+        l10n.ownerFsNoRegistryTitle,
+        l10n.ownerFsNoRegistryHint,
+        '/owner/fs-orders',
+      ),
+      (
         Icons.account_balance_outlined,
         l10n.ownerReceivingAccounts,
         l10n.ownerReceivingAccountsHint,

@@ -35,6 +35,7 @@ export type ReceiptOcrExtraction = {
   payerAccountMasked: string | null;
   receiverName: string | null;
   receiverAccount: string | null;
+  receiverPhone: string | null;
   receiptUrl: string | null;
   parserTemplate: string | null;
   parserConfidence: number | null;
@@ -54,6 +55,7 @@ const EMPTY_EXTRACTION: ReceiptOcrExtraction = {
   payerAccountMasked: null,
   receiverName: null,
   receiverAccount: null,
+  receiverPhone: null,
   receiptUrl: null,
   parserTemplate: null,
   parserConfidence: null,
@@ -517,15 +519,100 @@ function extractExtractionFields(
     payerAccountMasked,
     receiverName,
     receiverAccount,
+    receiverPhone: null,
     receiptUrl: extractReceiptUrl(text),
   };
 }
 
+/**
+ * Payer-side (customer outgoing) messages contain the sender in "Dear X" and
+ * the payee in "to X (phone)" / "Transaction To: X". The incoming parsers
+ * intentionally treat "Dear" as the receiver and "from" as the payer, so for
+ * confirmed outgoing evidence we extract the opposite side explicitly.
+ */
+function extractOutgoingParties(text: string): {
+  payerName: string | null;
+  payerPhone: string | null;
+  receiverName: string | null;
+  receiverPhone: string | null;
+} {
+  let payerName: string | null = null;
+  let payerPhone: string | null = null;
+  const dear = /\bDear\s+([A-Za-z][A-Za-z .'-]{1,70}?)(?=\s+(?:you|your)\b|[,.;\n]|$)/i.exec(
+    text,
+  );
+  if (dear && !/^(?:customer|client|user|member|valued)\b/i.test(dear[1].trim())) {
+    payerName = titleName(dear[1].replace(/\s+/g, ' ').trim());
+  }
+  const explicitFrom = /\bfrom\s+([A-Za-z][A-Za-z .'-]{1,70}?)\s*\(\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8})\s*\)/i.exec(
+    text,
+  );
+  if (explicitFrom) {
+    payerName = payerName ?? titleName(explicitFrom[1].trim());
+    payerPhone = normalizeCustomerPhone(explicitFrom[2]);
+  }
+
+  let receiverName: string | null = null;
+  let receiverPhone: string | null = null;
+  const toNamePhone =
+    /\b(?:to|Transaction\s+To\s*:?)\s+([A-Za-z][A-Za-z .'-]{1,80}?)\s*\(\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8}|2519\*+[0-9]{4}|0[79]\d?\*+[0-9]{4})\s*\)/i.exec(
+      text,
+    );
+  if (toNamePhone) {
+    receiverName = titleName(toNamePhone[1].trim());
+    receiverPhone =
+      normalizeCustomerPhone(toNamePhone[2]) ??
+      normalizeCustomerPhone(toNamePhone[2].replace(/\*/g, ''));
+  }
+  if (!receiverName) {
+    const labelled = /\bTransaction\s+To\s*:\s*([^\n,;.]{2,80})/i.exec(text);
+    if (labelled) receiverName = titleName(labelled[1].trim());
+  }
+  if (!receiverName) {
+    const toName =
+      /\b(?:sent|transferred|paid)\s+(?:ETB|Birr)?\s*[0-9][0-9,.]*(?:\s*(?:ETB|Birr))?\s+to\s+([A-Za-z][A-Za-z .'-]{1,80}?)(?=\s+(?:at|on|with|from)\b|[,.;\n]|\s*\()/i.exec(
+        text,
+      );
+    if (toName) receiverName = titleName(toName[1].trim());
+  }
+  if (!receiverName) {
+    const toToken =
+      /\bto\s+([A-Za-z][A-Za-z .'-]{1,80}?)(?=\s+(?:at|on|with)\s+\d|[,.;\n]|$)/i.exec(text);
+    if (toToken && !/^(?:account|your|the|my|our|wallet)\b/i.test(toToken[1].trim())) {
+      receiverName = titleName(toToken[1].trim());
+    }
+  }
+  return { payerName, payerPhone, receiverName, receiverPhone };
+}
+
 function extractTelebirrFields(text: string): ReceiptOcrExtraction {
   const parsed = parseTelebirrSms('Telebirr', text, new Date().toISOString());
+  const classification = mergeClassification(parsed.classification, text);
+  if (classification === 'OUTGOING_PAYMENT') {
+    const outgoing = extractOutgoingParties(text);
+    return {
+      providerId: 'telebirr',
+      classification,
+      transactionRef: parsed.transactionRef,
+      amountEtb: normalizedOcrAmount(parsed.amountEtb),
+      transactionAt: parsed.transactionAt,
+      transactionDate: parsed.transactionDate,
+      transactionTimeUnknown: parsed.transactionTimeUnknown,
+      payerName: outgoing.payerName ?? parsed.customerName,
+      payerPhone: outgoing.payerPhone ?? null,
+      payerAccountMasked: parsed.payerAccountMasked,
+      receiverName: outgoing.receiverName ?? parsed.receiverName,
+      receiverAccount: parsed.receiverAccount,
+      receiverPhone: outgoing.receiverPhone,
+      receiptUrl: parsed.receiptUrl ?? extractReceiptUrl(text),
+      parserTemplate: parsed.parserTemplate,
+      parserConfidence: parsed.parserConfidence,
+      reason: parsed.reason,
+    };
+  }
   return {
     providerId: 'telebirr',
-    classification: mergeClassification(parsed.classification, text),
+    classification,
     transactionRef: parsed.transactionRef,
     amountEtb: normalizedOcrAmount(parsed.amountEtb),
     transactionAt: parsed.transactionAt,
@@ -536,6 +623,7 @@ function extractTelebirrFields(text: string): ReceiptOcrExtraction {
     payerAccountMasked: parsed.payerAccountMasked,
     receiverName: parsed.receiverName,
     receiverAccount: parsed.receiverAccount,
+    receiverPhone: null,
     receiptUrl: parsed.receiptUrl ?? extractReceiptUrl(text),
     parserTemplate: parsed.parserTemplate,
     parserConfidence: parsed.parserConfidence,
@@ -545,9 +633,32 @@ function extractTelebirrFields(text: string): ReceiptOcrExtraction {
 
 function extractEbirrFields(text: string): ReceiptOcrExtraction {
   const parsed = parseEbirrSms('EBIRR', text, new Date().toISOString());
+  const classification = mergeClassification(parsed.classification, text);
+  if (classification === 'OUTGOING_PAYMENT') {
+    const outgoing = extractOutgoingParties(text);
+    return {
+      providerId: 'ebirr',
+      classification,
+      transactionRef: parsed.transactionRef,
+      amountEtb: normalizedOcrAmount(parsed.amountEtb),
+      transactionAt: parsed.transactionAt,
+      transactionDate: parsed.transactionDate,
+      transactionTimeUnknown: parsed.transactionTimeUnknown,
+      payerName: outgoing.payerName ?? parsed.customerName,
+      payerPhone: outgoing.payerPhone ?? null,
+      payerAccountMasked: parsed.payerAccountMasked,
+      receiverName: outgoing.receiverName ?? parsed.receiverName,
+      receiverAccount: parsed.receiverAccount,
+      receiverPhone: outgoing.receiverPhone,
+      receiptUrl: parsed.receiptUrl ?? extractReceiptUrl(text),
+      parserTemplate: parsed.parserTemplate,
+      parserConfidence: parsed.parserConfidence,
+      reason: parsed.reason,
+    };
+  }
   return {
     providerId: 'ebirr',
-    classification: mergeClassification(parsed.classification, text),
+    classification,
     transactionRef: parsed.transactionRef,
     amountEtb: normalizedOcrAmount(parsed.amountEtb),
     transactionAt: parsed.transactionAt,
@@ -558,10 +669,22 @@ function extractEbirrFields(text: string): ReceiptOcrExtraction {
     payerAccountMasked: parsed.payerAccountMasked,
     receiverName: parsed.receiverName,
     receiverAccount: parsed.receiverAccount,
+    receiverPhone: null,
     receiptUrl: parsed.receiptUrl ?? extractReceiptUrl(text),
     parserTemplate: parsed.parserTemplate,
     parserConfidence: parsed.parserConfidence,
     reason: parsed.reason,
+  };
+}
+
+function extractCoopayFields(text: string): ReceiptOcrExtraction {
+  const base = extractEbirrFields(text);
+  return {
+    ...base,
+    providerId: 'coopay',
+    parserTemplate: base.parserTemplate
+      ? base.parserTemplate.replace(/^ebirr-/, 'coopay-')
+      : 'coopay-ocr-1',
   };
 }
 
@@ -576,6 +699,7 @@ export function extractReceiptFieldsFromOcr(
   // forced into generic EBirr).
   const providerId = detectProviderFromOcrText(text) ?? hint;
   if (providerId === 'telebirr') return extractTelebirrFields(text);
+  if (providerId === 'coopay') return extractCoopayFields(text);
   if (providerId === 'ebirr') return extractEbirrFields(text);
   if (providerId) {
     const fields = extractExtractionFields(text);

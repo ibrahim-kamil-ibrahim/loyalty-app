@@ -322,24 +322,21 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       final recognized = await recognizer.processImage(InputImage.fromFilePath(path));
       if (!mounted) return;
       final draft = PaymentReceiptOcrParser.parse(recognized.text);
-      if (draft.isOutgoingOrDebit ||
-          (draft.classification != null &&
-              draft.classification != 'INCOMING_PAYMENT' &&
-              draft.classification != 'UNKNOWN')) {
-        // Reject payer-side/debit evidence immediately; never keep a pending
-        // record or let the owner manually approve it.
+      if (draft.classification == 'PAYMENT_FAILED' ||
+          draft.classification == 'PAYMENT_REVERSAL' ||
+          draft.classification == 'OTP_ONLY') {
+        // Failed, reversed or OTP-only messages are not successful payments
+        // and never enter the verification workflow.
         try {
           final file = File(path);
           if (file.existsSync()) file.deleteSync();
         } catch (_) {}
         if (mounted) {
-          final message = draft.isOutgoingOrDebit
-              ? l10n.scanDebitBlocked
-              : draft.classification == 'PAYMENT_FAILED'
-                  ? l10n.shareParserPaymentFailed
-                  : draft.classification == 'PAYMENT_REVERSAL'
-                      ? l10n.shareParserPaymentReversed
-                      : l10n.scanIncomingOnly;
+          final message = draft.classification == 'PAYMENT_REVERSAL'
+              ? l10n.shareParserPaymentReversed
+              : draft.classification == 'OTP_ONLY'
+                  ? l10n.shareParserNotPayment
+                  : l10n.shareParserPaymentFailed;
           ownerSnack(context, message, error: true);
         }
         return;
@@ -359,7 +356,12 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
           });
         }
       }
-      ownerSnack(context, l10n.scanOcrSuccess);
+      ownerSnack(
+        context,
+        draft.isOutgoingOrDebit
+            ? l10n.scanCustomerPayerEvidenceDetected
+            : l10n.scanOcrSuccess,
+      );
     } catch (_) {
       // Keep the image so the server OCR can still read it and return
       // Manual review; the user can fill any missing fields.
@@ -480,10 +482,15 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
         ownerSnack(context, l10n.scanPrefillReviewHint);
         return;
       case SharedTextParseStatus.outgoingPayerMessage:
-        _showSharedResultDialog(
-          title: l10n.shareBlockedTitle,
-          message: l10n.shareParserOutgoingPayer,
+        // Customer-side outgoing payer messages are valid payer evidence. They
+        // can prefill the form but never verify or reward without trusted
+        // owner incoming SMS confirmation.
+        _discardPendingImage();
+        _applyOcrDraft(
+          PaymentReceiptOcrParser.parse(rawText),
+          inputSource: source,
         );
+        ownerSnack(context, l10n.scanCustomerPayerEvidenceDetected);
         return;
       case SharedTextParseStatus.blocked:
         _showSharedResultDialog(
@@ -708,11 +715,23 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       return value.isEmpty ? null : value;
     }
 
+    String? evidenceRole;
+    if (_classification == 'OUTGOING_PAYMENT') {
+      evidenceRole = 'CUSTOMER_PAYER_EVIDENCE';
+    } else if (_classification == 'INCOMING_PAYMENT') {
+      evidenceRole = 'OWNER_RECEIVER_EVIDENCE';
+    } else if ((_captureType == 'OCR' || _pendingImagePath != null) &&
+        (_classification == null || _classification == 'UNKNOWN')) {
+      // Blurry/unreadable photo evidence is held for manual review as
+      // customer payer evidence, never classified as outgoing or rejected.
+      evidenceRole = 'CUSTOMER_PAYER_EVIDENCE';
+    }
     return PaymentScanRequest(
       captureType: _captureType,
       providerId: _providerId,
       amountEtb: amount,
       classification: _classification,
+      evidenceRole: evidenceRole,
       transactionAt: _transactionAt,
       transactionDate: _transactionDate,
       transactionTimeUnknown: _transactionTimeUnknown,

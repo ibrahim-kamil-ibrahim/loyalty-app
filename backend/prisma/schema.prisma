@@ -112,6 +112,9 @@ enum FraudFlagType {
 enum PaymentStatus {
   PENDING
   PENDING_CUSTOMER_MATCH
+  PENDING_CONFIRMATION
+  MANUAL_REVIEW
+  MISMATCHED
   VERIFIED
   REWARDED
   REVERSED
@@ -150,6 +153,11 @@ enum PaymentEvidenceStatus {
   MISMATCHED
   MANUAL_REVIEW
   OCR_FAILED
+}
+
+enum PaymentEvidenceRole {
+  CUSTOMER_PAYER_EVIDENCE
+  OWNER_RECEIVER_EVIDENCE
 }
 
 enum PaymentPayerAliasStatus {
@@ -211,6 +219,9 @@ model User {
   paymentSmsReviewsCreated  PaymentSmsReview[] @relation("PaymentSmsReviewCreator")
   paymentSmsReviewsReviewed PaymentSmsReview[] @relation("PaymentSmsReviewer")
   paymentEvidenceUploaded   PaymentEvidence[]  @relation("PaymentEvidenceUploader")
+  fsOrdersCustomer          PaymentFsOrder[]    @relation("FsOrderCustomer")
+  fsOrdersCreated           PaymentFsOrder[]    @relation("FsOrderCreatedBy")
+  fsOrdersUpdated           PaymentFsOrder[]    @relation("FsOrderUpdatedBy")
   incomeExpenseAccounts IncomeExpenseAccount[] @relation("IncomeExpenseOwner")
 
   @@index([status, role])
@@ -264,6 +275,7 @@ model Business {
   paymentReceivingAccounts PaymentReceivingAccount[]
   paymentSmsReviews PaymentSmsReview[]
   paymentEvidence  PaymentEvidence[]
+  paymentFsOrders  PaymentFsOrder[]
   incomeExpenseAccounts IncomeExpenseAccount[]
 
   @@index([ownerId])
@@ -616,6 +628,9 @@ model PaymentTransaction {
   receiverName       String?                   @map("receiver_name") @db.VarChar(160)
   receiverAccountMasked String?                @map("receiver_account_masked") @db.VarChar(80)
   smsMatchedAt       DateTime?                 @map("sms_matched_at")
+  fsOrderId          String?                   @unique @map("fs_order_id") @db.Uuid
+  fsOrder            PaymentFsOrder?            @relation(fields: [fsOrderId], references: [id], onDelete: SetNull)
+  fsNo               String?                   @map("fs_no") @db.VarChar(80)
   staffEarns         Transaction[]             @relation("StaffEarnPayment")
   evidence           PaymentEvidence[]
   status             PaymentStatus             @default(PENDING)
@@ -648,6 +663,7 @@ model PaymentTransaction {
   @@index([businessId, status, createdAt])
   @@index([businessId, providerId, transactionRef])
   @@index([businessId, customerId])
+  @@index([businessId, fsNo])
   @@index([businessId, receivedAt])
   @@map("payment_transactions")
 }
@@ -746,6 +762,7 @@ model PaymentEvidence {
   imageMimeType      String                @map("image_mime_type") @db.VarChar(60)
   imageSize          Int                   @map("image_size")
   imageHash          String                @map("image_hash") @db.VarChar(64)
+  evidenceRole       PaymentEvidenceRole?  @map("evidence_role")
   ocrExtractedData   Json?                 @map("ocr_extracted_data")
   ocrConfidence      Float?                @map("ocr_confidence")
   evidenceMatchStatus PaymentEvidenceStatus @default(PENDING) @map("evidence_match_status")
@@ -758,7 +775,43 @@ model PaymentEvidence {
   @@unique([paymentId, imageHash], map: "payment_evidence_payment_image_hash_key")
   @@index([businessId, evidenceMatchStatus, createdAt], map: "payment_evidence_business_status_created_idx")
   @@index([paymentId, createdAt], map: "payment_evidence_payment_created_idx")
+  @@index([paymentId, evidenceRole], map: "payment_evidence_payment_role_idx")
   @@map("payment_evidence")
+}
+
+// WAFA-managed FS No (hotel-system Order ID) registry. FS No is the mandatory
+// order reference for payment verification/reward. The model is tenant-scoped
+// and structured to accept future secure hotel-system imports via
+// externalSource/externalReference/externalKey with idempotent upserts.
+model PaymentFsOrder {
+  id                String                @id @default(uuid()) @db.Uuid
+  businessId        String                @map("business_id") @db.Uuid
+  business          Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  fsNo              String                @map("fs_no") @db.VarChar(80)
+  fsNoNormalized    String                @map("fs_no_normalized") @db.VarChar(80)
+  customerId        String?               @map("customer_id") @db.Uuid
+  customer          User?                 @relation("FsOrderCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  guestName         String?               @map("guest_name") @db.VarChar(160)
+  orderInfo         String?               @map("order_info") @db.VarChar(300)
+  orderStatus       String                @default("OPEN") @map("order_status") @db.VarChar(40)
+  active            Boolean               @default(true)
+  externalSource    String                @default("MANUAL") @map("external_source") @db.VarChar(60)
+  externalReference String?               @map("external_reference") @db.VarChar(160)
+  externalKey       String?               @unique @map("external_key") @db.VarChar(300)
+  metadata          Json                  @default("{}")
+  createdById       String?               @map("created_by_id") @db.Uuid
+  createdBy         User?                 @relation("FsOrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById       String?               @map("updated_by_id") @db.Uuid
+  updatedBy         User?                 @relation("FsOrderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  payment           PaymentTransaction?
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+
+  @@unique([businessId, fsNoNormalized], map: "payment_fs_orders_business_fs_no_key")
+  @@index([businessId, active], map: "payment_fs_orders_business_active_idx")
+  @@index([businessId, customerId], map: "payment_fs_orders_business_customer_idx")
+  @@index([businessId, orderStatus], map: "payment_fs_orders_business_status_idx")
+  @@map("payment_fs_orders")
 }
 
 // Owner-only income/expense manager. Separate from the coin ledger: nothing

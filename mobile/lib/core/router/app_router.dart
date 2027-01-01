@@ -26,6 +26,7 @@ import '../../features/owner/presentation/owner_coin_rules_screen.dart';
 import '../../features/owner/presentation/owner_customer_detail_screen.dart';
 import '../../features/owner/presentation/owner_customers_screen.dart';
 import '../../features/owner/presentation/owner_dashboard_screen.dart';
+import '../../features/owner/presentation/owner_fs_orders_screen.dart';
 import '../../features/owner/presentation/owner_login_screen.dart';
 import '../../features/owner/presentation/owner_more_screen.dart';
 import '../../features/owner/presentation/owner_notifications_screen.dart';
@@ -316,6 +317,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/owner/payment-settings',
         builder: (context, state) => const OwnerPaymentSettingsScreen(),
+      ),
+      GoRoute(
+        path: '/owner/fs-orders',
+        builder: (context, state) => const OwnerFsOrdersScreen(),
       ),
       GoRoute(
         path: '/owner/customers/:customerId',

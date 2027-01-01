@@ -404,14 +404,11 @@ class OwnerPaymentSettingsScreen extends ConsumerWidget {
                 OwnerCard(
                   child: Column(
                     children: [
-                      SwitchListTile(
+                      ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.ownerAutoProcess),
-                        subtitle: Text(l10n.ownerAutoProcessHint),
-                        value: settings.autoProcessTrusted,
-                        onChanged: (value) => controller.updateSettings(
-                          settings.copyWith(autoProcessTrusted: value),
-                        ),
+                        leading: const Icon(Icons.verified_user_outlined),
+                        title: Text(l10n.ownerAutomaticWorkflowTitle),
+                        subtitle: Text(l10n.ownerAutomaticWorkflowHint),
                       ),
                       const Divider(),
                       SwitchListTile(

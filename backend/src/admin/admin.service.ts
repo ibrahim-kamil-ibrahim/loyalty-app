@@ -462,6 +462,112 @@ export class AdminService {
     })) as Page<AuditLogResponse>;
   }
 
+  async fsOrderBusinessId(orderId: string): Promise<string> {
+    const row = await this.prisma.paymentFsOrder.findUnique({
+      where: { id: orderId },
+      select: { businessId: true },
+    });
+    if (!row) {
+      throw apiError(HttpStatus.NOT_FOUND, 'FS_ORDER_NOT_FOUND', 'FS No record not found.');
+    }
+    return row.businessId;
+  }
+
+  async listFsOrders(query: {
+    businessId?: string;
+    search?: string;
+    active?: boolean;
+    status?: string;
+    limit?: number;
+  }) {
+    const limit = Math.min(Math.max(query.limit ?? 50, 1), 200);
+    const search = query.search?.trim();
+    const rows = await this.prisma.paymentFsOrder.findMany({
+      where: {
+        ...(query.businessId ? { businessId: query.businessId } : {}),
+        ...(query.active !== undefined ? { active: query.active } : {}),
+        ...(query.status?.trim()
+          ? { orderStatus: { equals: query.status.trim(), mode: 'insensitive' } }
+          : {}),
+        ...(search
+          ? {
+              OR: [
+                { fsNo: { contains: search, mode: 'insensitive' } },
+                { guestName: { contains: search, mode: 'insensitive' } },
+                { orderInfo: { contains: search, mode: 'insensitive' } },
+                { externalReference: { contains: search, mode: 'insensitive' } },
+                { business: { name: { contains: search, mode: 'insensitive' } } },
+                {
+                  customer: {
+                    OR: [
+                      { fullName: { contains: search, mode: 'insensitive' } },
+                      { phone: { contains: search, mode: 'insensitive' } },
+                    ],
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ active: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+      include: {
+        business: { select: { name: true } },
+        customer: { select: { id: true, fullName: true, phone: true } },
+        payment: {
+          select: {
+            id: true,
+            status: true,
+            verificationStatus: true,
+            rewardStatus: true,
+            transactionRef: true,
+            amountEtb: true,
+            customerId: true,
+            customerName: true,
+            customerPhone: true,
+            coinsAwarded: true,
+            createdAt: true,
+          },
+        },
+      },
+    });
+    return {
+      data: rows.map((row) => ({
+        id: row.id,
+        businessId: row.businessId,
+        businessName: row.business.name,
+        fsNo: row.fsNo,
+        customerId: row.customerId,
+        customerName: row.customer?.fullName ?? null,
+        customerPhone: row.customer?.phone ?? null,
+        guestName: row.guestName,
+        orderInfo: row.orderInfo,
+        orderStatus: row.orderStatus,
+        active: row.active,
+        eligible: row.active && !['CANCELLED', 'CANCELED', 'VOID', 'CLOSED', 'INACTIVE'].includes(row.orderStatus.trim().toUpperCase()),
+        externalSource: row.externalSource,
+        externalReference: row.externalReference,
+        linkedPayment: row.payment
+          ? {
+              id: row.payment.id,
+              status: row.payment.status,
+              verificationStatus: row.payment.verificationStatus,
+              rewardStatus: row.payment.rewardStatus,
+              transactionRef: row.payment.transactionRef,
+              amountEtb: row.payment.amountEtb.toFixed(2),
+              customerId: row.payment.customerId,
+              customerName: row.payment.customerName,
+              customerPhone: row.payment.customerPhone,
+              coinsAwarded: row.payment.coinsAwarded,
+              createdAt: row.payment.createdAt.toISOString(),
+            }
+          : null,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      })),
+    };
+  }
+
   async ebirrSummary(providerId: 'ebirr' | 'telebirr' = 'ebirr'): Promise<{
     autoVerified: number;
     autoRewarded: number;
@@ -502,7 +608,18 @@ export class AdminService {
       this.prisma.paymentTransaction.count({ where: autoVerifiedWhere }),
       this.prisma.paymentTransaction.count({ where: autoRewardedWhere }),
       this.prisma.paymentTransaction.count({
-        where: { ...base, status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH'] } },
+        where: {
+          ...base,
+          status: {
+            in: [
+              'PENDING',
+              'PENDING_CUSTOMER_MATCH',
+              'PENDING_CONFIRMATION',
+              'MANUAL_REVIEW',
+              'MISMATCHED',
+            ],
+          },
+        },
       }),
       this.prisma.paymentTransaction.count({
         where: {
@@ -565,6 +682,9 @@ export class AdminService {
       'PENDING',
       'VERIFIED',
       'PENDING_CUSTOMER_MATCH',
+      'PENDING_CONFIRMATION',
+      'MANUAL_REVIEW',
+      'MISMATCHED',
       'REWARDED',
       'IGNORED',
       'DUPLICATE',
@@ -602,7 +722,17 @@ export class AdminService {
         : tab === 'AUTO_REWARDED'
           ? { metadata: { path: [providerId, 'autoRewarded'], equals: true } }
           : tab === 'PENDING'
-            ? { status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH'] } }
+            ? {
+                status: {
+                  in: [
+                    'PENDING',
+                    'PENDING_CUSTOMER_MATCH',
+                    'PENDING_CONFIRMATION',
+                    'MANUAL_REVIEW',
+                    'MISMATCHED',
+                  ],
+                },
+              }
             : tab === 'UNMATCHED'
               ? {
                   matchStatus: 'UNMATCHED',
@@ -679,6 +809,8 @@ export class AdminService {
         customerPhone: row.customer?.phone ?? row.customerPhone,
         workflowStage:
           typeof providerMeta.workflowStage === 'string' ? providerMeta.workflowStage : null,
+        fsOrderId: row.fsOrderId,
+        fsNo: row.fsNo,
         autoVerified: providerMeta.autoVerified === true,
         autoRewarded: providerMeta.autoRewarded === true,
         verificationReason:
@@ -729,6 +861,27 @@ export class AdminService {
         evidenceStatus: row.evidenceStatus,
         coinsAwarded: row.coinsAwarded,
         failureReason: row.failureReason,
+        fsOrderId: row.fsOrderId,
+        fsNo: row.fsNo,
+        workflowStage:
+          typeof (row.metadata as Record<string, unknown>)?.ebirr === 'object'
+            ? ((row.metadata as Record<string, unknown>).ebirr as Record<string, unknown>)
+                ?.workflowStage ?? null
+            : typeof (row.metadata as Record<string, unknown>)?.telebirr === 'object'
+              ? ((row.metadata as Record<string, unknown>).telebirr as Record<string, unknown>)
+                  ?.workflowStage ?? null
+              : null,
+        ownerEvidenceTrusted:
+          typeof ((row.metadata as Record<string, unknown>)?.ownerEvidence as Record<string, unknown>)
+            ?.trusted === 'boolean'
+            ? ((row.metadata as Record<string, unknown>).ownerEvidence as Record<string, unknown>)
+                .trusted
+            : null,
+        customerEvidenceMatched: row.evidence.some(
+          (item) =>
+            item.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' &&
+            item.evidenceMatchStatus === 'MATCHED',
+        ),
         ownerSms: {
           senderId: row.senderId,
           transactionRef: row.transactionRef,
@@ -756,6 +909,7 @@ export class AdminService {
         id: item.id,
         paymentId: item.paymentId,
         businessId: item.businessId,
+        evidenceRole: item.evidenceRole,
         evidenceMatchStatus: item.evidenceMatchStatus,
         imageUrl: `/api/v1/admin/payment-evidence/${item.id}/image`,
         imageMimeType: item.imageMimeType,

@@ -34,6 +34,7 @@ const NAV: NavItem[] = [
   { href: '/admin/fraud', key: 'fraud', Icon: FraudIcon },
   { href: '/admin/ebirr-payments', key: 'ebirrPayments', Icon: CoinIcon },
   { href: '/admin/telebirr-payments', key: 'telebirrPayments', Icon: CoinIcon },
+  { href: '/admin/fs-orders', key: 'fsOrders', Icon: CardsIcon },
   { href: '/admin/broadcast', key: 'broadcast', Icon: BroadcastIcon },
   { href: '/admin/reports', key: 'reports', Icon: ReportsIcon },
   { href: '/admin/audit-logs', key: 'audit', Icon: AuditIcon },

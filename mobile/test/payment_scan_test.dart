@@ -254,9 +254,11 @@ From: Abebe Kebede
         inputSource: 'PASTE',
         idempotencyKey: 'scan-share-test',
         transactionRef: 'TB12345678',
+        evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
       );
       final json = request.toJson();
       expect(json['inputSource'], 'PASTE');
+      expect(json['evidenceRole'], 'CUSTOMER_PAYER_EVIDENCE');
       expect(json.containsKey('transactionAt'), isFalse);
       expect(json.containsKey('smsFingerprint'), isFalse);
       expect(json.containsKey('smsDistinctive'), isFalse);

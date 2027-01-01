@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/config/app_env.dart';
 import '../../../core/storage/prefs.dart';
 import 'package:http/http.dart' as http;
 
@@ -14,7 +15,7 @@ import 'package:http/http.dart' as http;
 /// the mobile app, even when running offline (the overrides are cached in
 /// SharedPreferences).
 class LocaleController extends Notifier<Locale?> {
-  static const _apiBase = 'http://10.0.2.2:3001/api/v1/translations/i18n';
+  String get _apiBase => '${AppEnv.apiBaseUrl}/api/v1/translations/i18n';
 
   @override
   Locale? build() {

@@ -54,6 +54,13 @@ import {
 import { parseEbirrSms } from './ebirr-sms-parser.js';
 import { parseTelebirrSms } from './telebirr-sms-parser.js';
 import {
+  evaluatePaymentEvidence,
+  inferEvidenceRole,
+  type EvidenceExtractedData,
+  type EvidenceRole,
+} from './payment-evidence-matcher.js';
+import { isFsOrderEligible } from './fs-orders.service.js';
+import {
   RECEIPT_LINK_VERIFIER,
   type ReceiptEvidence,
   type ReceiptLinkVerification,
@@ -180,6 +187,7 @@ const REWARD_PRECONDITION_CODES = new Set([
   'CUSTOMER_NOT_MATCHED',
   'SEPARATE_PAYMENT_CONFIRMATION_REQUIRED',
   'REWARD_NOT_ELIGIBLE',
+  'PAYMENT_REWARD_WORKFLOW_INCOMPLETE',
 ]);
 
 type PaymentRow = Prisma.PaymentTransactionGetPayload<{
@@ -226,11 +234,41 @@ type ScanContext = {
   selectedCustomerId: string | null;
   conflicts: string[];
   idempotencyKey: string;
+  evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' | 'OWNER_RECEIVER_EVIDENCE' | null;
 };
 
 type DbClient = PrismaService | Prisma.TransactionClient;
 
 type PaymentExtras = { customerCode?: string | null; walletBalance?: number | null };
+
+type PayerEvidenceSummary = {
+  rows: number;
+  customerRows: number;
+  allCustomerMatched: boolean;
+  anyCustomerMismatched: boolean;
+  worstStatus: string | null;
+  mismatchReasons: string[];
+  missingFields: string[];
+};
+
+type RewardWorkflowState = {
+  payment: PaymentRow & {
+    fsOrder?: {
+      id: string;
+      businessId: string;
+      fsNo: string;
+      active: boolean;
+      orderStatus: string;
+      customerId: string | null;
+    } | null;
+  };
+  ownerEvidenceTrusted: boolean;
+  customerEvidenceMatched: boolean;
+  customerIdentified: boolean;
+  fsOrderValid: boolean;
+  ready: boolean;
+  reason: string | null;
+};
 
 type ReceiptAssessment = {
   /** Minimal verification metadata; never contains the fetched page body. */
@@ -978,18 +1016,17 @@ export class PaymentsService {
       configured: configuredAccounts,
     });
     let receiverMatchStatus: 'MATCHED_HINT' | 'MISMATCH' | 'MISSING_ACCOUNT' | 'NOT_CONFIGURED';
-    if (!receiverAccount) {
-      receiverMatchStatus = 'MISSING_ACCOUNT';
-    } else if (configuredAccounts.length === 0) {
+    if (configuredAccounts.length === 0) {
       receiverMatchStatus = 'NOT_CONFIGURED';
+    } else if (receiverEvaluation.status === 'MISMATCH') {
+      receiverMatchStatus = 'MISMATCH';
     } else if (
-      configuredAccounts.some(
-        (row) => compareReceivingAccount(receiverAccount.normalized, row.accountNormalized) === 'MATCHED_HINT',
-      )
+      receiverEvaluation.status === 'VERIFIED' ||
+      receiverEvaluation.status === 'MATCHED_HINT'
     ) {
       receiverMatchStatus = 'MATCHED_HINT';
     } else {
-      receiverMatchStatus = 'MISMATCH';
+      receiverMatchStatus = 'MISSING_ACCOUNT';
     }
     const conflicts: string[] = [];
     if (scanDateIssue === 'MISSING') conflicts.push('SCAN_DATE_MISSING');
@@ -1037,6 +1074,7 @@ export class PaymentsService {
               selectedCustomerId,
               conflicts,
               idempotencyKey,
+              evidenceRole: input.evidenceRole ?? null,
             }),
           SERIALIZABLE,
         );
@@ -1522,7 +1560,16 @@ export class PaymentsService {
       this.prisma.paymentTransaction.count({
         where: {
           businessId,
-          status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] },
+          status: {
+            in: [
+              'PENDING',
+              'PENDING_CUSTOMER_MATCH',
+              'PENDING_CONFIRMATION',
+              'MANUAL_REVIEW',
+              'MISMATCHED',
+              'VERIFIED',
+            ],
+          },
         },
       }),
       this.prisma.paymentTransaction.count({
@@ -2042,20 +2089,9 @@ export class PaymentsService {
           where: { customerId_businessId: { customerId: customer.id, businessId } },
           select: { customerId: true },
         });
-        if (
-          !wallet &&
-          (ebirrAutoEligible || (telebirrAutoEligible && input.autoProcess === true))
-        ) {
-          autoJoined = await this.ensureProviderCustomerWallet(
-            customer.id,
-            businessId,
-            isTelebirr ? 'telebirr' : 'ebirr',
-          );
-          wallet = await this.prisma.coinWallet.findUnique({
-            where: { customerId_businessId: { customerId: customer.id, businessId } },
-            select: { customerId: true },
-          });
-        }
+        // Dual-SMS policy: only an existing WAFA customer joined to this
+        // business is identified automatically. No wallet/account is created
+        // from an SMS before the full evidence workflow is complete.
         if (wallet) {
           customerId = customer.id;
           matchStatus = 'MATCHED';
@@ -2222,32 +2258,34 @@ export class PaymentsService {
     }
 
     const verified = verification === 'VERIFIED';
-    const status: PaymentStatus =
-      reviewReasons.length > 0
-        ? 'PENDING'
-        : !verified
-          ? 'PENDING'
-          : matchStatus !== 'UNMATCHED'
-            ? 'VERIFIED'
-            : 'PENDING_CUSTOMER_MATCH';
-    if (isTelebirr && status === 'PENDING_CUSTOMER_MATCH' && !failureReason) {
-      failureReason = 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED';
+    const ownerSmsTrusted =
+      verified && reviewReasons.length === 0 && hardConflicts.length === 0;
+    const status: PaymentStatus = ownerSmsTrusted ? 'PENDING_CONFIRMATION' : 'PENDING';
+    if (ownerSmsTrusted) {
+      failureReason = 'CUSTOMER_EVIDENCE_PENDING';
     }
+    metadata.ownerEvidence = {
+      trusted: ownerSmsTrusted,
+      source: 'TRUSTED_OWNER_SMS',
+      ownerSmsValid: verified,
+      receivedAt: receivedAt.toISOString(),
+      transactionRef: ref,
+      amountEtb: amount.amount,
+      senderId: input.senderId.trim(),
+      deviceTrusted,
+    };
     if (isEbirr || isTelebirr) {
       const reviewRequired = hardConflicts.length > 0 || reviewReasons.length > 0 || !verified;
       const workflowStage = reviewRequired
         ? 'PENDING_REVIEW'
-        : matchStatus === 'UNMATCHED'
-          ? 'CUSTOMER_MATCH_REQUIRED'
-          : 'VERIFIED';
+        : 'CUSTOMER_EVIDENCE_REQUIRED';
       const workflowStages = ['RECEIVED', 'PARSED', 'VALIDATED'];
       if (matchStatus !== 'UNMATCHED') workflowStages.push('CUSTOMER_MATCHED');
-      if (workflowStage === 'VERIFIED') workflowStages.push('VERIFIED');
       if (isEbirr) {
         metadata.ebirr = {
           workflowStage,
           workflowStages,
-          autoVerified: ebirrAutoEligible && workflowStage === 'VERIFIED',
+          autoVerified: ebirrAutoEligible,
           autoRewarded: false,
           deviceTrusted: ebirrDeviceTrusted,
           receiverEvidence: ebirrDeviceReceiverEvidence
@@ -2262,7 +2300,7 @@ export class PaymentsService {
         metadata.telebirr = {
           workflowStage,
           workflowStages,
-          autoVerified: telebirrAutoEligible && workflowStage === 'VERIFIED',
+          autoVerified: telebirrAutoEligible,
           autoRewarded: false,
           deviceTrusted: telebirrDeviceTrusted,
           receiverEvidence: telebirrReceiverEvidence,
@@ -2295,7 +2333,7 @@ export class PaymentsService {
           receiverName,
           receiverAccountMasked,
           status,
-          verificationStatus: verification,
+          verificationStatus: 'UNVERIFIED',
           matchStatus,
           rewardStatus: 'NOT_PROCESSED',
           customerId,
@@ -2362,7 +2400,7 @@ export class PaymentsService {
         `verification=${verification}${failureReason ? `(${failureReason})` : ''} ` +
         `match=${matchStatus} status=${status} amount=${amount.amount} ` +
         `phone=${phone ? maskPhone(phone) : 'none'} ref=${ref ?? 'none'} ` +
-        `fingerprint=${smsFingerprint ? 'yes' : 'no'} autoProcess=${Boolean(input.autoProcess)}`,
+        `fingerprint=${smsFingerprint ? 'yes' : 'no'} autoRewardGated=true`,
     );
     this.audit.record({
       actorId: actor.sub,
@@ -2381,24 +2419,9 @@ export class PaymentsService {
       },
     });
 
-    let rewardCoins: number | null = null;
-    let rewardError: string | null = null;
-    if (
-      status === 'VERIFIED' &&
-      (matchStatus === 'MATCHED' || matchStatus === 'LEARNED_NAME') &&
-      (input.autoProcess || ebirrAutoEligible)
-    ) {
-      try {
-        const rewarded = await this.process(actor, businessId, created.id);
-        rewardCoins = rewarded.coinsAwarded;
-      } catch (error) {
-        rewardError = error instanceof Error ? error.message : 'Reward failed';
-        this.logger.warn(
-          `payment.auto_process_failed payment=${created.id} businessId=${businessId} error=${rewardError}`,
-        );
-      }
-    }
-
+    const auto = await this.autoIdentifyAndReward(actor, businessId, created.id);
+    const rewardCoins = auto.outcome?.coinsAwarded ?? null;
+    const rewardError = auto.error;
     const fresh = await this.findPayment(businessId, created.id);
     const extras = await this.loadWalletExtras(businessId, [fresh]);
     return {
@@ -2407,6 +2430,472 @@ export class PaymentsService {
       rewardCoins,
       rewardError,
     };
+  }
+
+  private isOwnerEvidenceTrusted(payment: { metadata: unknown; source: string; verificationStatus: string }): boolean {
+    const meta = this.metadataObject(payment.metadata);
+    const ownerEvidence = this.objectValue(meta.ownerEvidence);
+    if (ownerEvidence.trusted === true) return true;
+    if (ownerEvidence.trusted === false) return false;
+    // Legacy records created before the explicit ownerEvidence metadata.
+    return payment.source === 'SMS' && payment.verificationStatus === 'VERIFIED';
+  }
+
+  private async evaluateRewardWorkflow(
+    businessId: string,
+    paymentId: string,
+    db: DbClient = this.prisma,
+  ): Promise<RewardWorkflowState | null> {
+    const payment = await db.paymentTransaction.findFirst({
+      where: { id: paymentId, businessId },
+      include: {
+        customer: { select: { id: true, fullName: true, phone: true } },
+        fsOrder: {
+          select: {
+            id: true,
+            businessId: true,
+            fsNo: true,
+            active: true,
+            orderStatus: true,
+            customerId: true,
+            guestName: true,
+          },
+        },
+      },
+    });
+    if (!payment) return null;
+    const ownerEvidenceTrusted =
+      this.isOwnerEvidenceTrusted(payment) ||
+      (payment.smsMatchedAt != null && payment.source === 'SMS');
+    const customerEvidence = await db.paymentEvidence.findFirst({
+      where: {
+        paymentId,
+        businessId,
+        evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+        evidenceMatchStatus: 'MATCHED',
+      },
+      select: { id: true },
+    });
+    const customerEvidenceMatched = customerEvidence != null;
+    const customerIdentified =
+      payment.customerId != null && payment.matchStatus !== 'UNMATCHED';
+    const fsOrder = payment.fsOrder ?? null;
+    const fsOrderValid =
+      fsOrder != null &&
+      fsOrder.businessId === businessId &&
+      isFsOrderEligible(fsOrder) &&
+      (!fsOrder.customerId ||
+        !payment.customerId ||
+        fsOrder.customerId === payment.customerId);
+    let reason: string | null = null;
+    if (payment.status === 'REWARDED' || payment.rewardStatus === 'REWARDED') {
+      reason = 'ALREADY_REWARDED';
+    } else if (payment.status === 'DUPLICATE') reason = 'PAYMENT_DUPLICATE';
+    else if (payment.status === 'IGNORED') reason = 'PAYMENT_IGNORED';
+    else if (payment.status === 'REVERSED' || payment.rewardStatus === 'REVERSED') {
+      reason = 'PAYMENT_REVERSED';
+    } else if (payment.status === 'MANUAL_REVIEW') reason = 'MANUAL_REVIEW';
+    else if (payment.status === 'MISMATCHED') reason = 'MISMATCHED';
+    else if (!ownerEvidenceTrusted) reason = 'OWNER_RECEIVER_EVIDENCE_REQUIRED';
+    else if (!customerEvidenceMatched) reason = 'CUSTOMER_PAYER_EVIDENCE_REQUIRED';
+    else if (payment.verificationStatus !== 'VERIFIED' || payment.status !== 'VERIFIED') {
+      reason = 'PAYMENT_NOT_VERIFIED';
+    } else if (!customerIdentified) reason = 'CUSTOMER_NOT_MATCHED';
+    else if (!fsOrder || !fsOrderValid) reason = 'FS_ORDER_REQUIRED';
+    const ready = reason == null;
+    return {
+      payment,
+      ownerEvidenceTrusted,
+      customerEvidenceMatched,
+      customerIdentified,
+      fsOrderValid,
+      ready,
+      reason,
+    };
+  }
+
+  private async assertRewardWorkflowComplete(
+    businessId: string,
+    paymentId: string,
+    db: DbClient = this.prisma,
+  ): Promise<void> {
+    const workflow = await this.evaluateRewardWorkflow(businessId, paymentId, db);
+    if (!workflow || !workflow.ready) {
+      const message =
+        workflow?.reason === 'CUSTOMER_PAYER_EVIDENCE_REQUIRED'
+          ? 'Matched customer payment evidence is required before coins can be awarded.'
+          : workflow?.reason === 'OWNER_RECEIVER_EVIDENCE_REQUIRED'
+            ? 'Trusted owner incoming SMS evidence is required before coins can be awarded.'
+            : workflow?.reason === 'FS_ORDER_REQUIRED' ||
+                workflow?.reason === 'FS_ORDER_INACTIVE' ||
+                workflow?.reason === 'FS_ORDER_NOT_ELIGIBLE'
+              ? 'Select a valid FS No (Order ID) before coins can be awarded.'
+              : workflow?.reason === 'CUSTOMER_NOT_MATCHED'
+                ? 'Select the correct WAFA customer before coins can be awarded.'
+                : 'The dual-evidence, customer identification and FS No workflow is not complete.';
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'PAYMENT_REWARD_WORKFLOW_INCOMPLETE',
+        message,
+        { reason: workflow?.reason ?? 'PAYMENT_NOT_FOUND' },
+      );
+    }
+  }
+
+  /**
+   * Automatic customer identification from reliable payer identifiers once both
+   * evidence sources are matched. Only an exact provider sender phone that
+   * resolves to one active WAFA customer with a wallet in this business is
+   * used; names are never used for automatic identification. If no reliable
+   * match exists the payment stays waiting for owner selection.
+   */
+  private async tryAutoIdentifyCustomer(
+    actor: AuthUser,
+    businessId: string,
+    paymentId: string,
+  ): Promise<void> {
+    const payment = await this.prisma.paymentTransaction.findFirst({
+      where: { id: paymentId, businessId },
+      select: {
+        id: true,
+        status: true,
+        verificationStatus: true,
+        customerId: true,
+        customerPhone: true,
+        source: true,
+        smsMatchedAt: true,
+        metadata: true,
+        fsOrderId: true,
+      },
+    });
+    if (!payment) return;
+    if (
+      ['REWARDED', 'REVERSED', 'DUPLICATE', 'IGNORED', 'FAILED', 'MANUAL_REVIEW', 'MISMATCHED'].includes(
+        payment.status,
+      )
+    ) {
+      return;
+    }
+    if (payment.customerId) return;
+    const ownerTrusted =
+      this.isOwnerEvidenceTrusted(payment) ||
+      (payment.source === 'SMS' && payment.smsMatchedAt != null);
+    if (!ownerTrusted) return;
+    const evidence = await this.prisma.paymentEvidence.findFirst({
+      where: {
+        paymentId,
+        businessId,
+        evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+        evidenceMatchStatus: 'MATCHED',
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, ocrExtractedData: true },
+    });
+    if (!evidence) return;
+    const extracted = this.objectValue(evidence.ocrExtractedData);
+    const ownerPhone = payment.customerPhone
+      ? normalizeCustomerPhone(payment.customerPhone)
+      : null;
+    const evidencePhone =
+      typeof extracted.senderPhone === 'string'
+        ? normalizeCustomerPhone(extracted.senderPhone)
+        : null;
+    if (ownerPhone && evidencePhone && ownerPhone !== evidencePhone) return;
+    const phone = ownerPhone ?? evidencePhone;
+    if (!phone) return;
+    const matchedBy = ownerPhone ? 'OWNER_SMS_PHONE' : 'CUSTOMER_PAYER_PHONE';
+
+    const customer = await this.prisma.user.findUnique({
+      where: { phone },
+      select: { id: true, role: true, status: true },
+    });
+    if (!customer || customer.role !== Role.CLIENT || customer.status !== 'ACTIVE') return;
+    const wallet = await this.prisma.coinWallet.findUnique({
+      where: { customerId_businessId: { customerId: customer.id, businessId } },
+      select: { customerId: true },
+    });
+    if (!wallet) return;
+    if (payment.fsOrderId) {
+      const fsOrder = await this.prisma.paymentFsOrder.findFirst({
+        where: { id: payment.fsOrderId, businessId },
+        select: { customerId: true },
+      });
+      if (fsOrder?.customerId && fsOrder.customerId !== customer.id) return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let changed = false;
+    await this.prisma.$transaction(async (tx) => {
+      const fresh = await tx.paymentTransaction.findFirst({
+        where: { id: paymentId, businessId },
+        select: { customerId: true, status: true, metadata: true },
+      });
+      if (!fresh || fresh.customerId) return;
+      if (!['VERIFIED', 'PENDING_CUSTOMER_MATCH'].includes(fresh.status)) return;
+      const meta = this.metadataObject(fresh.metadata);
+      await tx.paymentTransaction.update({
+        where: { id: paymentId },
+        data: {
+          customerId: customer.id,
+          matchStatus: 'MATCHED',
+          status: 'VERIFIED',
+          verificationStatus: 'VERIFIED',
+          failureReason: null,
+          metadata: {
+            ...meta,
+            customerSelection: {
+              customerId: customer.id,
+              selectedById: actor.sub,
+              selectedAt: nowIso,
+              source: 'AUTO_IDENTIFIED',
+              matchedBy,
+            },
+          } as Prisma.InputJsonValue,
+        },
+      });
+      await tx.auditLog.create({
+        data: auditData({
+          actorId: actor.sub,
+          action: 'payment.customer_auto_identified',
+          entity: 'payment',
+          entityId: paymentId,
+          metadata: {
+            businessId,
+            paymentId,
+            customerId: customer.id,
+            matchedBy,
+            evidenceId: evidence.id,
+            selectedAt: nowIso,
+            source: 'AUTO_IDENTIFIED',
+          },
+        }),
+      });
+      changed = true;
+    });
+    if (changed) {
+      this.logger.log(
+        `payment.customer_auto_identified payment=${paymentId} businessId=${businessId} customerId=${customer.id} matchedBy=${matchedBy}`,
+      );
+    }
+  }
+
+  /**
+   * Completes automatic customer identification (when reliable payer phone is
+   * available) and then awards coins only if the full dual-evidence, customer
+   * and FS No workflow is satisfied. Safe no-op otherwise.
+   */
+  async autoIdentifyAndReward(
+    actor: AuthUser,
+    businessId: string,
+    paymentId: string,
+  ): Promise<{ outcome: PaymentRewardResponse | null; error: string | null }> {
+    await this.tryAutoIdentifyCustomer(actor, businessId, paymentId).catch((error) => {
+      this.logger.warn(
+        `payment.customer_auto_identify_failed payment=${paymentId} businessId=${businessId} error=${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    });
+    return this.autoRewardIfReady(actor, businessId, paymentId);
+  }
+
+  /**
+   * Automatic reward: called after every event that can complete the workflow
+   * (owner SMS ingestion, customer evidence matching, customer selection, FS No
+   * selection). Safe no-op until every required condition is satisfied.
+   */
+  async autoRewardIfReady(
+    actor: AuthUser,
+    businessId: string,
+    paymentId: string,
+  ): Promise<{ outcome: PaymentRewardResponse | null; error: string | null }> {
+    const workflow = await this.evaluateRewardWorkflow(businessId, paymentId);
+    if (!workflow) return { outcome: null, error: null };
+    if (workflow.payment.rewardStatus === 'REWARDED') {
+      return { outcome: null, error: null };
+    }
+    if (!workflow.ready) return { outcome: null, error: null };
+    try {
+      const outcome = await this.process(actor, businessId, paymentId, {});
+      await this.auditInTxOrRecord({
+        actorId: actor.sub,
+        action: 'payment.auto_reward_processed',
+        entity: 'payment',
+        entityId: paymentId,
+        metadata: {
+          businessId,
+          paymentId,
+          coinsAwarded: outcome.coinsAwarded,
+          rewardStatus: outcome.payment.rewardStatus,
+          alreadyRewarded: outcome.alreadyRewarded,
+        },
+      });
+      return { outcome, error: null };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `payment.auto_reward_failed payment=${paymentId} businessId=${businessId} error=${message}`,
+      );
+      this.audit.record({
+        actorId: actor.sub,
+        action: 'payment.auto_reward_failed',
+        entity: 'payment',
+        entityId: paymentId,
+        metadata: { businessId, paymentId, error: message },
+      });
+      return { outcome: null, error: message };
+    }
+  }
+
+  private async auditInTxOrRecord(entry: {
+    actorId?: string | null;
+    action: string;
+    entity: string;
+    entityId?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    try {
+      await this.prisma.auditLog.create({ data: auditData(entry) });
+    } catch (error) {
+      this.logger.warn(
+        `payment.audit_write_failed action=${entry.action} error=${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Mandatory FS No selection: accepts only the database id of an existing,
+   * active/eligible FS No in the same business. Triggers automatic reward when
+   * evidence, customer and order are complete.
+   */
+  async selectFsOrder(
+    actor: AuthUser,
+    businessId: string,
+    paymentId: string,
+    fsOrderId: string,
+  ): Promise<PaymentResponse> {
+    await this.tenancy.assertBusinessAccess(actor, businessId);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const payment = await tx.paymentTransaction.findFirst({
+        where: { id: paymentId, businessId },
+        include: { customer: { select: { id: true, fullName: true, phone: true } } },
+      });
+      if (!payment) {
+        throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+      }
+      this.assertNotOutgoingEvidence(payment);
+      if (payment.status === 'REWARDED' || payment.rewardStatus === 'REWARDED') {
+        if (payment.fsOrderId === fsOrderId) {
+          return payment;
+        }
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'PAYMENT_ALREADY_REWARDED',
+          'This payment is already rewarded; its FS No cannot be changed.',
+        );
+      }
+      if (
+        payment.status === 'DUPLICATE' ||
+        payment.status === 'IGNORED' ||
+        payment.status === 'REVERSED' ||
+        payment.rewardStatus === 'REVERSED' ||
+        payment.status === 'FAILED'
+      ) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'PAYMENT_NOT_PROCESSABLE',
+          'This payment cannot be linked to an FS No.',
+        );
+      }
+      const fsOrder = await tx.paymentFsOrder.findFirst({
+        where: { id: fsOrderId, businessId },
+      });
+      if (!fsOrder) {
+        throw apiError(
+          HttpStatus.NOT_FOUND,
+          'FS_ORDER_NOT_FOUND',
+          'The selected FS No does not exist for this business.',
+        );
+      }
+      if (!isFsOrderEligible(fsOrder)) {
+        throw apiError(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          'FS_ORDER_NOT_ELIGIBLE',
+          'The selected FS No is inactive or not eligible for reward.',
+        );
+      }
+      const linkedOther = await tx.paymentTransaction.findFirst({
+        where: { businessId, fsOrderId: fsOrder.id, id: { not: payment.id } },
+        select: { id: true },
+      });
+      if (linkedOther) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'FS_ORDER_ALREADY_LINKED',
+          'This FS No is already linked to another payment.',
+        );
+      }
+      if (payment.fsOrderId && payment.fsOrderId !== fsOrder.id) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'PAYMENT_FS_ORDER_CONFLICT',
+          'This payment already has a different FS No selected.',
+        );
+      }
+      if (
+        fsOrder.customerId &&
+        payment.customerId &&
+        fsOrder.customerId !== payment.customerId
+      ) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'FS_ORDER_CUSTOMER_MISMATCH',
+          'The selected FS No belongs to a different customer.',
+        );
+      }
+      const meta = this.metadataObject(payment.metadata);
+      const nowIso = new Date().toISOString();
+      return tx.paymentTransaction.update({
+        where: { id: payment.id },
+        data: {
+          fsOrderId: fsOrder.id,
+          fsNo: fsOrder.fsNo,
+          metadata: {
+            ...meta,
+            fsOrderSelection: {
+              fsOrderId: fsOrder.id,
+              fsNo: fsOrder.fsNo,
+              orderStatus: fsOrder.orderStatus,
+              guestName: fsOrder.guestName,
+              orderInfo: fsOrder.orderInfo,
+              customerId: fsOrder.customerId,
+              selectedById: actor.sub,
+              selectedAt: nowIso,
+              source: 'FS_ORDER_REGISTRY',
+            },
+          } as Prisma.InputJsonValue,
+        },
+        include: { customer: { select: { id: true, fullName: true, phone: true } } },
+      });
+    });
+    await this.audit.record({
+      actorId: actor.sub,
+      action: 'payment.fs_order_selected',
+      entity: 'payment',
+      entityId: paymentId,
+      metadata: {
+        businessId,
+        paymentId,
+        fsOrderId: updated.fsOrderId,
+        fsNo: updated.fsNo,
+      },
+    });
+    await this.autoIdentifyAndReward(actor, businessId, paymentId);
+    const fresh = await this.findPayment(businessId, paymentId);
+    const extras = await this.loadWalletExtras(businessId, [fresh]);
+    return this.toResponse(fresh, extras.get(fresh.customerId ?? ''));
   }
 
   async matchCustomer(
@@ -2465,15 +2954,45 @@ export class PaymentsService {
       );
     }
 
-    const nextStatus =
-      payment.verificationStatus === 'VERIFIED'
-        ? 'VERIFIED'
-        : payment.status === 'PENDING_CUSTOMER_MATCH'
-          ? 'PENDING'
-          : payment.status;
+    if (payment.fsOrderId) {
+      const fsOrder = await this.prisma.paymentFsOrder.findFirst({
+        where: { id: payment.fsOrderId, businessId },
+        select: { customerId: true, fsNo: true },
+      });
+      if (fsOrder?.customerId && fsOrder.customerId !== customer.id) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'FS_ORDER_CUSTOMER_MISMATCH',
+          'The selected FS No belongs to a different customer.',
+        );
+      }
+    }
 
     const matchMeta = this.metadataObject(payment.metadata);
+    const ownerTrusted = this.isOwnerEvidenceTrusted(payment);
+    const matchedEvidence = await this.prisma.paymentEvidence.findFirst({
+      where: {
+        paymentId: payment.id,
+        businessId,
+        evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+        evidenceMatchStatus: 'MATCHED',
+      },
+      select: { id: true },
+    });
+    const dualEvidenceReady =
+      ownerTrusted &&
+      matchedEvidence != null &&
+      (payment.verificationStatus === 'VERIFIED' ||
+        payment.status === 'PENDING_CUSTOMER_MATCH' ||
+        payment.status === 'VERIFIED');
+    const nextStatus = dualEvidenceReady
+      ? 'VERIFIED'
+      : payment.status === 'PENDING_CUSTOMER_MATCH' && payment.verificationStatus === 'VERIFIED'
+        ? 'VERIFIED'
+        : payment.status;
+    const nextVerification = dualEvidenceReady ? 'VERIFIED' : payment.verificationStatus;
     const matchStage = nextStatus === 'VERIFIED' ? 'VERIFIED' : 'CUSTOMER_MATCH_REQUIRED';
+    const nowIso = new Date().toISOString();
     const matchWorkflow = this.workflowMetaDelta(
       matchMeta,
       payment.providerId,
@@ -2487,7 +3006,7 @@ export class PaymentsService {
             ...(matchStage === 'VERIFIED' ? ['VERIFIED'] : []),
           ]),
         ],
-        autoVerified: false,
+        autoVerified:false,
       }),
     );
     const updated = await this.prisma.paymentTransaction.update({
@@ -2496,14 +3015,18 @@ export class PaymentsService {
         customerId: customer.id,
         matchStatus: 'MANUAL',
         status: nextStatus,
-        ...(Object.keys(matchWorkflow).length > 0
-          ? {
-              metadata: {
-                ...matchMeta,
-                ...matchWorkflow,
-              } as Prisma.InputJsonValue,
-            }
-          : {}),
+        verificationStatus: nextVerification,
+        ...(nextStatus === 'VERIFIED' ? { failureReason: null } : {}),
+        metadata: {
+          ...matchMeta,
+          ...matchWorkflow,
+          customerSelection: {
+            selectedById: actor.sub,
+            selectedAt: nowIso,
+            source: 'OWNER_SELECTION',
+            customerId: customer.id,
+          },
+        } as Prisma.InputJsonValue,
       },
       include: { customer: { select: { id: true, fullName: true, phone: true } } },
     });
@@ -2511,6 +3034,20 @@ export class PaymentsService {
     this.logger.log(
       `payment.matched payment=${payment.id} businessId=${businessId} customerId=${customer.id} verification=${updated.verificationStatus} status=${updated.status}`,
     );
+    this.audit.record({
+      actorId: actor.sub,
+      action: 'payment.customer_selected',
+      entity: 'payment',
+      entityId: payment.id,
+      metadata: {
+        businessId,
+        paymentId: payment.id,
+        customerId: customer.id,
+        selectedById: actor.sub,
+        selectedAt: nowIso,
+        source: 'OWNER_SELECTION',
+      },
+    });
     this.audit.record({
       actorId: actor.sub,
       action: 'payment.customer_matched',
@@ -2527,17 +3064,8 @@ export class PaymentsService {
       await this.learnPayerAlias(actor, businessId, payment, updated.customerId);
     }
 
-    if (input.autoProcess && updated.verificationStatus === 'VERIFIED' && updated.status === 'VERIFIED') {
-      try {
-        await this.process(actor, businessId, payment.id);
-      } catch (error) {
-        this.logger.warn(
-          `payment.match_auto_process_failed payment=${payment.id} error=${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-
-    const fresh = input.autoProcess ? await this.findPayment(businessId, payment.id) : updated;
+    await this.autoIdentifyAndReward(actor, businessId, payment.id);
+    const fresh = await this.findPayment(businessId, payment.id);
     const extras = await this.loadWalletExtras(businessId, [fresh]);
     return this.toResponse(fresh, extras.get(fresh.customerId ?? ''));
   }
@@ -2551,6 +3079,13 @@ export class PaymentsService {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     const payment = await this.findPayment(businessId, paymentId);
     this.assertNotOutgoingEvidence(payment);
+    if (this.isCustomerPayerEvidenceOnly(payment)) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        'OWNER_RECEIVER_EVIDENCE_REQUIRED',
+        'Customer payment evidence is received. A trusted owner incoming SMS is still required before verification.',
+      );
+    }
     if (payment.status === 'REWARDED') {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_ALREADY_REWARDED', 'This payment was already rewarded.');
     }
@@ -2559,6 +3094,21 @@ export class PaymentsService {
     }
     if (payment.status === 'DUPLICATE' || payment.status === 'IGNORED') {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_NOT_PROCESSABLE', 'This payment cannot be verified.');
+    }
+    if (input.approved) {
+      const workflow = await this.evaluateRewardWorkflow(businessId, paymentId);
+      if (!workflow?.ownerEvidenceTrusted || !workflow.customerEvidenceMatched) {
+        throw apiError(
+          HttpStatus.CONFLICT,
+          'PAYMENT_REWARD_WORKFLOW_INCOMPLETE',
+          'Manual verification cannot bypass trusted owner SMS and matched customer evidence.',
+          {
+            reason: !workflow?.ownerEvidenceTrusted
+              ? 'OWNER_RECEIVER_EVIDENCE_REQUIRED'
+              : 'CUSTOMER_PAYER_EVIDENCE_REQUIRED',
+          },
+        );
+      }
     }
 
     const now = new Date();
@@ -2849,20 +3399,8 @@ export class PaymentsService {
       await this.learnPayerAlias(actor, businessId, payment, updated.customerId);
     }
 
-    if (
-      input.approved &&
-      input.autoProcess &&
-      !similarHold &&
-      updated.verificationStatus === 'VERIFIED' &&
-      updated.status === 'VERIFIED'
-    ) {
-      try {
-        await this.process(actor, businessId, payment.id);
-      } catch (error) {
-        this.logger.warn(
-          `payment.verify_auto_process_failed payment=${payment.id} error=${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+    if (input.approved && !similarHold) {
+      await this.autoIdentifyAndReward(actor, businessId, payment.id);
     }
 
     const fresh = await this.findPayment(businessId, payment.id);
@@ -3269,6 +3807,7 @@ export class PaymentsService {
             alreadyRewarded: true,
           };
         }
+        await this.assertRewardWorkflowComplete(businessId, paymentId, tx);
         if (payment.verificationStatus !== 'VERIFIED') {
           throw apiError(
             HttpStatus.UNPROCESSABLE_ENTITY,
@@ -3484,7 +4023,8 @@ export class PaymentsService {
               ...new Set([
                 ...(stages.length > 0
                   ? stages
-                  : ['RECEIVED', 'PARSED', 'VALIDATED', 'VERIFIED']),
+                  : ['RECEIVED', 'PARSED', 'VALIDATED']),
+                'VERIFIED',
                 'REWARDED',
               ]),
             ],
@@ -4052,6 +4592,30 @@ export class PaymentsService {
     return 'NEEDS_OWNER_REVIEW';
   }
 
+  /**
+   * A customer payer screenshot is valid supplementary evidence (its own
+   * direction is OUTGOING from the customer phone), but it must never be
+   * mistaken for an owner debit and must never establish verification alone.
+   */
+  private isCustomerPayerEvidenceOnly(payment: {
+    source?: string;
+    smsMatchedAt?: Date | null;
+    verificationStatus?: string;
+    metadata: unknown;
+  }): boolean {
+    const meta = this.metadataObject(payment.metadata);
+    const scan = this.objectValue(meta.scan);
+    const dual = this.objectValue(meta.dualEvidence);
+    const hasCustomerEvidence =
+      meta.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      scan.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      Object.keys(this.objectValue(dual.customerPayerEvidence)).length > 0;
+    if (!hasCustomerEvidence) return false;
+    if (payment.source === 'SMS' || payment.smsMatchedAt != null) return false;
+    if (payment.verificationStatus === 'VERIFIED') return false;
+    return true;
+  }
+
   /** Outgoing/debit evidence must never be verified, matched, or rewarded. */
   private isOutgoingEvidence(payment: { metadata: unknown; failureReason?: string | null }): boolean {
     const meta = this.metadataObject(payment.metadata);
@@ -4059,6 +4623,9 @@ export class PaymentsService {
     const receiptVerification = this.objectValue(meta.receiptVerification);
     const classification =
       typeof meta.classification === 'string' ? meta.classification : null;
+    const customerPayerRole =
+      meta.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      scan.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE';
     const scanDirection =
       typeof scan.direction === 'string'
         ? scan.direction
@@ -4071,8 +4638,8 @@ export class PaymentsService {
         : payment.failureReason;
     if (
       classification === 'OUTGOING_PAYMENT' ||
-      scanDirection === 'OUTGOING_PAYMENT' ||
-      scanDirection === 'DEBIT' ||
+      (!customerPayerRole &&
+        (scanDirection === 'OUTGOING_PAYMENT' || scanDirection === 'DEBIT')) ||
       reason === 'OUTGOING_PAYMENT' ||
       reason === 'SMS_NOT_INCOMING_PAYMENT' ||
       reason === 'PAYMENT_NOT_CREDIT' ||
@@ -4266,7 +4833,17 @@ export class PaymentsService {
         ...(excludeId ? { id: { not: excludeId } } : {}),
         amountEtb: new Prisma.Decimal(amountEtb),
         transactionAt: { gte: from, lte: to },
-        status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED', 'REWARDED'] },
+        status: {
+          in: [
+            'PENDING',
+            'PENDING_CUSTOMER_MATCH',
+            'PENDING_CONFIRMATION',
+            'MANUAL_REVIEW',
+            'MISMATCHED',
+            'VERIFIED',
+            'REWARDED',
+          ],
+        },
         ...(excludeRef
           ? { OR: [{ transactionRef: null }, { transactionRef: { not: excludeRef } }] }
           : {}),
@@ -4524,7 +5101,16 @@ export class PaymentsService {
         source: 'SMS',
         transactionRef: null,
         scannedAt: null,
-        status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] },
+        status: {
+          in: [
+            'PENDING',
+            'PENDING_CUSTOMER_MATCH',
+            'PENDING_CONFIRMATION',
+            'MANUAL_REVIEW',
+            'MISMATCHED',
+            'VERIFIED',
+          ],
+        },
         rewardStatus: 'NOT_PROCESSED',
       },
       include: {
@@ -4576,7 +5162,17 @@ export class PaymentsService {
         source: { in: ['SCAN', 'MANUAL'] },
         // Only SCAN/MANUAL records with no trusted SMS match are candidates.
         smsMatchedAt: null,
-        status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED', 'REWARDED'] },
+        status: {
+          in: [
+            'PENDING',
+            'PENDING_CUSTOMER_MATCH',
+            'PENDING_CONFIRMATION',
+            'MANUAL_REVIEW',
+            'MISMATCHED',
+            'VERIFIED',
+            'REWARDED',
+          ],
+        },
         OR: [
           { transactionAt: { gte: from, lte: to } },
           // Include bad-date scans whose effective upload time is in range.
@@ -4840,6 +5436,7 @@ export class PaymentsService {
       }
       const conflictList = [...conflicts];
       const willBeRewarded = existing.status === 'REWARDED' || existing.rewardStatus === 'REWARDED';
+      const customerPayerEvidence = ctx.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE';
       const update: Prisma.PaymentTransactionUpdateInput = {
         scannedBy: { connect: { id: ctx.actor.sub } },
         scannedAt: now,
@@ -4849,6 +5446,10 @@ export class PaymentsService {
         metadata: {
           ...existingMeta,
           ...(ctx.receiptUrl && !existingMeta.receiptUrl ? { receiptUrl: ctx.receiptUrl } : {}),
+          ...(ctx.evidenceRole ? { evidenceRole: ctx.evidenceRole } : {}),
+          ...(customerPayerEvidence
+            ? { dualEvidence: { customerPayerEvidence: true } }
+            : {}),
           scan: {
             ...existingScan,
             captureType: ctx.captureType,
@@ -4856,6 +5457,10 @@ export class PaymentsService {
             dateIssue: ctx.scanDateIssue ?? existingScan.dateIssue ?? null,
             ...(ctx.ref ? { scannedReference: ctx.ref } : {}),
             ...(ctx.inputSource ? { inputSource: ctx.inputSource } : {}),
+            ...(ctx.evidenceRole ? { evidenceRole: ctx.evidenceRole } : {}),
+            ...(customerPayerEvidence
+              ? { classification: 'OUTGOING_PAYMENT', direction: 'OUTGOING' }
+              : {}),
             conflicts: conflictList,
             scannedAmountEtb: existingScan.scannedAmountEtb ?? ctx.amountEtb,
             referenceProvided: Boolean(ctx.ref),
@@ -4868,7 +5473,13 @@ export class PaymentsService {
           update.matchStatus = 'MANUAL';
         }
         if (!willBeRewarded) {
-          update.status = conflictList.length > 0 ? 'PENDING' : existing.status;
+          update.status = customerPayerEvidence
+            ? conflictList.length > 0
+              ? 'MANUAL_REVIEW'
+              : 'PENDING_CONFIRMATION'
+            : conflictList.length > 0
+              ? 'PENDING'
+              : existing.status;
           update.failureReason = conflictList[0] ?? existing.failureReason;
         }
       } else {
@@ -4962,14 +5573,19 @@ export class PaymentsService {
       };
     }
 
+    const customerPayerEvidence = ctx.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE';
     const metadata = {
       parserVersion: null,
       ...(ctx.receiptUrl ? { receiptUrl: ctx.receiptUrl } : {}),
+      ...(ctx.evidenceRole ? { evidenceRole: ctx.evidenceRole } : {}),
+      ...(customerPayerEvidence ? { dualEvidence: { customerPayerEvidence: true } } : {}),
       scan: {
         captureType: ctx.captureType,
         receiverMatchStatus: ctx.receiverMatchStatus,
         dateIssue: ctx.scanDateIssue,
         ...(ctx.inputSource ? { inputSource: ctx.inputSource } : {}),
+        ...(ctx.evidenceRole ? { evidenceRole: ctx.evidenceRole } : {}),
+        ...(customerPayerEvidence ? { classification: 'OUTGOING_PAYMENT', direction: 'OUTGOING' } : {}),
         conflicts: ctx.conflicts,
         scannedAmountEtb: ctx.amountEtb,
         referenceProvided: Boolean(ctx.ref),
@@ -4993,7 +5609,11 @@ export class PaymentsService {
         source: ctx.source,
         scannedById: ctx.actor.sub,
         scannedAt: now,
-        status: 'PENDING',
+        status: customerPayerEvidence
+          ? ctx.conflicts.length > 0
+            ? 'MANUAL_REVIEW'
+            : 'PENDING_CONFIRMATION'
+          : 'PENDING',
         verificationStatus: 'UNVERIFIED',
         matchStatus: ctx.selectedCustomerId ? 'MANUAL' : 'UNMATCHED',
         rewardStatus: 'NOT_PROCESSED',
@@ -5111,18 +5731,16 @@ export class PaymentsService {
             result.payment.customerId,
           );
         }
-        if (result.shouldAutoProcess) {
-          try {
-            const rewarded = await this.process(actor, businessId, result.payment.id);
-            rewardCoins = rewarded.coinsAwarded;
-            fresh = await this.findPayment(businessId, result.payment.id);
-          } catch (error) {
-            rewardError = error instanceof Error ? error.message : 'Reward failed';
-            fresh = await this.findPayment(businessId, result.payment.id);
-          }
-        } else if (result.duplicate && fresh.rewardStatus === 'REWARDED') {
+        const auto = await this.autoIdentifyAndReward(actor, businessId, result.payment.id);
+        if (auto.outcome) {
+          rewardCoins = auto.outcome.coinsAwarded;
+          rewardError = auto.error;
+        }
+        fresh = await this.findPayment(businessId, result.payment.id);
+        if (!auto.outcome && result.duplicate && fresh.rewardStatus === 'REWARDED') {
           rewardCoins = fresh.coinsAwarded;
         }
+        if (auto.error) rewardError = auto.error;
         const extras = await this.loadWalletExtras(businessId, [fresh]);
         return {
           payment: this.toResponse(fresh, extras.get(fresh.customerId ?? '')),
@@ -5247,6 +5865,13 @@ export class PaymentsService {
     const conflicts = new Set<string>(this.scanConflicts(scan));
     const isEbirrScan = scan.providerId === 'ebirr';
     const isTelebirrScan = scan.providerId === 'telebirr';
+    const customerEvidenceRows = await tx.paymentEvidence.count({
+      where: { paymentId: scan.id, businessId, evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' },
+    });
+    const hasCustomerPayerEvidence =
+      scanMeta.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      meta.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      customerEvidenceRows > 0;
     const ebirrAutoEvidence = autoEvidence.providerId === 'ebirr' && autoEvidence.eligible;
     const telebirrDeviceTrusted =
       autoEvidence.providerId === 'telebirr' && autoEvidence.deviceTrusted;
@@ -5260,6 +5885,18 @@ export class PaymentsService {
     }
     if (!new Prisma.Decimal(scan.amountEtb).equals(amountEtb)) {
       conflicts.add(isTelebirrScan ? 'TELEBIRR_AMOUNT_MISMATCH' : 'AMOUNT_MISMATCH');
+    }
+    if (hasCustomerPayerEvidence) {
+      const scanPhone = scan.customerPhone ? normalizeCustomerPhone(scan.customerPhone) : null;
+      const smsPhone = phone ?? normalizeCustomerPhone(input.customerPhone);
+      if (scanPhone && smsPhone && scanPhone !== smsPhone) {
+        conflicts.add('CUSTOMER_MISMATCH');
+      }
+      const scanName = normalizeReceiverName(scan.customerName);
+      const smsName = normalizeReceiverName(input.customerName);
+      if (scanName && smsName && scanName !== smsName) {
+        conflicts.add('CUSTOMER_MISMATCH');
+      }
     }
     const transactionTimeUnknown = input.transactionTimeUnknown === true;
     const transactionDate = input.transactionDate?.trim() || null;
@@ -5463,10 +6100,19 @@ export class PaymentsService {
     } else if (smsCustomerId) {
       resolvedCustomerId = smsCustomerId;
       resolvedMatchStatus = smsMatchStatus;
-    } else {
+    } else if (!hasCustomerPayerEvidence) {
       conflicts.add(
         isTelebirrScan ? 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED' : 'CUSTOMER_NOT_IDENTIFIED_BY_SMS',
       );
+    }
+    // When matched customer payer evidence carries a reliable payer phone, the
+    // automatic identification step resolves the customer after verification;
+    // a missing phone on the owner SMS is not a conflict in that case.
+    if (conflicts.has('CUSTOMER_MISMATCH')) {
+      // Customer payer evidence and owner SMS disagree on payer identity: do
+      // not connect or reward an incorrect customer.
+      resolvedCustomerId = null;
+      resolvedMatchStatus = 'MANUAL';
     }
 
     let staffEarnId: string | null = null;
@@ -5491,32 +6137,42 @@ export class PaymentsService {
       !legacyPayload &&
       !transactionTimeUnknown &&
       decision.verification === 'VERIFIED';
-    const verification =
-      receipt.failed || legacyPayload || transactionTimeUnknown
-        ? 'UNVERIFIED'
-        : decision.verification;
     let failureReason = conflictList.length > 0 ? conflictList[0] : decision.reason;
-    const status: PaymentStatus =
-      !verified || conflictList.length > 0
-        ? 'PENDING'
-        : resolvedCustomerId
-          ? 'VERIFIED'
-          : 'PENDING_CUSTOMER_MATCH';
-    if (isTelebirrScan && status === 'PENDING_CUSTOMER_MATCH' && !failureReason) {
-      failureReason = 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED';
+    const strongEvidenceMismatch = conflictList.some(
+      (code) =>
+        code === 'AMOUNT_MISMATCH' ||
+        code === 'TELEBIRR_AMOUNT_MISMATCH' ||
+        code === 'REFERENCE_MISMATCH' ||
+        code === 'PROVIDER_MISMATCH' ||
+        code === 'CUSTOMER_MISMATCH' ||
+        code === 'RECEIVER_ACCOUNT_MISMATCH' ||
+        code === 'RECEIVER_NAME_MISMATCH' ||
+        code === 'RECEIVER_MISMATCH',
+    );
+    const verification = verified ? 'VERIFIED' : 'UNVERIFIED';
+    const status: PaymentStatus = !verified
+      ? hasCustomerPayerEvidence
+        ? strongEvidenceMismatch
+          ? 'MISMATCHED'
+          : 'MANUAL_REVIEW'
+        : 'PENDING'
+      : hasCustomerPayerEvidence
+        ? conflictList.length > 0
+          ? strongEvidenceMismatch
+            ? 'MISMATCHED'
+            : 'MANUAL_REVIEW'
+          : 'PENDING_CONFIRMATION'
+        : conflictList.length > 0
+          ? 'PENDING'
+          : 'PENDING_CONFIRMATION';
+    if (verified && !hasCustomerPayerEvidence && conflictList.length === 0) {
+      failureReason = 'CUSTOMER_EVIDENCE_PENDING';
     }
-    const shouldAutoProcess =
-      (input.autoProcess === true || ebirrAutoEvidence) &&
-      verified &&
-      conflictList.length === 0 &&
-      Boolean(resolvedCustomerId) &&
-      status === 'VERIFIED';
+    const shouldAutoProcess = false;
     const providerWorkflowStage =
       conflictList.length > 0 || !verified
         ? 'PENDING_REVIEW'
-        : resolvedCustomerId
-          ? 'VERIFIED'
-          : 'CUSTOMER_MATCH_REQUIRED';
+        : 'CUSTOMER_EVIDENCE_REQUIRED';
 
     const smsMatch = {
       matchedAt: now.toISOString(),
@@ -5528,22 +6184,27 @@ export class PaymentsService {
       conflicts: conflictList,
       ...(staffEarnId ? { staffEarnTransactionId: staffEarnId } : {}),
     };
-    const updated = await tx.paymentTransaction.update({
+    let updated = await tx.paymentTransaction.update({
       where: { id: scan.id },
       data: {
         senderId: input.senderId.trim(),
         amountEtb: new Prisma.Decimal(amountEtb),
         transactionAt,
         receivedAt,
-        customerPhone: scan.customerPhone ?? phone ?? input.customerPhone?.trim() ?? null,
+        customerPhone: hasCustomerPayerEvidence
+          ? phone ?? input.customerPhone?.trim() ?? scan.customerPhone
+          : scan.customerPhone ?? phone ?? input.customerPhone?.trim() ?? null,
         customerName: input.customerName?.trim() || scan.customerName,
         rawSms: input.rawSms ?? scan.rawSms,
         payerAccountMasked:
           scan.payerAccountMasked ?? normalizePayerAccountMasked(input.payerAccountMasked),
-        receiverName: scan.receiverName ?? input.receiverName?.trim() ?? null,
-        receiverAccountMasked:
-          scan.receiverAccountMasked ?? normalizeAccountIdentifier(input.receiverAccount)?.masked ?? null,
-        verificationStatus: verification,
+        receiverName: hasCustomerPayerEvidence
+          ? input.receiverName?.trim() || scan.receiverName
+          : scan.receiverName ?? input.receiverName?.trim() ?? null,
+        receiverAccountMasked: hasCustomerPayerEvidence
+          ? normalizeAccountIdentifier(input.receiverAccount)?.masked ?? scan.receiverAccountMasked
+          : scan.receiverAccountMasked ?? normalizeAccountIdentifier(input.receiverAccount)?.masked ?? null,
+        verificationStatus: 'UNVERIFIED',
         matchStatus: resolvedMatchStatus,
         ...(resolvedCustomerId
           ? { customer: { connect: { id: resolvedCustomerId } } }
@@ -5568,6 +6229,16 @@ export class PaymentsService {
           ...(input.senderName ? { senderName: input.senderName.trim() } : {}),
           ...(learnedNameMeta ? { nameMatch: learnedNameMeta } : {}),
           ...(smsReceiptUrl ? { receiptUrl: smsReceiptUrl } : {}),
+          ownerEvidence: {
+            trusted: verified,
+            source: 'TRUSTED_OWNER_SMS',
+            receivedAt: receivedAt.toISOString(),
+            transactionRef: ref,
+            amountEtb,
+            senderId: input.senderId.trim(),
+            deviceTrusted: telebirrDeviceTrusted || ebirrAutoEvidence,
+            conflicts: conflictList,
+          },
           ...(receipt.metadata ? { receipt: receipt.metadata } : {}),
           smsReceiver: {
             status: isTelebirrScan
@@ -5600,15 +6271,14 @@ export class PaymentsService {
             ? {
                 ebirr: {
                   workflowStage: providerWorkflowStage,
-                  autoVerified:
-                    ebirrAutoEvidence && providerWorkflowStage === 'VERIFIED',
+                  autoVerified: ebirrAutoEvidence,
                   autoRewarded: false,
                   deviceTrusted: ebirrAutoEvidence,
                   receiverEvidence: ebirrAutoEvidence
                     ? 'TRUSTED_OWNER_DEVICE_SINGLE_ACCOUNT'
                     : null,
                   verificationReason:
-                    ebirrAutoEvidence && providerWorkflowStage === 'VERIFIED'
+                    ebirrAutoEvidence
                       ? 'EBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
                       : failureReason,
                 },
@@ -5623,14 +6293,13 @@ export class PaymentsService {
                     'PARSED',
                     'VALIDATED',
                     ...(resolvedCustomerId ? ['CUSTOMER_MATCHED'] : []),
-                    ...(providerWorkflowStage === 'VERIFIED' ? ['VERIFIED'] : []),
                   ],
-                  autoVerified: telebirrAutoEvidence && providerWorkflowStage === 'VERIFIED',
+                  autoVerified: telebirrAutoEvidence,
                   autoRewarded: false,
                   deviceTrusted: telebirrDeviceTrusted,
                   receiverEvidence: telebirrReceiverEval?.evidence ?? null,
                   verificationReason:
-                    telebirrAutoEvidence && providerWorkflowStage === 'VERIFIED'
+                    telebirrAutoEvidence
                       ? 'TELEBIRR_TRUSTED_OWNER_DEVICE_REGISTERED_ACCOUNT'
                       : failureReason,
                 },
@@ -5643,6 +6312,60 @@ export class PaymentsService {
         scannedBy: { select: { id: true, fullName: true, phone: true } },
       },
     });
+    if (hasCustomerPayerEvidence) {
+      const summary = await this.reconcilePayerEvidenceRows(tx, actor, businessId, updated);
+      let finalStatus: PaymentStatus = updated.status;
+      let finalVerification: 'UNVERIFIED' | 'VERIFIED' | 'REJECTED' = updated.verificationStatus;
+      let finalFailure = updated.failureReason;
+      if (verified) {
+        if (summary.anyCustomerMismatched || strongEvidenceMismatch) {
+          finalStatus = 'MISMATCHED';
+          finalVerification = 'UNVERIFIED';
+          finalFailure =
+            conflictList[0] ?? summary.mismatchReasons[0] ?? 'EVIDENCE_MISMATCH';
+        } else if (
+          summary.customerRows > 0 &&
+          summary.allCustomerMatched &&
+          conflictList.length === 0
+        ) {
+          finalStatus = resolvedCustomerId ? 'VERIFIED' : 'PENDING_CUSTOMER_MATCH';
+          finalVerification = 'VERIFIED';
+          finalFailure = resolvedCustomerId
+            ? null
+            : isTelebirrScan
+              ? 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED'
+              : 'CUSTOMER_IDENTIFICATION_PENDING';
+        } else if (summary.customerRows === 0) {
+          finalStatus = 'PENDING_CONFIRMATION';
+          finalVerification = 'UNVERIFIED';
+          finalFailure = 'CUSTOMER_EVIDENCE_PENDING';
+        } else {
+          finalStatus = 'MANUAL_REVIEW';
+          finalVerification = 'UNVERIFIED';
+          finalFailure =
+            conflictList[0] ??
+            summary.missingFields[0] ??
+            summary.mismatchReasons[0] ??
+            'CUSTOMER_EVIDENCE_MANUAL_REVIEW';
+        }
+      } else {
+        finalStatus = strongEvidenceMismatch ? 'MISMATCHED' : 'MANUAL_REVIEW';
+        finalVerification = 'UNVERIFIED';
+        finalFailure = failureReason;
+      }
+      updated = await tx.paymentTransaction.update({
+        where: { id: updated.id },
+        data: {
+          status: finalStatus,
+          verificationStatus: finalVerification,
+          failureReason: finalFailure,
+        },
+        include: {
+          customer: { select: { id: true, fullName: true, phone: true } },
+          scannedBy: { select: { id: true, fullName: true, phone: true } },
+        },
+      });
+    }
     await this.auditScanTx(tx, actor, businessId, updated.id, 'payment.scan_linked', {
       providerId: updated.providerId,
       source: updated.source,
@@ -5661,6 +6384,235 @@ export class PaymentsService {
       payment: updated,
       shouldAutoProcess,
       duplicate: false,
+    };
+  }
+
+  private evidenceExtractedFromStored(data: Record<string, unknown>): EvidenceExtractedData {
+    const str = (key: string): string | null => {
+      const value = data[key];
+      return typeof value === 'string' && value.trim().length > 0 ? value : null;
+    };
+    const directionRaw = str('direction')?.toUpperCase();
+    const direction: EvidenceExtractedData['direction'] =
+      directionRaw === 'RECEIVED' || directionRaw === 'OUTGOING' ? directionRaw : 'UNKNOWN';
+    const statusRaw = str('transactionStatus')?.toUpperCase();
+    const transactionStatus: EvidenceExtractedData['transactionStatus'] =
+      statusRaw === 'CONFIRMED' || statusRaw === 'FAILED' || statusRaw === 'REVERSED'
+        ? statusRaw
+        : 'UNKNOWN';
+    return {
+      providerId: str('providerId'),
+      transactionRef: str('transactionRef'),
+      amountEtb: str('amountEtb'),
+      senderName: str('senderName'),
+      senderPhone: str('senderPhone'),
+      receiverName: str('receiverName'),
+      receiverAccount: str('receiverAccount'),
+      receiverPhone: str('receiverPhone'),
+      transactionAt: str('transactionAt'),
+      transactionDate: str('transactionDate'),
+      transactionTimeUnknown: data.transactionTimeUnknown === true,
+      transactionStatus,
+      direction,
+      classification: str('classification') ?? 'UNKNOWN',
+      parserTemplate: str('parserTemplate'),
+      parserConfidence:
+        typeof data.parserConfidence === 'number' ? data.parserConfidence : null,
+      parserReason: str('parserReason'),
+      currency: str('currency'),
+      evidenceRole:
+        data.evidenceRole === 'OWNER_RECEIVER_EVIDENCE'
+          ? 'OWNER_RECEIVER_EVIDENCE'
+          : data.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE'
+            ? 'CUSTOMER_PAYER_EVIDENCE'
+            : undefined,
+    };
+  }
+
+  /**
+   * Dual-SMS reconciliation: when the trusted owner incoming SMS arrives, link
+   * every stored payer-side screenshot/photo on the same payment and update
+   * its match status using the same secure matcher. Evidence status is
+   * advisory; only the trusted SMS establishes payment verification.
+   */
+  private async reconcilePayerEvidenceRows(
+    tx: Prisma.TransactionClient,
+    actor: AuthUser,
+    businessId: string,
+    payment: PaymentRowWithScanner | PaymentRow,
+  ): Promise<PayerEvidenceSummary> {
+    const rows = await tx.paymentEvidence.findMany({
+      where: { paymentId: payment.id, businessId },
+    });
+    if (rows.length === 0) {
+      return {
+        rows: 0,
+        customerRows: 0,
+        allCustomerMatched: false,
+        anyCustomerMismatched: false,
+        worstStatus: null,
+        mismatchReasons: [],
+        missingFields: [],
+      };
+    }
+    const configuredAccounts = await tx.paymentReceivingAccount.findMany({
+      where: { businessId, providerId: payment.providerId, active: true },
+      select: { receiverName: true, accountNormalized: true },
+    });
+    const meta = this.metadataObject(payment.metadata);
+    const existingDual = this.objectValue(meta.dualEvidence);
+    const dual: Record<string, unknown> = { ...existingDual };
+    const statuses: string[] = [];
+    const customerStatuses: string[] = [];
+    const allMismatchReasons = new Set<string>();
+    const allMissingFields = new Set<string>();
+    for (const row of rows) {
+      const data = this.objectValue(row.ocrExtractedData);
+      if (Object.keys(data).length === 0) continue;
+      const stored = this.evidenceExtractedFromStored(data);
+      const role: EvidenceRole =
+        row.evidenceRole ??
+        stored.evidenceRole ??
+        inferEvidenceRole({
+          direction: stored.direction,
+          classification: stored.classification,
+        });
+      const match = evaluatePaymentEvidence({
+        extracted: stored,
+        ocrConfidence: row.ocrConfidence ?? 0,
+        evidenceRole: role,
+        payment: {
+          providerId: payment.providerId,
+          transactionRef: payment.transactionRef,
+          amountEtb: payment.amountEtb.toString(),
+          customerPhone: payment.customerPhone,
+          customerName: payment.customerName,
+          receiverName: payment.receiverName,
+          receiverAccountMasked: payment.receiverAccountMasked,
+          transactionAt: payment.transactionAt,
+          metadata: payment.metadata,
+        },
+        configuredAccounts,
+      });
+      const trustedOwnerSms = payment.source === 'SMS' || payment.smsMatchedAt != null;
+      let evidenceStatus: 'MATCHED' | 'MISMATCHED' | 'MANUAL_REVIEW' = match.status;
+      const missingFields = [...match.missingFields];
+      if (
+        role === 'CUSTOMER_PAYER_EVIDENCE' &&
+        !trustedOwnerSms &&
+        match.status === 'MATCHED'
+      ) {
+        evidenceStatus = 'MANUAL_REVIEW';
+        if (!missingFields.includes('OWNER_RECEIVER_EVIDENCE')) {
+          missingFields.push('OWNER_RECEIVER_EVIDENCE');
+          missingFields.sort();
+        }
+      }
+      await tx.paymentEvidence.update({
+        where: { id: row.id },
+        data: {
+          evidenceRole: role,
+          evidenceMatchStatus: evidenceStatus,
+          mismatchReasons: match.mismatchReasons as Prisma.InputJsonValue,
+          missingFields: missingFields as Prisma.InputJsonValue,
+          comparisonResults: match.comparisonResults as object,
+        },
+      });
+      statuses.push(evidenceStatus);
+      if (role === 'CUSTOMER_PAYER_EVIDENCE') {
+        customerStatuses.push(evidenceStatus);
+        for (const reason of match.mismatchReasons) allMismatchReasons.add(reason);
+        for (const field of missingFields) allMissingFields.add(field);
+        dual.customerPayerEvidence = {
+          role,
+          present: true,
+          status: evidenceStatus,
+          matchStatus: match.status,
+          mismatchReasons: match.mismatchReasons,
+          missingFields,
+          trustedOwnerSms,
+          matchedAt: new Date().toISOString(),
+        };
+        if (evidenceStatus === 'MATCHED') {
+          await tx.auditLog.create({
+            data: auditData({
+              actorId: actor.sub,
+              action: 'payment.evidence_dual_matched',
+              entity: 'payment',
+              entityId: payment.id,
+              metadata: {
+                businessId,
+                paymentId: payment.id,
+                evidenceId: row.id,
+                evidenceRole: role,
+                trustedOwnerSms: true,
+                transactionRef: payment.transactionRef,
+                amountEtb: payment.amountEtb.toString(),
+                paymentStatusPreserved: payment.status,
+                rewardStatusPreserved: payment.rewardStatus,
+              },
+            }),
+          });
+        } else if (evidenceStatus === 'MISMATCHED') {
+          await tx.auditLog.create({
+            data: auditData({
+              actorId: actor.sub,
+              action: 'payment.evidence_mismatch_alert',
+              entity: 'payment',
+              entityId: payment.id,
+              metadata: {
+                businessId,
+                paymentId: payment.id,
+                evidenceId: row.id,
+                evidenceRole: role,
+                risk: true,
+                mismatchReasons: match.mismatchReasons,
+                paymentStatusPreserved: payment.status,
+                rewardStatusPreserved: payment.rewardStatus,
+              },
+            }),
+          });
+        }
+      }
+    }
+    const rank = (value: string): number =>
+      value === 'MISMATCHED' ? 4 : value === 'MANUAL_REVIEW' ? 3 : value === 'MATCHED' ? 1 : 0;
+    const worst =
+      [...statuses].sort((a, b) => rank(b) - rank(a))[0] ??
+      (payment.evidenceStatus as string);
+    if (Object.keys(dual).length > 0) {
+      await tx.paymentTransaction.update({
+        where: { id: payment.id },
+        data: {
+          evidenceStatus: worst as Prisma.PaymentTransactionUpdateInput['evidenceStatus'],
+          metadata: {
+            ...meta,
+            dualEvidence: {
+              ...dual,
+              ownerReceiverEvidence: {
+                role: 'OWNER_RECEIVER_EVIDENCE',
+                trusted: this.isOwnerEvidenceTrusted(payment),
+                source: 'TRUSTED_OWNER_SMS',
+                direction: 'RECEIVED',
+                transactionRef: payment.transactionRef,
+                amountEtb: payment.amountEtb.toString(),
+                matchedAt: new Date().toISOString(),
+              },
+            },
+          } as Prisma.InputJsonValue,
+        },
+      });
+    }
+    return {
+      rows: rows.length,
+      customerRows: customerStatuses.length,
+      allCustomerMatched:
+        customerStatuses.length > 0 &&
+        customerStatuses.every((status) => status === 'MATCHED'),
+      anyCustomerMismatched: customerStatuses.includes('MISMATCHED'),
+      worstStatus: worst,
+      mismatchReasons: [...allMismatchReasons].sort(),
+      missingFields: [...allMissingFields].sort(),
     };
   }
 
@@ -5817,7 +6769,18 @@ export class PaymentsService {
       case 'VERIFIED':
         return { status: { in: ['VERIFIED', 'REWARDED'] } };
       case 'PENDING':
-        return { status: { in: ['PENDING', 'PENDING_CUSTOMER_MATCH', 'VERIFIED'] } };
+        return {
+          status: {
+            in: [
+              'PENDING',
+              'PENDING_CUSTOMER_MATCH',
+              'PENDING_CONFIRMATION',
+              'MANUAL_REVIEW',
+              'MISMATCHED',
+              'VERIFIED',
+            ],
+          },
+        };
       case 'UNMATCHED':
         return { matchStatus: 'UNMATCHED', status: { notIn: ['IGNORED', 'DUPLICATE'] } };
       case 'FAILED':
@@ -5901,6 +6864,56 @@ export class PaymentsService {
     const scannedByName = scanner
       ? scanner.fullName?.trim() || maskPhone(scanner.phone)
       : null;
+    const dualEvidence = this.objectValue(metadata.dualEvidence);
+    const customerPayerMeta = this.objectValue(dualEvidence.customerPayerEvidence);
+    const hasCustomerPayerEvidence =
+      Object.keys(customerPayerMeta).length > 0 ||
+      metadata.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      scan.evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ||
+      row.evidenceStatus !== 'NOT_PROVIDED';
+    const customerEvidenceMatched =
+      customerPayerMeta.status === 'MATCHED' ||
+      (customerPayerMeta.matchStatus === 'MATCHED' &&
+        (row.status === 'VERIFIED' || row.status === 'PENDING_CUSTOMER_MATCH')) ||
+      ((row.status === 'VERIFIED' ||
+        row.status === 'PENDING_CUSTOMER_MATCH' ||
+        row.status === 'REWARDED') &&
+        row.source !== 'SMS' &&
+        row.smsMatchedAt != null &&
+        row.evidenceStatus === 'MATCHED');
+    const trustedOwnerSms = this.isOwnerEvidenceTrusted(row);
+    const ownerVerified =
+      trustedOwnerSms && (row.verificationStatus === 'VERIFIED' || row.status === 'REWARDED');
+    const fsSelection = this.objectValue(metadata.fsOrderSelection);
+    const fsOrderId = row.fsOrderId ?? (typeof fsSelection.fsOrderId === 'string' ? fsSelection.fsOrderId : null);
+    const fsNo = row.fsNo ?? (typeof fsSelection.fsNo === 'string' ? fsSelection.fsNo : null);
+    const workflowStage = (() => {
+      if (row.status === 'REWARDED' || row.rewardStatus === 'REWARDED') return 'REWARDED';
+      if (row.rewardStatus === 'PROCESSING') return 'REWARD_PROCESSING';
+      if (row.rewardStatus === 'REWARD_FAILED') return 'REWARD_FAILED_RETRYABLE';
+      if (row.status === 'MANUAL_REVIEW') return 'MANUAL_REVIEW';
+      if (row.status === 'MISMATCHED') return 'MISMATCHED_EVIDENCE';
+      if (row.status === 'DUPLICATE') return 'DUPLICATE';
+      if (row.status === 'IGNORED') return 'IGNORED';
+      if (row.status === 'REVERSED' || row.rewardStatus === 'REVERSED') return 'REVERSED';
+      if (row.status === 'FAILED') return 'FAILED';
+      if (row.status === 'PENDING') return 'PENDING_REVIEW';
+      if (row.status === 'PENDING_CONFIRMATION') {
+        if (trustedOwnerSms) return 'WAITING_CUSTOMER_EVIDENCE';
+        return 'WAITING_OWNER_EVIDENCE';
+      }
+      if (row.status === 'PENDING_CUSTOMER_MATCH') return 'WAITING_CUSTOMER_IDENTIFICATION';
+      if (row.status === 'VERIFIED') {
+        if (!row.customerId || row.matchStatus === 'UNMATCHED') {
+          return 'WAITING_CUSTOMER_IDENTIFICATION';
+        }
+        if (!fsOrderId) return 'WAITING_FS_NO';
+        if (row.rewardStatus === 'NOT_PROCESSED') return 'READY_FOR_REWARD';
+        if (row.rewardStatus === 'NO_REWARD') return 'NO_REWARD';
+        return 'VERIFIED';
+      }
+      return row.status;
+    })();
     return {
       id: row.id,
       businessId: row.businessId,
@@ -5944,6 +6957,46 @@ export class PaymentsService {
       receiverAccountMasked: row.receiverAccountMasked,
       smsMatchedAt: row.smsMatchedAt?.toISOString() ?? null,
       smsMatched,
+      fsOrderId,
+      fsNo,
+      fsOrderStatus:
+        typeof fsSelection.orderStatus === 'string' ? fsSelection.orderStatus : null,
+      fsOrderGuestName:
+        typeof fsSelection.guestName === 'string' ? fsSelection.guestName : null,
+      fsOrderCustomerId:
+        typeof fsSelection.customerId === 'string' ? fsSelection.customerId : null,
+      fsOrderOrderInfo:
+        typeof fsSelection.orderInfo === 'string' ? fsSelection.orderInfo : null,
+      workflowStage,
+      customerEvidenceMatched,
+      ownerEvidenceTrusted: trustedOwnerSms,
+      ownerReceiverEvidence: {
+        role: 'OWNER_RECEIVER_EVIDENCE',
+        trusted: trustedOwnerSms,
+        direction: trustedOwnerSms ? 'RECEIVED' : null,
+        source: trustedOwnerSms ? 'TRUSTED_OWNER_SMS' : null,
+        senderName: row.customerName,
+        senderPhone: row.customerPhone,
+        amountEtb: row.amountEtb.toString(),
+        transactionRef: row.transactionRef,
+        receiverName: row.receiverName,
+        receiverAccountMasked: row.receiverAccountMasked,
+        receivedAt: row.receivedAt.toISOString(),
+        verificationStatus: row.verificationStatus,
+        status: !trustedOwnerSms
+          ? 'AWAITING_TRUSTED_OWNER_SMS'
+          : ownerVerified
+            ? 'TRUSTED_VERIFIED'
+            : 'TRUSTED_PENDING',
+      },
+      customerPayerEvidence: {
+        role: 'CUSTOMER_PAYER_EVIDENCE',
+        present: hasCustomerPayerEvidence,
+        status: row.evidenceStatus,
+        verified: ownerVerified,
+        awaitingOwnerConfirmation:
+          hasCustomerPayerEvidence && !trustedOwnerSms && row.verificationStatus !== 'VERIFIED',
+      },
       receiverMatchStatus,
       classification,
       parserVersion,

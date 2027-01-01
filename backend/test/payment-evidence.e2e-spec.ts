@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { hash } from '@node-rs/argon2';
+import sharp from 'sharp';
 import type { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -256,13 +257,14 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     await prisma?.$disconnect();
   });
 
-  it('keeps automatic verification and reward unchanged with no screenshot (NOT_PROVIDED)', async () => {
+  it('owner incoming SMS alone waits for customer evidence and awards nothing (NOT_PROVIDED)', async () => {
     const created = await createPayment('803054471401').expect(201);
     expect(created.body.payment).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
       matchStatus: 'MATCHED',
-      rewardStatus: 'REWARDED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
       evidenceStatus: 'NOT_PROVIDED',
     });
     const evidence = await evidenceFor(created.body.payment.id);
@@ -287,10 +289,10 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       imageMimeType: 'image/png',
     });
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
       matchStatus: 'MATCHED',
-      rewardStatus: 'REWARDED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'PENDING',
     });
 
@@ -309,10 +311,10 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(processed.body.comparisonResults.length).toBeGreaterThanOrEqual(6);
 
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
-      rewardStatus: 'REWARDED',
-      coinsAwarded: 5,
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
       evidenceStatus: 'MATCHED',
     });
     expect(
@@ -375,8 +377,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(processed.body.evidenceMatchStatus).toBe('MISMATCHED');
     expect(processed.body.mismatchReasons).toContain('TRANSACTION_REFERENCE_MISMATCH');
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'MISMATCHED',
     });
     const alerts = await prisma.auditLog.count({
@@ -415,8 +418,10 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       expect.arrayContaining(['RECEIVER_ACCOUNT_MISMATCH', 'RECEIVER_NAME_MISMATCH']),
     );
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      evidenceStatus: 'MISMATCHED',
     });
   });
 
@@ -440,8 +445,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(failed.body.evidenceMatchStatus).toBe('OCR_FAILED');
     expect(failed.body.mismatchReasons).toEqual(['OCR_FAILED']);
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'OCR_FAILED',
     });
 
@@ -460,8 +466,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(processed.body.mismatchReasons).toEqual([]);
     expect(processed.body.ocrConfidence).toBeCloseTo(0.3);
     expect((await getPayment(created.body.payment.id)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'MANUAL_REVIEW',
     });
   });
@@ -483,8 +490,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       expect.arrayContaining(['RECEIVER_EVIDENCE', 'TRANSACTION_DATE']),
     );
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'MANUAL_REVIEW',
     });
   });
@@ -502,7 +510,7 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     await processEvidence(paymentId, first.body.evidence.id).expect(200);
     const replay = await processEvidence(paymentId, first.body.evidence.id).expect(200);
     expect(replay.body.evidenceMatchStatus).toBe('MATCHED');
-    expect(await prisma.transaction.count({ where: { businessId: businessA, referenceId: `payment:${paymentId}` } })).toBe(1);
+    expect(await prisma.transaction.count({ where: { businessId: businessA, referenceId: `payment:${paymentId}` } })).toBe(0);
   });
 
   it('serializes concurrent OCR processing of the same screenshot', async () => {
@@ -533,8 +541,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
         .evidenceMatchStatus,
     ).toBe('MATCHED');
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'MATCHED',
     });
   });
@@ -616,8 +625,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect((await prisma.paymentEvidence.findUniqueOrThrow({ where: { id: evidenceId } }))
       .evidenceMatchStatus).toBe('PENDING');
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'PENDING',
     });
   });
@@ -640,9 +650,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       .expect(201);
     expect(created.body.payment).toMatchObject({
       providerId: 'telebirr',
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'NOT_PROVIDED',
     });
     const paymentId = created.body.payment.id as string;
@@ -674,10 +684,10 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       parserTemplate: 'telebirr-received-from-v1',
     });
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
-      rewardStatus: 'REWARDED',
-      coinsAwarded: 5,
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
+      coinsAwarded: 0,
       evidenceStatus: 'MATCHED',
     });
     expect(await prisma.transaction.count({ where: { businessId: businessA } })).toBe(ledgerBefore);
@@ -745,9 +755,9 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       .expect(200);
     expect(processed.body.evidenceMatchStatus).toBe('MATCHED');
     expect((await getPayment(paymentId)).body).toMatchObject({
-      status: 'REWARDED',
-      verificationStatus: 'VERIFIED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
+      rewardStatus: 'NOT_PROCESSED',
       evidenceStatus: 'MATCHED',
     });
     const detail = await api()
@@ -783,8 +793,8 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
     expect(detail.body.payment).toMatchObject({
       id: matched.id,
       evidenceStatus: 'MATCHED',
-      status: 'REWARDED',
-      rewardStatus: 'REWARDED',
+      status: 'PENDING_CONFIRMATION',
+      rewardStatus: 'NOT_PROCESSED',
     });
     expect(detail.body.payment.ownerSms.transactionRef).toBe('803054471402');
     expect(detail.body.evidence).toHaveLength(1);
@@ -811,4 +821,74 @@ describeWithDb('Optional customer EBirr screenshot evidence (e2e)', () => {
       .set(as(owner1Token))
       .expect(403);
   });
+
+  it('stores OCR text, keeps unreadable evidence as MANUAL_REVIEW, and crops in place without duplicate rows', async () => {
+    const cameraPng = await sharp({
+      create: {
+        width: 240,
+        height: 320,
+        channels: 3,
+        background: { r: 245, g: 245, b: 240 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    // Unreadable/high-confidence junk must stay MANUAL_REVIEW, never outgoing.
+    ocr.result = { text: '### @@@ unreadable noise', confidence: 0.94 };
+    const unreadableRef = '803054471498';
+    const unreadable = await createPayment(unreadableRef).expect(201);
+    const unreadableId = unreadable.body.payment.id as string;
+    const upUnreadable = await uploadEvidence(unreadableId, { buffer: cameraPng }).expect(201);
+    const unreadableEvidenceId = upUnreadable.body.evidence.id as string;
+    const processedUnreadable = await processEvidence(unreadableId, unreadableEvidenceId).expect(200);
+    expect(processedUnreadable.body.evidenceMatchStatus).toBe('MANUAL_REVIEW');
+    expect(processedUnreadable.body.ocrText).toBe('### @@@ unreadable noise');
+    expect(processedUnreadable.body.mismatchReasons).not.toContain('DIRECTION_NOT_RECEIVED');
+    expect(processedUnreadable.body.missingFields).toEqual(
+      expect.arrayContaining(['AMOUNT', 'DIRECTION', 'TRANSACTION_REFERENCE', 'TRANSACTION_STATUS']),
+    );
+    expect(processedUnreadable.body.ocrExtractedData.direction).toBe('UNKNOWN');
+
+    // Crop uses the same evidence row and reruns OCR without creating a second
+    // evidence row or payment.
+    const cropRef = '803054471499';
+    ocr.result = { text: smsFor(cropRef), confidence: 0.95 };
+    const created = await createPayment(cropRef).expect(201);
+    const paymentId = created.body.payment.id as string;
+    const uploaded = await uploadEvidence(paymentId, { buffer: cameraPng }).expect(201);
+    const evidenceId = uploaded.body.evidence.id as string;
+    const cropped = await api()
+      .post(`/api/v1/businesses/${businessA}/payments/${paymentId}/evidence/${evidenceId}/crop`)
+      .set(as(owner1Token))
+      .send({ left: 0.1, top: 0.1, width: 0.8, height: 0.6 })
+      .expect(200);
+    expect(cropped.body.id).toBe(evidenceId);
+    expect(cropped.body.evidenceMatchStatus).toBe('MATCHED');
+    expect(cropped.body.ocrText).toContain(cropRef);
+    const evidenceList = await evidenceFor(paymentId);
+    expect(evidenceList.body.data).toHaveLength(1);
+    expect(
+      await prisma.paymentEvidence.count({ where: { paymentId } }),
+    ).toBe(1);
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId: businessA, transactionRef: cropRef },
+      }),
+    ).toBe(1);
+    const cropAudit = await prisma.auditLog.findFirst({
+      where: { action: 'payment.evidence_cropped', entityId: paymentId },
+    });
+    expect(cropAudit).toBeTruthy();
+
+    // Retrying OCR reuses the same evidence row and creates no duplicates.
+    const retried = await processEvidence(paymentId, evidenceId).expect(200);
+    expect(retried.body.id).toBe(evidenceId);
+    expect(await prisma.paymentEvidence.count({ where: { paymentId } })).toBe(1);
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId: businessA, transactionRef: cropRef },
+      }),
+    ).toBe(1);
+  }, 30_000);
 });

@@ -1,6 +1,7 @@
 import { formatAddisDate } from '../coin-engine/addis-time.js';
 import { decimalToScaled } from '../coin-engine/coin-math.js';
 import { extractReceiptFieldsFromOcr } from './receipt-verification-ocr.js';
+import { isSameProviderFamily } from './payment-providers.js';
 import {
   evaluateReceiverMatch,
   normalizeCustomerPhone,
@@ -12,7 +13,34 @@ import {
 
 export const EVIDENCE_OCR_MIN_CONFIDENCE = 0.6;
 
+/**
+ * Never store or return bank PINs, passwords or OTP codes extracted from OCR
+ * text. Only the secret-looking token after a sensitive label is redacted.
+ */
+export function redactSensitivePaymentText(text: string | null | undefined): string | null {
+  if (text == null) return null;
+  return text.replace(
+    /\b(?:one[-\s]?time\s+(?:password|code)|verification\s+code|otp|pin|password|passcode)\b\s*(?:is|[:=#-])?\s*(?=[A-Za-z0-9*#-]*\d)[A-Za-z0-9*#-]{3,}\b/gi,
+    '[REDACTED]',
+  );
+}
+
+export const EVIDENCE_ROLES = [
+  'CUSTOMER_PAYER_EVIDENCE',
+  'OWNER_RECEIVER_EVIDENCE',
+] as const;
+export type EvidenceRole = (typeof EVIDENCE_ROLES)[number];
+
+const DEFAULT_MATCH_WINDOW_MINUTES = 30;
+
+function configuredMatchWindowMinutes(): number {
+  const raw = Number(process.env.PAYMENT_EVIDENCE_MATCH_WINDOW_MINUTES);
+  if (Number.isFinite(raw) && raw > 0) return Math.min(raw, 24 * 60);
+  return DEFAULT_MATCH_WINDOW_MINUTES;
+}
+
 export type EvidenceExtractedData = {
+  providerId: string | null;
   transactionRef: string | null;
   amountEtb: string | null;
   senderName: string | null;
@@ -30,6 +58,7 @@ export type EvidenceExtractedData = {
   parserConfidence: number | null;
   parserReason: string | null;
   currency: string | null;
+  evidenceRole?: EvidenceRole;
 };
 
 export type EvidenceComparisonField = {
@@ -42,12 +71,14 @@ export type EvidenceComparisonField = {
 
 export type EvidenceMatchResult = {
   status: 'MATCHED' | 'MISMATCHED' | 'MANUAL_REVIEW';
+  evidenceRole: EvidenceRole;
   mismatchReasons: string[];
   missingFields: string[];
   comparisonResults: EvidenceComparisonField[];
 };
 
 export type EvidencePaymentInput = {
+  providerId?: string | null;
   transactionRef: string | null;
   amountEtb: string;
   customerPhone: string | null;
@@ -58,12 +89,22 @@ export type EvidencePaymentInput = {
   metadata: unknown;
 };
 
-function extractReceiverPhone(text: string): string | null {
-  const match = /\breceiver(?:\s+(?:phone|mobile|number))?\s*[:#-]?\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8})\b/i.exec(
-    text,
-  );
-  if (!match) return null;
-  return normalizeCustomerPhone(match[1]);
+/**
+ * Infer the evidence role from OCR when the caller did not state one.
+ * Confirmed outgoing customer messages are CUSTOMER_PAYER_EVIDENCE; incoming
+ * receipt screenshots are untrusted OWNER_RECEIVER_EVIDENCE (only trusted owner
+ * SMS ingestion can be authoritative).
+ */
+export function inferEvidenceRole(
+  extracted: Pick<EvidenceExtractedData, 'direction' | 'classification'>,
+): EvidenceRole {
+  if (extracted.direction === 'OUTGOING' || extracted.classification === 'OUTGOING_PAYMENT') {
+    return 'CUSTOMER_PAYER_EVIDENCE';
+  }
+  if (extracted.direction === 'RECEIVED' || extracted.classification === 'INCOMING_PAYMENT') {
+    return 'OWNER_RECEIVER_EVIDENCE';
+  }
+  return 'CUSTOMER_PAYER_EVIDENCE';
 }
 
 /**
@@ -89,13 +130,16 @@ export function extractEvidenceFromOcr(
     transactionStatus = 'REVERSED';
   }
   return {
+    providerId: parsed.providerId ?? null,
     transactionRef: parsed.transactionRef ? normalizeTransactionRef(parsed.transactionRef) : null,
     amountEtb: parsed.amountEtb,
     senderName: parsed.payerName?.trim() || null,
     senderPhone: parsed.payerPhone ? normalizeCustomerPhone(parsed.payerPhone) : null,
     receiverName: parsed.receiverName?.trim() || null,
     receiverAccount: parsed.receiverAccount?.trim() || null,
-    receiverPhone: extractReceiverPhone(text),
+    receiverPhone: parsed.receiverPhone
+      ? normalizeCustomerPhone(parsed.receiverPhone)
+      : extractReceiverPhone(text),
     transactionAt: parsed.transactionAt,
     transactionDate: parsed.transactionDate,
     transactionTimeUnknown: parsed.transactionTimeUnknown,
@@ -109,17 +153,36 @@ export function extractEvidenceFromOcr(
   };
 }
 
+function extractReceiverPhone(text: string): string | null {
+  const match =
+    /\breceiver(?:\s+(?:phone|mobile|number))?\s*[:#-]?\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8})\b/i.exec(
+      text,
+    );
+  if (!match) return null;
+  return normalizeCustomerPhone(match[1]);
+}
+
+function paymentMetadata(payment: EvidencePaymentInput): Record<string, unknown> {
+  return typeof payment.metadata === 'object' &&
+    payment.metadata !== null &&
+    !Array.isArray(payment.metadata)
+    ? (payment.metadata as Record<string, unknown>)
+    : {};
+}
+
 function paymentCalendarDate(payment: EvidencePaymentInput): string | null {
-  const meta =
-    typeof payment.metadata === 'object' && payment.metadata !== null && !Array.isArray(payment.metadata)
-      ? (payment.metadata as Record<string, unknown>)
-      : {};
+  const meta = paymentMetadata(payment);
   const transactionDate =
     typeof meta.transactionDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.transactionDate)
       ? meta.transactionDate
       : null;
   if (meta.transactionTimeUnknown === true && transactionDate) return transactionDate;
   return formatAddisDate(payment.transactionAt);
+}
+
+function paymentTimeIsDateOnly(payment: EvidencePaymentInput): boolean {
+  const meta = paymentMetadata(payment);
+  return meta.transactionTimeUnknown === true;
 }
 
 function extractedCalendarDate(extracted: EvidenceExtractedData): string | null {
@@ -132,18 +195,30 @@ function extractedCalendarDate(extracted: EvidenceExtractedData): string | null 
   return formatAddisDate(parsed);
 }
 
+function extractedInstant(extracted: EvidenceExtractedData): Date | null {
+  if (!extracted.transactionAt) return null;
+  const parsed = new Date(extracted.transactionAt);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 /**
- * Compare optional customer screenshot fields with the existing owner-SMS
- * payment. OCR output is advisory evidence only and never changes payment or
- * reward status.
+ * Compare untrusted screenshot/photo evidence against the payment's fields
+ * (the trusted owner-SMS payment when one exists). Evidence role controls the
+ * expected direction: a customer payer screenshot is OUTGOING, while an owner
+ * receiver screenshot is RECEIVED. OCR output never changes verification or
+ * reward status by itself.
  */
 export function evaluatePaymentEvidence(params: {
   extracted: EvidenceExtractedData;
   ocrConfidence: number;
   payment: EvidencePaymentInput;
   configuredAccounts: readonly ConfiguredReceivingAccount[];
+  evidenceRole?: EvidenceRole;
+  timeWindowMinutes?: number;
 }): EvidenceMatchResult {
   const { extracted, payment, configuredAccounts } = params;
+  const evidenceRole = params.evidenceRole ?? inferEvidenceRole(extracted);
+  const timeWindowMinutes = params.timeWindowMinutes ?? configuredMatchWindowMinutes();
   const mismatches = new Set<string>();
   const missing = new Set<string>();
   const fields: EvidenceComparisonField[] = [];
@@ -161,6 +236,31 @@ export function evaluatePaymentEvidence(params: {
 
   const paymentRef = payment.transactionRef ? normalizeTransactionRef(payment.transactionRef) : null;
   const actualRef = extracted.transactionRef ? normalizeTransactionRef(extracted.transactionRef) : null;
+
+  // Provider-specific check: EBirr KAAFI / COOPay / Telebirr remain distinct.
+  // The EBirr rail family can reconcile only when both sides carry the exact
+  // same reference proving it is the same transaction.
+  const expectedProvider = payment.providerId?.trim().toLowerCase() || null;
+  const actualProvider = extracted.providerId?.trim().toLowerCase() || null;
+  if (!actualProvider) {
+    missing.add('PROVIDER');
+    add('providerId', expectedProvider, null, null, 'PROVIDER_MISSING');
+  } else if (!expectedProvider) {
+    missing.add('PAYMENT_PROVIDER');
+    add('providerId', null, actualProvider, null, 'PAYMENT_PROVIDER_MISSING');
+  } else if (expectedProvider === actualProvider) {
+    add('providerId', expectedProvider, actualProvider, true, null);
+  } else if (
+    isSameProviderFamily(expectedProvider, actualProvider) &&
+    paymentRef != null &&
+    actualRef != null &&
+    paymentRef === actualRef
+  ) {
+    add('providerId', expectedProvider, actualProvider, true, null);
+  } else {
+    add('providerId', expectedProvider, actualProvider, false, 'PROVIDER_MISMATCH');
+  }
+
   if (!actualRef) {
     missing.add('TRANSACTION_REFERENCE');
     add('transactionRef', paymentRef, extracted.transactionRef, null, 'TRANSACTION_REFERENCE_MISSING');
@@ -278,13 +378,22 @@ export function evaluatePaymentEvidence(params: {
     add('transactionStatus', 'CONFIRMED', 'CONFIRMED', true, null);
   }
 
+  const expectedDirection = evidenceRole === 'CUSTOMER_PAYER_EVIDENCE' ? 'OUTGOING' : 'RECEIVED';
   if (extracted.direction === 'UNKNOWN') {
     missing.add('DIRECTION');
-    add('direction', 'RECEIVED', null, null, 'DIRECTION_MISSING');
-  } else if (extracted.direction !== 'RECEIVED') {
-    add('direction', 'RECEIVED', extracted.direction, false, 'DIRECTION_NOT_RECEIVED');
+    add('direction', expectedDirection, null, null, 'DIRECTION_MISSING');
+  } else if (extracted.direction !== expectedDirection) {
+    add(
+      'direction',
+      expectedDirection,
+      extracted.direction,
+      false,
+      evidenceRole === 'CUSTOMER_PAYER_EVIDENCE'
+        ? 'DIRECTION_NOT_OUTGOING'
+        : 'DIRECTION_NOT_RECEIVED',
+    );
   } else {
-    add('direction', 'RECEIVED', 'RECEIVED', true, null);
+    add('direction', expectedDirection, extracted.direction, true, null);
   }
 
   const expectedDate = paymentCalendarDate(payment);
@@ -295,10 +404,20 @@ export function evaluatePaymentEvidence(params: {
   } else if (!expectedDate) {
     missing.add('PAYMENT_TRANSACTION_DATE');
     add('transactionDate', null, actualDate, null, 'PAYMENT_TRANSACTION_DATE_MISSING');
-  } else if (actualDate !== expectedDate) {
-    add('transactionDate', expectedDate, actualDate, false, 'TRANSACTION_DATE_MISMATCH');
   } else {
-    add('transactionDate', expectedDate, actualDate, true, null);
+    const actualInstant = extractedInstant(extracted);
+    const bothHaveClock = actualInstant != null && !paymentTimeIsDateOnly(payment);
+    const matched = bothHaveClock
+      ? Math.abs(actualInstant.getTime() - payment.transactionAt.getTime()) <=
+        timeWindowMinutes * 60 * 1000
+      : actualDate === expectedDate;
+    add(
+      'transactionDate',
+      expectedDate,
+      actualDate,
+      matched,
+      matched ? null : 'TRANSACTION_DATE_MISMATCH',
+    );
   }
 
   const senderIdentityMatched =
@@ -306,6 +425,7 @@ export function evaluatePaymentEvidence(params: {
     fields.some((field) => field.field === 'senderName' && field.matched === true);
 
   const criticalMissing =
+    missing.has('PROVIDER') ||
     missing.has('TRANSACTION_REFERENCE') ||
     missing.has('PAYMENT_TRANSACTION_REFERENCE') ||
     missing.has('AMOUNT') ||
@@ -328,6 +448,7 @@ export function evaluatePaymentEvidence(params: {
 
   return {
     status,
+    evidenceRole,
     mismatchReasons: [...mismatches].sort(),
     missingFields: [...missing].sort(),
     comparisonResults: fields,

@@ -51,8 +51,17 @@ export class SmsIngestController {
       );
     }
 
-    // Detect the provider from the trusted sender aliases.
-    const provider = PAYMENT_PROVIDERS.find((candidate) => isTrustedSender(candidate, input.sender));
+    // Detect the provider from the trusted sender aliases. COOPay shares the
+    // EBirr rail and sender ids can contain both names ("COOPayEBIRR"); check
+    // COOPay first so it is never misclassified as ordinary EBirr.
+    const coopayProvider = PAYMENT_PROVIDERS.find(
+      (candidate) => candidate.id === 'coopay' && isTrustedSender(candidate, input.sender),
+    );
+    const provider =
+      coopayProvider ??
+      PAYMENT_PROVIDERS.find(
+        (candidate) => candidate.id !== 'coopay' && isTrustedSender(candidate, input.sender),
+      );
     if (!provider) {
       throw apiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
@@ -62,7 +71,7 @@ export class SmsIngestController {
     }
 
     const receivedAtIso = input.receivedAt ?? new Date().toISOString();
-    if (provider.id === 'ebirr') {
+    if (provider.id === 'ebirr' || provider.id === 'coopay') {
       const parsedEbirr = parseEbirrSms(input.sender, input.body, receivedAtIso);
       if (parsedEbirr.classification !== 'INCOMING_PAYMENT') {
         if (parsedEbirr.classification === 'UNKNOWN') {
@@ -70,13 +79,13 @@ export class SmsIngestController {
             senderId: input.sender,
             rawSms: input.body,
             receivedAt: receivedAtIso,
-            providerId: 'ebirr',
+            providerId: provider.id,
           });
         }
         throw apiError(
           HttpStatus.UNPROCESSABLE_ENTITY,
           'SMS_NOT_INCOMING_PAYMENT',
-          `This EBirr SMS is ${parsedEbirr.classification}; only incoming successful payments can be processed.`,
+          `This ${provider.name} SMS is ${parsedEbirr.classification}; only incoming successful payments can be processed.`,
         );
       }
       if (!parsedEbirr.amountEtb || parsedEbirr.reason === 'INVALID_DATE') {
@@ -84,13 +93,13 @@ export class SmsIngestController {
           senderId: input.sender,
           rawSms: input.body,
           receivedAt: receivedAtIso,
-          providerId: 'ebirr',
+          providerId: provider.id,
         });
         throw apiError(
           HttpStatus.BAD_REQUEST,
           'UNMATCHED_SMS',
           parsedEbirr.reason === 'INVALID_DATE'
-            ? 'The EBirr SMS transaction date is invalid.'
+            ? `The ${provider.name} SMS transaction date is invalid.`
             : 'Could not read a valid payment amount.',
         );
       }
@@ -99,7 +108,7 @@ export class SmsIngestController {
         ? new Date().toISOString()
         : receivedDate.toISOString();
       return this.payments.ingest(actor, input.businessId, {
-        providerId: 'ebirr',
+        providerId: provider.id,
         senderId: input.sender.trim(),
         transactionRef: parsedEbirr.transactionRef ?? undefined,
         amountEtb: parsedEbirr.amountEtb,
@@ -116,7 +125,7 @@ export class SmsIngestController {
         rawSms: input.body,
         direction: 'CREDIT',
         statusHint: 'SUCCESS',
-        autoProcess: true,
+        autoProcess: false,
         parserVersion: parsedEbirr.parserVersion,
         classification: parsedEbirr.classification,
         parserTemplate: parsedEbirr.parserTemplate,
@@ -181,7 +190,7 @@ export class SmsIngestController {
         rawSms: input.body,
         direction: 'CREDIT',
         statusHint: 'SUCCESS',
-        autoProcess: true,
+        autoProcess: false,
         parserVersion: parsedTelebirr.parserVersion,
         classification: parsedTelebirr.classification === 'INCOMING_PAYMENT'
           ? 'INCOMING_PAYMENT'
@@ -217,7 +226,7 @@ export class SmsIngestController {
       rawSms: input.body,
       direction: 'CREDIT',
       statusHint: 'SUCCESS',
-      autoProcess: true,
+      autoProcess: false,
       parserVersion: 'sms-ingest-legacy',
     });
   }

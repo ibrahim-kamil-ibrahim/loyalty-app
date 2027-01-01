@@ -193,7 +193,7 @@ void main() {
     );
   });
 
-  testWidgets('outgoing payer message is blocked with payer-message explanation',
+  testWidgets('outgoing payer message prefills customer payer evidence and waits for owner SMS',
       (tester) async {
     _mockClipboard(
       'Telebirr: You have paid ETB 100.00 to Abebe Kebede. Transaction ID: TB87654321.',
@@ -204,11 +204,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(
-      find.textContaining('your own outgoing payment message'),
+      find.textContaining('Customer payment evidence detected'),
       findsOneWidget,
     );
     expect(find.text('Continue with manual entry'), findsNothing);
-    expect(find.text('TB87654321'), findsNothing);
+    expect(find.text('TB87654321'), findsOneWidget);
     expect(ctx.api.captured, isEmpty);
   });
 

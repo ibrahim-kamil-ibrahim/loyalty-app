@@ -431,6 +431,15 @@ export class ScanPaymentInput {
   inputSource?: 'SHARE' | 'PASTE';
 
   @ApiPropertyOptional({
+    enum: ['CUSTOMER_PAYER_EVIDENCE', 'OWNER_RECEIVER_EVIDENCE'],
+    description:
+      'Dual-SMS evidence role. Customer outgoing payer screenshots are accepted as pending evidence, never verified or rewarded on their own.',
+  })
+  @IsOptional()
+  @IsIn(['CUSTOMER_PAYER_EVIDENCE', 'OWNER_RECEIVER_EVIDENCE'])
+  evidenceRole?: 'CUSTOMER_PAYER_EVIDENCE' | 'OWNER_RECEIVER_EVIDENCE';
+
+  @ApiPropertyOptional({
     default: false,
     description: 'Owner auto-process setting accepted by scan submissions; off by default.',
   })
@@ -796,6 +805,49 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) receiverAccountMasked!: string | null;
   @ApiPropertyOptional({ nullable: true }) smsMatchedAt!: string | null;
   @ApiProperty() smsMatched!: boolean;
+  @ApiPropertyOptional({ nullable: true, description: 'Linked FS No record id (mandatory before reward).' })
+  fsOrderId?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Selected FS No (hotel Order ID).' })
+  fsNo?: string | null;
+  @ApiPropertyOptional({ nullable: true }) fsOrderStatus?: string | null;
+  @ApiPropertyOptional({ nullable: true }) fsOrderGuestName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) fsOrderCustomerId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) fsOrderOrderInfo?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Explicit workflow stage for UI.' })
+  workflowStage?: string | null;
+  @ApiPropertyOptional({ description: 'True when matched customer payer evidence exists.' })
+  customerEvidenceMatched?: boolean;
+  @ApiPropertyOptional({ nullable: true, description: 'True when trusted owner incoming SMS exists.' })
+  ownerEvidenceTrusted?: boolean;
+  @ApiPropertyOptional({
+    description:
+      'Authoritative owner receiver evidence derived from trusted owner SMS ingestion (never from a customer screenshot).',
+  })
+  ownerReceiverEvidence?: {
+    role: 'OWNER_RECEIVER_EVIDENCE';
+    trusted: boolean;
+    direction: 'RECEIVED' | null;
+    source: 'TRUSTED_OWNER_SMS' | null;
+    senderName: string | null;
+    senderPhone: string | null;
+    amountEtb: string;
+    transactionRef: string | null;
+    receiverName: string | null;
+    receiverAccountMasked: string | null;
+    receivedAt: string;
+    verificationStatus: string;
+    status: 'TRUSTED_VERIFIED' | 'TRUSTED_PENDING' | 'AWAITING_TRUSTED_OWNER_SMS';
+  };
+  @ApiPropertyOptional({
+    description: 'Customer payer evidence summary linked to this payment.',
+  })
+  customerPayerEvidence?: {
+    role: 'CUSTOMER_PAYER_EVIDENCE';
+    present: boolean;
+    status: string;
+    verified: boolean;
+    awaitingOwnerConfirmation: boolean;
+  };
   @ApiPropertyOptional({ nullable: true }) receiverMatchStatus!: string | null;
   @ApiPropertyOptional({ nullable: true }) parserVersion!: string | null;
   @ApiPropertyOptional({ nullable: true }) classification!: string | null;

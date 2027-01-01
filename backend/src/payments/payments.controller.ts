@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -15,6 +17,7 @@ import { Role } from '../generated/prisma/client.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import type { AuthenticatedRequest } from '../common/auth.types.js';
 import { requireUser } from '../coin-engine/client.controller.js';
+import { SelectFsOrderInput } from './dto/fs-order.dto.js';
 import {
   CreateSmsReviewInput,
   IgnorePaymentInput,
@@ -252,6 +255,22 @@ export class PaymentsController {
     @Body() input: IngestPaymentInput,
   ) {
     return this.payments.ingest(requireUser(request), businessId, input);
+  }
+
+  @Post(':paymentId/fs-order')
+  @Roles(Role.OWNER, Role.SUPER_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  @ApiOkResponse({
+    type: PaymentResponse,
+    description: 'Selects an existing FS No record, validates it, and triggers automatic reward when complete.',
+  })
+  selectFsOrder(
+    @Req() request: AuthenticatedRequest,
+    @Param('businessId', ParseUUIDPipe) businessId: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() input: SelectFsOrderInput,
+  ): Promise<PaymentResponse> {
+    return this.payments.selectFsOrder(requireUser(request), businessId, paymentId, input.fsOrderId);
   }
 
   @Get(':paymentId')

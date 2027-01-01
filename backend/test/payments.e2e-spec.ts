@@ -1,4 +1,4 @@
-import 'dotenv/config';
+﻿import 'dotenv/config';
 import { ValidationPipe, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { hash } from '@node-rs/argon2';
@@ -177,6 +177,90 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     return user;
   };
 
+  let supportCounter = 0;
+  const nextSupportId = () => `${++supportCounter}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+
+  /**
+   * Test-only fixture: simulate the trusted-owner + matched-customer dual
+   * evidence state so legacy reward-ledger, reversal, concurrency and settings
+   * mechanics can be exercised. The real upload/OCR dual-evidence paths are
+   * covered by dual-sms-verification and payment-evidence E2E suites.
+   */
+  const prepareDualEvidence = async (paymentId: string) => {
+    const payment = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: paymentId } });
+    const meta =
+      typeof payment.metadata === 'object' && payment.metadata !== null && !Array.isArray(payment.metadata)
+        ? (payment.metadata as Record<string, unknown>)
+        : {};
+    const existing = await prisma.paymentEvidence.findFirst({
+      where: { paymentId, evidenceRole: 'CUSTOMER_PAYER_EVIDENCE' },
+    });
+    if (!existing) {
+      await prisma.paymentEvidence.create({
+        data: {
+          paymentId,
+          businessId,
+          originalImagePath: 'test-fixture.png',
+          imageMimeType: 'image/png',
+          imageSize: 1,
+          imageHash: `${nextSupportId()}`.padStart(64, '0').slice(0, 64),
+          evidenceRole: 'CUSTOMER_PAYER_EVIDENCE',
+          evidenceMatchStatus: 'MATCHED',
+          ocrExtractedData: {
+            providerId: payment.providerId,
+            transactionRef: payment.transactionRef,
+            amountEtb: payment.amountEtb.toString(),
+            direction: 'OUTGOING',
+            transactionStatus: 'CONFIRMED',
+          },
+        },
+      });
+    }
+    await prisma.paymentTransaction.update({
+      where: { id: paymentId },
+      data: {
+        evidenceStatus: 'MATCHED',
+        verificationStatus: 'VERIFIED',
+        status: payment.customerId ? 'VERIFIED' : 'PENDING_CUSTOMER_MATCH',
+        metadata: {
+          ...meta,
+          ownerEvidence: {
+            trusted: true,
+            source: 'TRUSTED_OWNER_SMS',
+            transactionRef: payment.transactionRef,
+            amountEtb: payment.amountEtb.toString(),
+          },
+        },
+      },
+    });
+  };
+
+  const createFsOrder = async (overrides: Partial<{ fsNo: string; orderStatus: string; active: boolean }> = {}) => {
+    const fsNo = overrides.fsNo ?? `FS-${nextSupportId()}`;
+    return prisma.paymentFsOrder.create({
+      data: {
+        businessId,
+        fsNo,
+        fsNoNormalized: fsNo.toUpperCase(),
+        guestName: 'Test Guest',
+        orderStatus: overrides.orderStatus ?? 'OPEN',
+        active: overrides.active ?? true,
+      },
+    });
+  };
+
+  const selectFsOrder = (paymentId: string, fsOrderId: string) =>
+    api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/fs-order`)
+      .set(as(ownerToken))
+      .send({ fsOrderId });
+
+  const completeWithFs = async (paymentId: string) => {
+    await prepareDualEvidence(paymentId);
+    const fsOrder = await createFsOrder();
+    return selectFsOrder(paymentId, fsOrder.id);
+  };
+
   const learnPayerAlias = async (
     payerName: string,
     customerIdForAlias: string,
@@ -189,19 +273,15 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect([200, 201]).toContain(created.status);
     expect(created.body.payment.failureReason).toBe('PAYER_ALIAS_NOT_FOUND');
     const paymentId = created.body.payment.id as string;
-
-    const verified = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
-      .set(as(ownerToken))
-      .send({ approved: true });
-    expect([200, 201]).toContain(verified.status);
+    await prepareDualEvidence(paymentId);
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
       .set(as(ownerToken))
-      .send({ customerId: customerIdForAlias, autoProcess: true });
+      .send({ customerId: customerIdForAlias });
     expect([200, 201]).toContain(matched.status);
-    expect(matched.body.status).toBe('REWARDED');
+    expect(matched.body.matchStatus).toBe('MANUAL');
+    expect(matched.body.rewardStatus).toBe('NOT_PROCESSED');
 
     const aliases = await api()
       .get(`/api/v1/businesses/${businessId}/payments/payer-aliases`)
@@ -413,13 +493,20 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
 
     expect(first.body.duplicate).toBe(false);
-    expect(first.body.rewardCoins).toBe(5); // 500 ETB / 100 ETB-per-coin
-    expect(first.body.payment.status).toBe('REWARDED');
-    expect(first.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(first.body.rewardCoins).toBeNull(); // owner SMS alone cannot reward
+    expect(first.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(first.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(first.body.payment.matchStatus).toBe('MATCHED');
-    expect(first.body.payment.rewardStatus).toBe('REWARDED');
-    expect(first.body.payment.coinsAwarded).toBe(5);
+    expect(first.body.payment.rewardStatus).toBe('NOT_PROCESSED');
+    expect(first.body.payment.coinsAwarded).toBe(0);
     expect(first.body.payment.customerId).toBe(customerId);
+
+    const rewarded = await completeWithFs(first.body.payment.id);
+    expect(rewarded.body.status).toBe('REWARDED');
+    expect(rewarded.body.verificationStatus).toBe('VERIFIED');
+    expect(rewarded.body.rewardStatus).toBe('REWARDED');
+    expect(rewarded.body.coinsAwarded).toBe(5);
+    expect(rewarded.body.customerId).toBe(customerId);
 
     // Duplicate SMS (same provider reference) never awards coins twice.
     const duplicate = await api()
@@ -476,8 +563,8 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     await api()
       .post(`/api/v1/businesses/${businessId}/payments/${noRef.body.payment.id}/process`)
       .set(as(ownerToken))
-      .expect(422)
-      .expect((res) => expect(res.body.code).toBe('PAYMENT_NOT_VERIFIED'));
+      .expect(409)
+      .expect((res) => expect(res.body.code).toBe('PAYMENT_REWARD_WORKFLOW_INCOMPLETE'));
   });
 
   it('leaves unknown customers unmatched, then supports manual match and process', async () => {
@@ -488,7 +575,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .send(payload({ transactionRef: ref, customerPhone: SECOND_CUSTOMER_PHONE, customerName: 'New Person' }))
       .expect(201);
     expect(created.body.payment.matchStatus).toBe('UNMATCHED');
-    expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(created.body.payment.rewardStatus).toBe('NOT_PROCESSED');
 
     // Add the customer using the existing customer API, then match and reward.
@@ -497,6 +584,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .send({ phone: SECOND_CUSTOMER_PHONE, fullName: 'New Person' })
       .expect(201);
+    await prepareDualEvidence(created.body.payment.id);
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/match`)
@@ -506,12 +594,10 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect(matched.body.matchStatus).toBe('MANUAL');
     expect(matched.body.status).toBe('VERIFIED');
 
-    const rewarded = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/process`)
-      .set(as(ownerToken))
-      .expect(201);
+    const fsOrder = await createFsOrder();
+    const rewarded = await selectFsOrder(created.body.payment.id, fsOrder.id).expect(200);
     expect(rewarded.body.coinsAwarded).toBe(5);
-    expect(rewarded.body.payment.status).toBe('REWARDED');
+    expect(rewarded.body.status).toBe('REWARDED');
   });
 
   it('never auto-matches by name alone', async () => {
@@ -528,7 +614,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(created.body.payment.matchStatus).toBe('UNMATCHED');
     expect(created.body.payment.customerId).toBeNull();
-    expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
   });
 
   it('handles manual verification and ignore decisions with audits', async () => {
@@ -539,13 +625,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .expect(201);
     expect(verify.body.payment.verificationStatus).toBe('UNVERIFIED');
 
-    const approved = await api()
+    // Manual verification cannot bypass trusted owner SMS + matched customer
+    // evidence, even with a note.
+    await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verify.body.payment.id}/verify`)
       .set(as(ownerToken))
       .send({ approved: true, note: 'Checked bank statement' })
-      .expect(201);
-    expect(approved.body.verificationStatus).toBe('VERIFIED');
-    expect(approved.body.status).toBe('VERIFIED');
+      .expect(409)
+      .expect((res) => expect(res.body.code).toBe('PAYMENT_REWARD_WORKFLOW_INCOMPLETE'));
 
     const ignored = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verify.body.payment.id}/ignore`)
@@ -560,31 +647,37 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect(audit).not.toBeNull();
   });
 
-  it('auto-processes after manual match and after manual verify when requested', async () => {
+  it('auto-rewards after manual customer match once dual evidence and FS No are complete', async () => {
     const phone = '+251911000205';
     const created = await api()
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
-      .send(payload({ transactionRef: 'AUTOMATCH12345', customerPhone: phone, customerName: 'Auto Match' }))
+      .send(payload({ transactionRef: 'AUTOMATCH12345', customerPhone: '+251911000299', customerName: 'Auto Match' }))
       .expect(201);
-    expect(created.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(created.body.payment.matchStatus).toBe('UNMATCHED');
 
     const added = await api()
       .post(`/api/v1/businesses/${businessId}/customers`)
       .set(as(ownerToken))
       .send({ phone, fullName: 'Auto Match' })
       .expect(201);
+    await prepareDualEvidence(created.body.payment.id);
+    const fsOrder = await createFsOrder();
+    const selected = await selectFsOrder(created.body.payment.id, fsOrder.id).expect(200);
+    expect(selected.body.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(selected.body.rewardStatus).toBe('NOT_PROCESSED');
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/match`)
       .set(as(ownerToken))
-      .send({ customerId: added.body.customer.id, autoProcess: true })
+      .send({ customerId: added.body.customer.id })
       .expect(201);
     expect(matched.body.status).toBe('REWARDED');
     expect(matched.body.rewardStatus).toBe('REWARDED');
     expect(matched.body.coinsAwarded).toBe(5);
 
-    // Manual verification with autoProcess rewards an already-matched payment.
+    // Manual verification still cannot bypass missing dual evidence.
     const verified = await api()
       .post(`/api/v1/businesses/${businessId}/payments`)
       .set(as(ownerToken))
@@ -597,15 +690,11 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       )
       .expect(201);
     expect(verified.body.payment.verificationStatus).toBe('UNVERIFIED');
-
-    const approved = await api()
+    await api()
       .post(`/api/v1/businesses/${businessId}/payments/${verified.body.payment.id}/verify`)
       .set(as(ownerToken))
       .send({ approved: true, autoProcess: true, note: 'Verified statement' })
-      .expect(201);
-    expect(approved.body.verificationStatus).toBe('VERIFIED');
-    expect(approved.body.status).toBe('REWARDED');
-    expect(approved.body.coinsAwarded).toBe(5);
+      .expect(409);
   });
 
   it('matches equivalent Ethiopian phone formats and treats wallet-less clients as unmatched', async () => {
@@ -627,7 +716,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .send(payload({ transactionRef: 'NOWALLET12345', customerPhone: walletlessPhone }))
       .expect(201);
     expect(walletless.body.payment.matchStatus).toBe('UNMATCHED');
-    expect(walletless.body.payment.status).toBe('PENDING_CUSTOMER_MATCH');
+    expect(walletless.body.payment.status).toBe('PENDING_CONFIRMATION');
   });
 
   it('never rewards a payment for an inactive business', async () => {
@@ -636,15 +725,15 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .send(payload({ transactionRef: 'SUSPENDED12345' }))
       .expect(201);
-    expect(created.body.payment.status).toBe('VERIFIED');
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
+    await prepareDualEvidence(created.body.payment.id);
+    const fsOrder = await createFsOrder();
 
     await prisma.business.update({ where: { id: businessId }, data: { status: 'SUSPENDED' } });
     try {
-      await api()
-        .post(`/api/v1/businesses/${businessId}/payments/${created.body.payment.id}/process`)
-        .set(as(ownerToken))
-        .expect(422)
-        .expect((res) => expect(res.body.code).toBe('BUSINESS_NOT_ACTIVE'));
+      const selected = await selectFsOrder(created.body.payment.id, fsOrder.id).expect(200);
+      expect(selected.body.status).toBe('VERIFIED');
+      expect(selected.body.rewardStatus).toBe('REWARD_FAILED');
       const failed = await prisma.paymentTransaction.findUnique({
         where: { id: created.body.payment.id as string },
       });
@@ -652,7 +741,6 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       expect(failed?.verificationStatus).toBe('VERIFIED');
       expect(failed?.rewardStatus).toBe('REWARD_FAILED');
       expect(failed?.rewardReason).toBe('BUSINESS_NOT_ACTIVE');
-      expect(failed?.failureReason).toBeNull();
     } finally {
       await prisma.business.update({ where: { id: businessId }, data: { status: 'ACTIVE' } });
     }
@@ -665,6 +753,12 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .send(payload({ transactionRef: 'CONCURRENT12345' }))
       .expect(201);
     const id = created.body.payment.id as string;
+    await prepareDualEvidence(id);
+    const fsOrder = await createFsOrder();
+    await prisma.paymentTransaction.update({
+      where: { id },
+      data: { fsOrderId: fsOrder.id, fsNo: fsOrder.fsNo, status: 'VERIFIED' },
+    });
 
     const results = await Promise.all([
       api().post(`/api/v1/businesses/${businessId}/payments/${id}/process`).set(as(ownerToken)),
@@ -690,7 +784,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .expect(200);
     expect(summary.body.todayDetected).toBeGreaterThan(0);
-    expect(summary.body.todayCoinsAwarded).toBeGreaterThanOrEqual(15);
+    expect(summary.body.todayCoinsAwarded).toBeGreaterThanOrEqual(10);
 
     const ignored = await api()
       .get(`/api/v1/businesses/${businessId}/payments?tab=IGNORED`)
@@ -725,19 +819,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect(created.body.rewardCoins).toBeNull();
     const paymentId = created.body.payment.id as string;
 
-    const verified = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
-      .set(as(ownerToken))
-      .send({ approved: true });
-    expect([200, 201]).toContain(verified.status);
-    expect(verified.body.verificationStatus).toBe('VERIFIED');
-
+    await prepareDualEvidence(paymentId);
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
       .set(as(ownerToken))
-      .send({ customerId, autoProcess: true });
+      .send({ customerId });
     expect([200, 201]).toContain(matched.status);
-    expect(matched.body.status).toBe('REWARDED');
+    expect(matched.body.status).toBe('VERIFIED');
+    expect(matched.body.rewardStatus).toBe('NOT_PROCESSED');
     expect(matched.body.matchStatus).toBe('MANUAL');
 
     const aliases = await api()
@@ -764,16 +853,19 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .send(cbeNoRef({ customerName: '  LEARNED   PAYER ONE ', amountEtb: '500.00' }));
     expect([200, 201]).toContain(next.status);
-    expect(next.body.rewardCoins).toBe(5);
-    expect(next.body.payment.status).toBe('REWARDED');
-    expect(next.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(next.body.rewardCoins).toBeNull();
+    expect(next.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(next.body.payment.matchStatus).toBe('LEARNED_NAME');
     expect(next.body.payment.autoMatchedByName).toBe(true);
     expect(next.body.payment.payerAliasId).toBe(alias.id);
     expect(next.body.payment.customerId).toBe(customerId);
-    expect(next.body.payment.coinsAwarded).toBe(5);
+    expect(next.body.payment.coinsAwarded).toBe(0);
 
     const nextId = next.body.payment.id as string;
+    const rewardedNext = await completeWithFs(nextId);
+    expect(rewardedNext.body.status).toBe('REWARDED');
+    expect(rewardedNext.body.verificationStatus).toBe('VERIFIED');
+    expect(rewardedNext.body.coinsAwarded).toBe(5);
     const ledger = await prisma.transaction.findMany({
       where: { businessId, customerId, referenceId: `payment:${nextId}`, type: 'EARN' },
     });
@@ -789,10 +881,11 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .send(cbeNoRef({ customerName: payerName }));
     expect([200, 201]).toContain(first.status);
-    expect(first.body.rewardCoins).toBe(5);
-    expect(first.body.payment.status).toBe('REWARDED');
+    expect(first.body.rewardCoins).toBeNull();
+    expect(first.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(first.body.payment.matchStatus).toBe('LEARNED_NAME');
     expect(first.body.payment.customerId).toBe(customerA.id);
+    expect((await completeWithFs(first.body.payment.id)).body.status).toBe('REWARDED');
 
     // A new customer joins later with the same normalized full name. The next
     // payment must stay pending instead of auto-matching the old alias.
@@ -819,11 +912,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
 
     // The owner can still choose the correct customer manually.
     const paymentId = blocked.body.payment.id as string;
-    const verified = await api()
-      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/verify`)
-      .set(as(ownerToken))
-      .send({ approved: true });
-    expect([200, 201]).toContain(verified.status);
+    await prepareDualEvidence(paymentId);
     const chosen = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/match`)
       .set(as(ownerToken))
@@ -885,9 +974,12 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       );
     expect([200, 201]).toContain(matching.status);
-    expect(matching.body.rewardCoins).toBe(5);
-    expect(matching.body.payment.status).toBe('REWARDED');
+    expect(matching.body.rewardCoins).toBeNull();
+    expect(matching.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(matching.body.payment.matchStatus).toBe('LEARNED_NAME');
+    const matchingRewarded = await completeWithFs(matching.body.payment.id);
+    expect(matchingRewarded.body.status).toBe('REWARDED');
+    expect(matchingRewarded.body.coinsAwarded).toBe(5);
   });
 
   it('keeps transaction_ref payments on the existing path and does not learn aliases from phone matches', async () => {
@@ -906,11 +998,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       );
     expect([200, 201]).toContain(created.status);
-    expect(created.body.rewardCoins).toBe(5);
-    expect(created.body.payment.status).toBe('REWARDED');
+    expect(created.body.rewardCoins).toBeNull();
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(created.body.payment.matchStatus).toBe('MATCHED');
     expect(created.body.payment.autoMatchedByName).toBe(false);
     expect(created.body.payment.payerAliasId).toBeNull();
+    const createdRewarded = await completeWithFs(created.body.payment.id);
+    expect(createdRewarded.body.status).toBe('REWARDED');
+    expect(createdRewarded.body.coinsAwarded).toBe(5);
 
     expect(await prisma.paymentPayerAlias.count({ where: { businessId } })).toBe(before);
     expect(
@@ -1023,9 +1118,12 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         .set(as(ownerToken))
         .send(cbeNoRef({ customerName: 'Limit Config Payer', amountEtb: '1500.00' }));
       expect([200, 201]).toContain(higher.status);
-      expect(higher.body.rewardCoins).toBe(15);
-      expect(higher.body.payment.status).toBe('REWARDED');
+      expect(higher.body.rewardCoins).toBeNull();
+      expect(higher.body.payment.status).toBe('PENDING_CONFIRMATION');
       expect(higher.body.payment.matchStatus).toBe('LEARNED_NAME');
+      const higherRewarded = await completeWithFs(higher.body.payment.id);
+      expect(higherRewarded.body.status).toBe('REWARDED');
+      expect(higherRewarded.body.coinsAwarded).toBe(15);
 
       const audit = await prisma.auditLog.findFirst({
         where: { action: 'payment.settings_updated', entityId: businessId },
@@ -1059,7 +1157,9 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       );
     expect([200, 201]).toContain(refPayment.status);
-    expect(refPayment.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(refPayment.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(refPayment.body.payment.status).toBe('PENDING_CONFIRMATION');
+    await prepareDualEvidence(refPayment.body.payment.id);
 
     const matched = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${refPayment.body.payment.id}/match`)
@@ -1120,9 +1220,12 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       );
     expect([200, 201]).toContain(first.status);
-    expect(first.body.rewardCoins).toBe(5);
-    expect(first.body.payment.status).toBe('REWARDED');
+    expect(first.body.rewardCoins).toBeNull();
+    expect(first.body.payment.status).toBe('PENDING_CONFIRMATION');
     const paymentId = first.body.payment.id as string;
+    const firstRewarded = await completeWithFs(paymentId);
+    expect(firstRewarded.body.status).toBe('REWARDED');
+    expect(firstRewarded.body.coinsAwarded).toBe(5);
 
     const walletAfterFirst = await prisma.coinWallet.findUnique({
       where: { customerId_businessId: { customerId, businessId } },
@@ -1191,6 +1294,7 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     expect(concurrent.filter((response) => response.body.duplicate === true)).toHaveLength(1);
     const concurrentPayment = concurrent.find((response) => response.body.duplicate === false)!;
     const concurrentId = concurrentPayment.body.payment.id as string;
+    expect((await completeWithFs(concurrentId)).body.status).toBe('REWARDED');
     expect(
       await prisma.transaction.findMany({
         where: {
@@ -1219,9 +1323,12 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       .set(as(ownerToken))
       .send(cbeNoRef({ customerName: 'Reversal Payer', amountEtb: '500.00' }));
     expect([200, 201]).toContain(paid.status);
-    expect(paid.body.payment.status).toBe('REWARDED');
+    expect(paid.body.payment.status).toBe('PENDING_CONFIRMATION');
     expect(paid.body.payment.matchStatus).toBe('LEARNED_NAME');
     const paymentId = paid.body.payment.id as string;
+    const paidRewarded = await completeWithFs(paymentId);
+    expect(paidRewarded.body.status).toBe('REWARDED');
+    expect(paidRewarded.body.coinsAwarded).toBe(5);
 
     const reversed = await api()
       .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/reverse`)
@@ -1359,9 +1466,9 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
           receiptUrl: undefined,
           autoProcess: true,
         }),
-        status: 'PENDING_CUSTOMER_MATCH',
-        verification: 'VERIFIED',
-        reason: 'TELEBIRR_CUSTOMER_NOT_IDENTIFIED',
+        status: 'PENDING_CONFIRMATION',
+        verification: 'UNVERIFIED',
+        reason: 'CUSTOMER_EVIDENCE_PENDING',
       },
       {
         name: 'Awash',
@@ -1520,8 +1627,9 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       )
       .expect(201);
-    expect(created.body.payment.status).toBe('REWARDED');
-    expect(created.body.rewardCoins).toBe(5);
+    expect(created.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(created.body.payment.verificationStatus).toBe('UNVERIFIED');
+    expect(created.body.rewardCoins).toBeNull();
     expect(created.body.payment.receiptUrl).toBe(link);
     const row = await prisma.paymentTransaction.findUniqueOrThrow({
       where: { id: created.body.payment.id },
@@ -1533,6 +1641,9 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       host: 'receipts.tele.test',
       conflicts: [],
     });
+    const rewarded = await completeWithFs(created.body.payment.id);
+    expect(rewarded.body.status).toBe('REWARDED');
+    expect(rewarded.body.coinsAwarded).toBe(5);
   });
 
   it('keeps receipt fetch/parse failures and receipt field mismatches pending, never verified', async () => {
@@ -1712,9 +1823,10 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
         }),
       )
       .expect(201);
-    expect(verified.body.payment.verificationStatus).toBe('VERIFIED');
+    expect(verified.body.payment.status).toBe('PENDING_CONFIRMATION');
+    expect(verified.body.payment.verificationStatus).toBe('UNVERIFIED');
     expect(verified.body.payment.receiverMatchStatus).toBe('VERIFIED');
-    expect(verified.body.payment.failureReason).toBeNull();
+    expect(verified.body.payment.failureReason).toBe('CUSTOMER_EVIDENCE_PENDING');
 
     const duplicate = await api()
       .post(`/api/v1/businesses/${businessId}/payments`)
@@ -1821,12 +1933,14 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
       receiverName: 'Payment Hotel',
       receiverAccountMasked: '****6789',
       receiverMatchStatus: 'VERIFIED',
-      verificationStatus: 'VERIFIED',
+      status: 'PENDING_CONFIRMATION',
+      verificationStatus: 'UNVERIFIED',
       classification: 'INCOMING_PAYMENT',
       parserTemplate: 'ebirr-credited-account-v1',
       currency: 'ETB',
     });
-    expect(withReceiver.body.payment.failureReason).toBeNull();
+    expect(withReceiver.body.payment.failureReason).toBe('CUSTOMER_EVIDENCE_PENDING');
+    expect(withReceiver.body.rewardCoins).toBeNull();
 
     const missingDate = await api()
       .post('/api/v1/sms/ingest')
@@ -1950,6 +2064,8 @@ describeWithDb('WAFA Smart Payment Rewards (e2e)', () => {
     });
     const payment = rows.find((row) => row.status !== 'DUPLICATE');
     expect(payment).toBeTruthy();
+    const completed = await completeWithFs(payment!.id);
+    expect(completed.body.status).toBe('REWARDED');
     expect(
       await prisma.transaction.count({
         where: { businessId, referenceId: `payment:${payment!.id}`, type: 'EARN' },

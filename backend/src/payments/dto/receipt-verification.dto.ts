@@ -146,6 +146,15 @@ export class VerifyPaymentReceiptInput {
   @IsIn(['SHARE', 'PASTE', 'PHOTO', 'SCREENSHOT'])
   inputSource?: 'SHARE' | 'PASTE' | 'PHOTO' | 'SCREENSHOT';
 
+  @ApiPropertyOptional({
+    enum: ['CUSTOMER_PAYER_EVIDENCE', 'OWNER_RECEIVER_EVIDENCE'],
+    description:
+      'Optional evidence role. Customer outgoing payer messages are accepted as untrusted supplementary evidence and wait for trusted owner SMS confirmation.',
+  })
+  @IsOptional()
+  @IsIn(['CUSTOMER_PAYER_EVIDENCE', 'OWNER_RECEIVER_EVIDENCE'])
+  evidenceRole?: 'CUSTOMER_PAYER_EVIDENCE' | 'OWNER_RECEIVER_EVIDENCE';
+
   @ApiProperty({ example: 'verify-9f1c2f7e-8b3a-4d1e-9c55' })
   @IsString()
   @MinLength(8)

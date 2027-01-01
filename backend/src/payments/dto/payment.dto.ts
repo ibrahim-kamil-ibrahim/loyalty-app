@@ -768,6 +768,16 @@ export class PaymentResponse {
   @ApiPropertyOptional({ nullable: true }) rewardReason!: string | null;
   @ApiProperty() evidenceStatus!: string;
   @ApiPropertyOptional({ nullable: true }) customerId!: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Detected payer name from SMS/OCR (not proof of matched customer).' })
+  payerName?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Detected payer phone from SMS/OCR.' })
+  payerPhone?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Matched WAFA customer id, if any.' })
+  matchedCustomerId?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Matched WAFA customer name.' })
+  matchedCustomerName?: string | null;
+  @ApiPropertyOptional({ nullable: true, description: 'Matched WAFA customer phone.' })
+  matchedCustomerPhone?: string | null;
   @ApiPropertyOptional({ nullable: true }) customerCode!: string | null;
   @ApiPropertyOptional({ nullable: true }) walletBalance!: number | null;
   @ApiPropertyOptional({ nullable: true }) transactionId!: string | null;

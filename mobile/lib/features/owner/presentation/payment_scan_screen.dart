@@ -62,6 +62,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
   bool _transactionTimeUnknown = false;
   String? _inputSource;
   String? _receiptUrl;
+  String? _classification;
   String? _pendingImagePath;
   bool _prefilledFromShared = false;
 
@@ -234,6 +235,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     setState(() {
       _captureType = 'QR';
       _inputSource = null;
+      _classification = null;
       _prefilledFromShared = false;
       _receiptUrl = parsed.receiptLink;
       if (parsed.reference != null) _refCtrl.text = parsed.reference!;
@@ -320,6 +322,28 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       final recognized = await recognizer.processImage(InputImage.fromFilePath(path));
       if (!mounted) return;
       final draft = PaymentReceiptOcrParser.parse(recognized.text);
+      if (draft.isOutgoingOrDebit ||
+          (draft.classification != null &&
+              draft.classification != 'INCOMING_PAYMENT' &&
+              draft.classification != 'UNKNOWN')) {
+        // Reject payer-side/debit evidence immediately; never keep a pending
+        // record or let the owner manually approve it.
+        try {
+          final file = File(path);
+          if (file.existsSync()) file.deleteSync();
+        } catch (_) {}
+        if (mounted) {
+          final message = draft.isOutgoingOrDebit
+              ? l10n.scanDebitBlocked
+              : draft.classification == 'PAYMENT_FAILED'
+                  ? l10n.shareParserPaymentFailed
+                  : draft.classification == 'PAYMENT_REVERSAL'
+                      ? l10n.shareParserPaymentReversed
+                      : l10n.scanIncomingOnly;
+          ownerSnack(context, message, error: true);
+        }
+        return;
+      }
       final qrRaw = await _readQrFromImage(path);
       if (!mounted) return;
       _applyOcrDraft(draft, inputSource: inputSource, imagePath: path);
@@ -379,6 +403,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _receiverNameCtrl.text = draft.receiverName ?? '';
       _receiverAccountCtrl.text = draft.receiverAccountMasked ?? '';
       _receiptUrl = draft.receiptUrl;
+      _classification = draft.classification;
       // Change A: never default to "now"; missing date stays empty for the
       // backend bad-date owner-review rule.
       _transactionAt = draft.transactionAt?.toUtc();
@@ -482,6 +507,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
     _transactionAt = prefill.transactionAt?.toUtc();
     _transactionDate = prefill.transactionDate;
     _transactionTimeUnknown = prefill.transactionTimeUnknown;
+    _classification = 'INCOMING_PAYMENT';
     _refCtrl.text = prefill.transactionRef ?? '';
     _confirmedReferenceValue = null;
     _amountCtrl.text = prefill.amountEtb ?? '';
@@ -682,14 +708,11 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       return value.isEmpty ? null : value;
     }
 
-    final autoProcess = widget.isOwner
-        ? (ref.read(ownerPaymentControllerProvider).value?.settings.autoProcessTrusted ?? false)
-        : false;
     return PaymentScanRequest(
       captureType: _captureType,
       providerId: _providerId,
       amountEtb: amount,
-      autoProcess: autoProcess,
+      classification: _classification,
       transactionAt: _transactionAt,
       transactionDate: _transactionDate,
       transactionTimeUnknown: _transactionTimeUnknown,
@@ -950,6 +973,7 @@ class _PaymentScanScreenState extends ConsumerState<PaymentScanScreen> {
       _transactionTimeUnknown = false;
       _inputSource = null;
       _receiptUrl = null;
+      _classification = null;
       _pendingImagePath = null;
       _prefilledFromShared = false;
       _confirmedReferenceValue = null;

@@ -193,6 +193,7 @@ class ReceiptOcrDraft {
     this.receiverAccountMasked,
     this.receiptUrl,
     this.referenceAmbiguity,
+    this.classification,
   });
 
   final String? providerId;
@@ -216,6 +217,68 @@ class ReceiptOcrDraft {
 
   /// Official receipt link found in the OCR text (untrusted; backend fetches).
   final String? receiptUrl;
+
+  /// INCOMING_PAYMENT | OUTGOING_PAYMENT | PAYMENT_FAILED | PAYMENT_REVERSAL |
+  /// OTP_ONLY | UNKNOWN. Outgoing/debit evidence is rejected immediately.
+  final String? classification;
+
+  bool get isOutgoingOrDebit => classification == 'OUTGOING_PAYMENT';
+}
+
+final _outgoingDirectionPatterns = <RegExp>[
+  RegExp(r'\byou\s+have\s+(?:successfully\s+)?(?:transferred|sent|paid|withdrawn)\b', caseSensitive: false),
+  RegExp(r'\byou\s+sent\b', caseSensitive: false),
+  RegExp(r'\byou\s+paid\b', caseSensitive: false),
+  RegExp(r'\bsent\s+(?:etb|birr)?\s*[0-9][0-9,.]*', caseSensitive: false),
+  RegExp(r'\btransferred\s+(?:etb|birr)?\s*[0-9][0-9,.]*', caseSensitive: false),
+  RegExp(r'\btransfer\s+money\b', caseSensitive: false),
+  RegExp(r'\btransaction\s+type\s*:\s*transfer\b', caseSensitive: false),
+  RegExp(r'\btransaction\s+to\s*:', caseSensitive: false),
+  RegExp(r'\bpayment\s+sent\b', caseSensitive: false),
+  RegExp(r'\b(?:paid|sent|transferred)\s+to\s+', caseSensitive: false),
+  RegExp(r'\bhas\s+been\s+debited\b', caseSensitive: false),
+  RegExp(r'\bdebited\s+(?:with|from|by)\b', caseSensitive: false),
+  RegExp(r'\bwithdrawn\b', caseSensitive: false),
+  RegExp(r'\bservice\s+charge\b', caseSensitive: false),
+  RegExp(r'\bairtime\b', caseSensitive: false),
+  RegExp(r'\bbill\s+payment\b', caseSensitive: false),
+  RegExp(r'[-\u2212]\s*[0-9][0-9,.]*\s*\(?etb\b', caseSensitive: false),
+];
+
+final _incomingDirectionPatterns = <RegExp>[
+  RegExp(r'\byou\s+have\s+received\b', caseSensitive: false),
+  RegExp(r'\byou\s+received\b', caseSensitive: false),
+  RegExp(r'\bhas\s+been\s+credited\b', caseSensitive: false),
+  RegExp(r'\bcredited\s+with\b', caseSensitive: false),
+  RegExp(r'\breceived\s+from\b', caseSensitive: false),
+  RegExp(r'\breceived\s+(?:etb|birr)?\s*[0-9][0-9,.]*', caseSensitive: false),
+  RegExp(r'\bcredited\s+to\b', caseSensitive: false),
+  RegExp(r'\bdeposited\s+(?:in|into|to)\b', caseSensitive: false),
+];
+
+/// Conservative direction classifier for untrusted OCR text. Explicit
+/// outgoing/debit cues win so payer-side screenshots are rejected immediately.
+String classifyPaymentTextDirection(String rawText) {
+  final text = rawText.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (text.isEmpty) return 'UNKNOWN';
+  if (RegExp(r'\b(?:has\s+)?(?:failed|unsuccessful|declined|rejected|not\s+successful|not\s+completed)\b', caseSensitive: false)
+      .hasMatch(text)) {
+    return 'PAYMENT_FAILED';
+  }
+  if (RegExp(r'\b(?:reversed|reversal|refunded|chargeback)\b', caseSensitive: false).hasMatch(text)) {
+    return 'PAYMENT_REVERSAL';
+  }
+  if (RegExp(r'\b(?:verification\s+code|otp|one[- ]time\s+(?:password|code))\b', caseSensitive: false)
+      .hasMatch(text)) {
+    return 'OTP_ONLY';
+  }
+  if (_outgoingDirectionPatterns.any((pattern) => pattern.hasMatch(text))) {
+    return 'OUTGOING_PAYMENT';
+  }
+  if (_incomingDirectionPatterns.any((pattern) => pattern.hasMatch(text))) {
+    return 'INCOMING_PAYMENT';
+  }
+  return 'UNKNOWN';
 }
 
 /// Conservative on-device parser for receipt OCR text.
@@ -225,7 +288,7 @@ class ReceiptOcrDraft {
 /// always reduced to a masked last-4 form before they leave the parser.
 abstract final class PaymentReceiptOcrParser {
   static const _providerKeywords = <String, List<String>>{
-    'telebirr': ['telebirr', 'telebir'],
+    'telebirr': ['telebirr', 'telebir', 'ethio telecom'],
     'ebirr': ['ebirr'],
     'cbe': ['commercial bank of ethiopia', 'cbe birr', 'cbe'],
     'awash': ['awash'],
@@ -249,6 +312,7 @@ abstract final class PaymentReceiptOcrParser {
     if (text.isEmpty) return const ReceiptOcrDraft();
     final bounded = text.length > 6000 ? text.substring(0, 6000) : text;
     final providerId = _detectProvider(bounded);
+    final classification = classifyPaymentTextDirection(bounded);
     // OCR often breaks a date/time, REF label or receipt URL with newlines or
     // repeated spaces. Repair wrapped URLs first, then extract transactional
     // fields from one normalized line.
@@ -304,6 +368,7 @@ abstract final class PaymentReceiptOcrParser {
         transactionRef,
         providerId: providerId ?? '',
       ),
+      classification: classification,
     );
   }
 
@@ -317,17 +382,35 @@ abstract final class PaymentReceiptOcrParser {
       r'(https?://)\s+(?=[A-Za-z0-9])',
       caseSensitive: false,
     );
-    for (var pass = 0; pass < 8; pass++) {
+    final joinAfterSeparator = RegExp(
+      r'(https?://[^\s<>"\x27]*[./_-])\s*\n\s*(?=[A-Za-z0-9])',
+      caseSensitive: false,
+    );
+    final joinPathLine = RegExp(
+      r'(https?://[^\s<>"\x27]+)\s*\n\s*(?=/)',
+      caseSensitive: false,
+    );
+    for (var pass = 0; pass < 10; pass++) {
       final next = value
           .replaceAllMapped(joinFragment, (match) => match.group(1)!)
-          .replaceAllMapped(joinScheme, (match) => match.group(1)!);
+          .replaceAllMapped(joinScheme, (match) => match.group(1)!)
+          .replaceAllMapped(joinAfterSeparator, (match) => match.group(1)!)
+          .replaceAllMapped(joinPathLine, (match) => match.group(1)!);
       if (next == value) break;
       value = next;
     }
     return value;
   }
 
+  static final _coopayRailPattern = RegExp(
+    r'coopayebirr|ebirr[\s\-–—]*coopay|coopay[\s\-–—]*ebirr|receipt\.ebirr\.com/coopay|/coopay/|\bcoopay\b[^\n]{0,80}\b(?:ref|confirmed|received|sent|etb)',
+    caseSensitive: false,
+  );
+
   static String? _detectProvider(String text) {
+    // COOPay runs on the EBirr rail and its message often contains "EBIRR"
+    // first; COOPay must win whenever the text/URL identifies COOPay.
+    if (_coopayRailPattern.hasMatch(text)) return 'coopay';
     final normalized = text.toLowerCase();
     String? bestId;
     var bestIndex = 1 << 30;

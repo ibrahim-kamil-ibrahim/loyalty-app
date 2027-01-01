@@ -5,6 +5,7 @@ import {
   type ReceiptVerificationExtracted,
 } from './receipt-verification-rules.js';
 import type { ReceiptEvidence, ReceiptLinkVerification } from './receipt-link-verifier.js';
+import { isSameProviderFamily, providerFamilyIds } from './payment-providers.js';
 
 const NOW = new Date('2026-12-29T10:30:00.000Z');
 
@@ -143,6 +144,27 @@ describe('receipt verification comparison', () => {
     });
     expect(result.outcome).toBe('MISMATCH');
     expect(result.reasonCode).toBe('PAYMENT_NOT_SUCCESSFUL');
+  });
+
+  it('does not auto-approve a similar-but-different receiver name', () => {
+    const result = compareReceiptEvidence({
+      extracted: { ...EXTRACTED, receiverName: 'Payment Hotel Branch', receiverAccount: null },
+      receipt: parsed({
+        receiverName: 'Payment Hotel Branch',
+        receiverAccount: null,
+      }),
+      configuredAccounts: CONFIGURED,
+    });
+    expect(result.outcome).toBe('MISMATCH');
+    expect(result.reasons).toContain('RECEIVER_NAME_MISMATCH');
+  });
+
+  it('groups EBirr and COOPay into one reconciliation family while keeping other providers separate', () => {
+    expect(providerFamilyIds('coopay')).toEqual(['ebirr', 'coopay']);
+    expect(providerFamilyIds('ebirr')).toEqual(['ebirr', 'coopay']);
+    expect(providerFamilyIds('telebirr')).toEqual(['telebirr']);
+    expect(isSameProviderFamily('coopay', 'ebirr')).toBe(true);
+    expect(isSameProviderFamily('coopay', 'telebirr')).toBe(false);
   });
 
   it('holds for Manual review when no receiving account is configured', () => {

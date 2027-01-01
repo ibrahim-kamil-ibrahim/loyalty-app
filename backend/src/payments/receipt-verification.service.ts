@@ -20,7 +20,12 @@ import {
   type PaymentEvidenceOcr,
 } from './payment-evidence-ocr.js';
 import { EVIDENCE_OCR_MIN_CONFIDENCE } from './payment-evidence-matcher.js';
-import { findPaymentProvider } from './payment-providers.js';
+import {
+  findPaymentProvider,
+  providerFamilyIds,
+  type PaymentProviderDef,
+} from './payment-providers.js';
+import { formatAddisDate } from '../coin-engine/addis-time.js';
 import {
   buildPaymentIdempotencyKey,
   normalizeAccountIdentifier,
@@ -412,39 +417,239 @@ export class ReceiptVerificationService {
           };
     }
 
-    if (!receiptName) {
-      return {
-        customerId: null,
-        matched: false,
-        matchedBy: null,
-        reason: 'PAYER_NOT_IDENTIFIED',
-      };
-    }
-    const wallets = await this.prisma.coinWallet.findMany({
-      where: { businessId },
-      select: {
-        customerId: true,
-        customer: { select: { fullName: true, phone: true, role: true, status: true } },
-      },
-    });
-    const matching = wallets.filter((row) => {
-      if (row.customer.role !== Role.CLIENT || row.customer.status !== 'ACTIVE') return false;
-      const customerName = normalizeFullPayerName(row.customer.fullName);
-      return customerName?.normalized === receiptName.normalized;
-    });
-    if (matching.length === 1) {
-      return {
-        customerId: matching[0].customerId,
-        matched: true,
-        matchedBy: 'NAME',
-        reason: null,
-      };
-    }
+    // A detected payer name is never proof that a registered WAFA customer
+    // matched. Without an exact payer phone (or an owner-selected customer),
+    // leave the payment for owner Match/Register Customer.
     return {
       customerId: null,
       matched: false,
       matchedBy: null,
-      reason: matching.length > 1 ? 'PAYER_AMBIGUOUS' : 'PAYER_NOT_IDENTIFIED',
+      reason: 'PAYER_NOT_IDENTIFIED',
+    };
+  }
+
+  private receiptTimeCompatible(
+    trustedSms: { transactionAt: Date; metadata: unknown },
+    extracted: {
+      transactionAt: Date | null;
+      transactionDate: string | null;
+      transactionTimeUnknown: boolean;
+    },
+  ): boolean {
+    if (extracted.transactionAt) {
+      return (
+        Math.abs(trustedSms.transactionAt.getTime() - extracted.transactionAt.getTime()) <=
+        2 * 60 * 60 * 1000
+      );
+    }
+    if (extracted.transactionTimeUnknown && extracted.transactionDate) {
+      return formatAddisDate(trustedSms.transactionAt) === extracted.transactionDate;
+    }
+    return false;
+  }
+
+  /**
+   * Trusted incoming SMS is the primary evidence. A receipt scan with the same
+   * reference in the same provider family (e.g. COOPay SMS + EBirr receipt) is
+   * attached as supplementary metadata to that existing payment instead of
+   * creating a second payment record. Amount/time conflicts never auto-merge.
+   */
+  private async tryLinkTrustedSms(params: {
+    actor: AuthUser;
+    businessId: string;
+    provider: PaymentProviderDef;
+    ref: string | null;
+    amount: string;
+    extracted: {
+      transactionAt: Date | null;
+      transactionDate: string | null;
+      transactionTimeUnknown: boolean;
+      payerName: string | null;
+      payerPhone: string | null;
+      receiverName: string | null;
+      receiverAccount: string | null;
+    };
+    storedReceiptUrl: string | null;
+    input: VerifyPaymentReceiptInput;
+    ocrConfidence: number | null;
+    image: PreparedImage | null;
+  }): Promise<VerifyPaymentReceiptResponse | null> {
+    if (!params.ref) return null;
+    const family = providerFamilyIds(params.provider.id);
+    const rows = await this.prisma.paymentTransaction.findMany({
+      where: {
+        businessId: params.businessId,
+        providerId: { in: family },
+        transactionRef: params.ref,
+        status: { not: 'DUPLICATE' },
+      },
+    });
+    const trusted = rows.find((row) => row.source === 'SMS' || row.smsMatchedAt != null);
+    if (!trusted) return null;
+
+    const nowIso = new Date().toISOString();
+    const amountMatch = new Prisma.Decimal(trusted.amountEtb).equals(params.amount);
+    const timeMatch = this.receiptTimeCompatible(trusted, params.extracted);
+    if (!amountMatch || !timeMatch) {
+      const reason = !amountMatch ? 'RECEIPT_AMOUNT_MISMATCH' : 'RECEIPT_TIME_MISMATCH';
+      const payment = await this.payments.get(params.actor, params.businessId, trusted.id);
+      await this.persistAudit(params.actor, params.businessId, trusted.id, 'MISMATCH', {
+        providerId: params.provider.id,
+        primaryProviderId: trusted.providerId,
+        reasonCode: reason,
+        reasons: [reason],
+        linkedTrustedSms: false,
+        captureType: params.input.captureType,
+        hasImage: Boolean(params.image),
+      });
+      if (params.image?.tempPath) await this.safestUnlink(params.image.tempPath);
+      if (params.image) params.image.tempPath = null;
+      return {
+        payment,
+        scanStatus: payment.scanStatus,
+        duplicate: false,
+        candidates: [],
+        conflicts: [reason],
+        receiptVerification: {
+          outcome: 'MISMATCH',
+          reasonCode: reason,
+          reasons: [reason],
+          receipt: { status: 'NOT_CHECKED' },
+          verifiedAt: nowIso,
+        },
+      };
+    }
+
+    const attachmentKey = createHash('sha256')
+      .update(
+        [
+          params.provider.id,
+          trusted.providerId,
+          params.ref,
+          params.storedReceiptUrl ??
+            params.image?.hash ??
+            `${params.input.captureType}:${params.input.idempotencyKey}`,
+        ].join('|'),
+      )
+      .digest('hex')
+      .slice(0, 24);
+    const meta = metadataObject(trusted.metadata);
+    const existingAttachments = Array.isArray(meta.receiptAttachments)
+      ? (meta.receiptAttachments as unknown[]).filter(
+          (row): row is Record<string, unknown> =>
+            typeof row === 'object' && row !== null && !Array.isArray(row),
+        )
+      : [];
+    const alreadyAttached = existingAttachments.some((row) => row.key === attachmentKey);
+    const nextAttachments = alreadyAttached
+      ? existingAttachments
+      : [
+          ...existingAttachments,
+          {
+            key: attachmentKey,
+            scanProviderId: params.provider.id,
+            primaryProviderId: trusted.providerId,
+            transactionRef: params.ref,
+            amountEtb: params.amount,
+            receiptUrl: params.storedReceiptUrl,
+            captureType: params.input.captureType,
+            inputSource: params.input.inputSource ?? null,
+            classification: 'INCOMING_PAYMENT',
+            payerName: params.extracted.payerName,
+            payerPhone: params.extracted.payerPhone,
+            receiverName: params.extracted.receiverName,
+            receiverAccount: params.extracted.receiverAccount,
+            transactionAt: params.extracted.transactionAt?.toISOString() ?? null,
+            transactionDate: params.extracted.transactionDate,
+            ocrConfidence: params.ocrConfidence,
+            linkedAt: nowIso,
+            linkedById: params.actor.sub,
+          },
+        ];
+    const tempImagePath = params.image?.tempPath ?? null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.paymentTransaction.update({
+        where: { id: trusted.id },
+        data: {
+          metadata: {
+            ...meta,
+            ...(params.storedReceiptUrl && !meta.receiptUrl
+              ? { receiptUrl: params.storedReceiptUrl }
+              : {}),
+            receiptAttachments: nextAttachments,
+          } as Prisma.InputJsonValue,
+          ...(params.image && tempImagePath && !alreadyAttached
+            ? { evidenceStatus: 'MANUAL_REVIEW' }
+            : {}),
+        },
+      });
+      if (params.image && tempImagePath && !alreadyAttached) {
+        const existingEvidence = await tx.paymentEvidence.findUnique({
+          where: {
+            paymentId_imageHash: { paymentId: trusted.id, imageHash: params.image.hash },
+          },
+        });
+        if (!existingEvidence) {
+          await tx.paymentEvidence.create({
+            data: {
+              paymentId: trusted.id,
+              businessId: params.businessId,
+              uploadedById: params.actor.sub,
+              originalImagePath: tempImagePath.split(/[\\/]/).pop()!,
+              imageMimeType: params.image.mimeType,
+              imageSize: params.image.size,
+              imageHash: params.image.hash,
+              evidenceMatchStatus: 'MANUAL_REVIEW',
+              mismatchReasons: [] as Prisma.InputJsonValue,
+              missingFields: [] as Prisma.InputJsonValue,
+              comparisonResults: [] as Prisma.InputJsonValue,
+            },
+          });
+        }
+      }
+      await tx.auditLog.create({
+        data: auditData({
+          actorId: params.actor.sub,
+          action: alreadyAttached
+            ? 'payment.receipt_attachment_replayed'
+            : 'payment.receipt_linked_to_trusted_sms',
+          entity: 'payment',
+          entityId: trusted.id,
+          metadata: {
+            businessId: params.businessId,
+            paymentId: trusted.id,
+            scanProviderId: params.provider.id,
+            primaryProviderId: trusted.providerId,
+            transactionRef: params.ref,
+            amountEtb: params.amount,
+            attachmentKey,
+            alreadyAttached,
+          },
+        }),
+      });
+    });
+    if (params.image && tempImagePath && !alreadyAttached) params.image.tempPath = null;
+    await this.safestUnlink(params.image?.tempPath ?? null);
+    if (params.image) params.image.tempPath = null;
+
+    const payment = await this.payments.get(params.actor, params.businessId, trusted.id);
+    const verified = trusted.verificationStatus === 'VERIFIED';
+    const outcome: ReceiptVerificationOutcome = verified ? 'VERIFIED' : 'MANUAL_REVIEW';
+    const reasonCode = verified ? null : trusted.failureReason ?? 'TRUSTED_SMS_PENDING_REVIEW';
+    const reasons = reasonCode ? [reasonCode] : [];
+    return {
+      payment,
+      scanStatus: payment.scanStatus,
+      duplicate: false,
+      candidates: [],
+      conflicts: reasons,
+      receiptVerification: {
+        outcome,
+        reasonCode,
+        reasons,
+        receipt: { status: 'NOT_CHECKED' },
+        verifiedAt: nowIso,
+      },
     };
   }
 
@@ -455,14 +660,15 @@ export class ReceiptVerificationService {
     file?: Express.Multer.File,
   ): Promise<VerifyPaymentReceiptResponse> {
     await this.assertAccess(actor, businessId);
+    const outgoingMessage =
+      'This is a debit/outgoing payment, not a customer payment. Please upload the incoming payment confirmation.';
     if (input.direction && input.direction !== 'CREDIT') {
-      throw apiError(
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        'PAYMENT_NOT_CREDIT',
-        'Only incoming credit payments can be verified. Debit messages never earn coins.',
-      );
+      throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'PAYMENT_NOT_CREDIT', outgoingMessage);
     }
     if (input.classification && input.classification !== 'INCOMING_PAYMENT') {
+      if (input.classification === 'OUTGOING_PAYMENT') {
+        throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'PAYMENT_NOT_CREDIT', outgoingMessage);
+      }
       throw apiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
         'SMS_NOT_INCOMING_PAYMENT',
@@ -483,30 +689,39 @@ export class ReceiptVerificationService {
         try {
           const ocrResult = await this.ocr.recognize(tempPath);
           ocrConfidence = ocrResult.confidence;
+          // Direction is checked even on low-confidence OCR: an outgoing /
+          // payer-side photo must be rejected explicitly, never downgraded to
+          // "low OCR confidence" manual review with a pending record.
+          const detected = extractReceiptFieldsFromOcr(ocrResult.text, null);
+          serverExtract = detected.providerId
+            ? detected
+            : extractReceiptFieldsFromOcr(ocrResult.text, providerId);
+          if (!providerId && detected.providerId) providerId = detected.providerId;
+          if (serverExtract.classification === 'OUTGOING_PAYMENT') {
+            throw apiError(
+              HttpStatus.UNPROCESSABLE_ENTITY,
+              'PAYMENT_NOT_CREDIT',
+              'This is a debit/outgoing payment, not a customer payment. Please upload the incoming payment confirmation.',
+            );
+          }
+          if (
+            serverExtract.classification === 'PAYMENT_REVERSAL' ||
+            serverExtract.classification === 'PAYMENT_FAILED' ||
+            serverExtract.classification === 'OTP_ONLY'
+          ) {
+            throw apiError(
+              HttpStatus.UNPROCESSABLE_ENTITY,
+              'SMS_NOT_INCOMING_PAYMENT',
+              'Only incoming successful payments can be verified.',
+            );
+          }
           if (ocrResult.confidence < EVIDENCE_OCR_MIN_CONFIDENCE) {
             ocrFailure = 'LOW_OCR_CONFIDENCE';
-          } else {
-            const detected = extractReceiptFieldsFromOcr(ocrResult.text, null);
-            serverExtract = detected.providerId
-              ? detected
-              : extractReceiptFieldsFromOcr(ocrResult.text, providerId);
-            if (!providerId && detected.providerId) providerId = detected.providerId;
-            if (
-              serverExtract.classification &&
-              !['INCOMING_PAYMENT', 'UNKNOWN'].includes(serverExtract.classification)
-            ) {
-              throw apiError(
-                HttpStatus.UNPROCESSABLE_ENTITY,
-                'SMS_NOT_INCOMING_PAYMENT',
-                'Only incoming credit payments can be verified. Debit messages never earn coins.',
-              );
-            }
-            if (
-              serverExtract.classification !== 'INCOMING_PAYMENT' ||
-              !serverExtract.amountEtb
-            ) {
-              ocrFailure = serverExtract.reason ?? 'OCR_UNREADABLE';
-            }
+          } else if (
+            serverExtract.classification !== 'INCOMING_PAYMENT' ||
+            !serverExtract.amountEtb
+          ) {
+            ocrFailure = serverExtract.reason ?? 'OCR_UNREADABLE';
           }
         } catch (error) {
           if (error instanceof Error && 'getStatus' in error) throw error;
@@ -519,6 +734,9 @@ export class ReceiptVerificationService {
         }
       }
 
+      // Server-side OCR provider detection is authoritative over the app hint
+      // (COOPay must win over generic EBirr when the text/URL identifies COOPay).
+      if (serverExtract?.providerId) providerId = serverExtract.providerId;
       if (!providerId) {
         throw apiError(
           HttpStatus.UNPROCESSABLE_ENTITY,
@@ -577,11 +795,23 @@ export class ReceiptVerificationService {
       const receiptUrl = serverExtract?.receiptUrl ?? input.receiptUrl?.trim() ?? null;
       const storedReceiptUrl = normalizeReceiptUrl(receiptUrl);
 
-      if (serverExtract?.providerId && serverExtract.providerId !== provider.id) {
-        ocrFailure = 'PROVIDER_MISMATCH';
-      } else if (file && serverExtract?.providerId == null && serverExtract && !ocrFailure) {
+      if (file && serverExtract?.providerId == null && serverExtract && !ocrFailure) {
         ocrFailure = 'OCR_PROVIDER_UNKNOWN';
       }
+
+      const extracted: ReceiptVerificationExtracted = {
+        providerId: provider.id,
+        transactionRef: ref,
+        amountEtb: amount,
+        transactionAt: transactionAtIso ? new Date(transactionAtIso) : null,
+        transactionDate,
+        transactionTimeUnknown,
+        payerName,
+        payerPhone,
+        receiverName,
+        receiverAccount,
+        receiptUrl,
+      };
 
       const scanInput: ScanPaymentInput = {
         captureType: input.captureType,
@@ -604,11 +834,26 @@ export class ReceiptVerificationService {
         idempotencyKey: input.idempotencyKey,
       };
 
+      const linked = await this.tryLinkTrustedSms({
+        actor,
+        businessId,
+        provider,
+        ref,
+        amount,
+        extracted,
+        storedReceiptUrl,
+        input,
+        ocrConfidence,
+        image,
+      });
+      if (linked) return linked;
+
+      const familyProviderIds = providerFamilyIds(provider.id);
       const existingByRef = ref
         ? await this.prisma.paymentTransaction.findFirst({
             where: {
               businessId,
-              providerId: provider.id,
+              providerId: { in: familyProviderIds },
               transactionRef: ref,
               status: { not: 'DUPLICATE' },
             },
@@ -693,20 +938,6 @@ export class ReceiptVerificationService {
           select: { receiverName: true, accountNormalized: true },
         });
 
-      const extracted: ReceiptVerificationExtracted = {
-        providerId: provider.id,
-        transactionRef: ref,
-        amountEtb: amount,
-        transactionAt: transactionAtIso ? new Date(transactionAtIso) : null,
-        transactionDate,
-        transactionTimeUnknown,
-        payerName,
-        payerPhone,
-        receiverName,
-        receiverAccount,
-        receiptUrl,
-      };
-
       const nowDate = new Date();
       const nowIso = nowDate.toISOString();
       let outcome: ReceiptVerificationOutcome;
@@ -743,7 +974,7 @@ export class ReceiptVerificationService {
           const other = await this.prisma.paymentTransaction.findFirst({
             where: {
               businessId,
-              providerId: provider.id,
+              providerId: { in: familyProviderIds },
               transactionRef: receiptResult.evidence.transactionRef,
               status: { not: 'DUPLICATE' },
               id: { not: row.id },
@@ -787,9 +1018,12 @@ export class ReceiptVerificationService {
 
       const meta = metadataObject(row.metadata);
       const existingScan = metadataObject(meta.scan);
+      const directionClassification =
+        serverExtract?.classification ?? input.classification ?? null;
       const nextMeta: Record<string, unknown> = {
         ...meta,
         ...(storedReceiptUrl ? { receiptUrl: storedReceiptUrl } : {}),
+        ...(directionClassification ? { classification: directionClassification } : {}),
         ...(payerMatch
           ? {
               payerMatch: {
@@ -797,7 +1031,6 @@ export class ReceiptVerificationService {
                 customerId: payerMatch.customerId,
                 matchedBy: payerMatch.matchedBy,
                 reason: payerMatch.reason,
-                autoProcessRequested: input.autoProcess === true,
                 checkedAt: nowIso,
               },
             }
@@ -847,11 +1080,14 @@ export class ReceiptVerificationService {
           }
           updateData.status = 'VERIFIED';
           updateData.failureReason = null;
+        } else if (row.customerId) {
+          // Owner explicitly selected a customer in the scan form.
+          updateData.status = 'VERIFIED';
+          updateData.failureReason = null;
         } else {
-          if (row.customerId) updateData.customer = { disconnect: true };
           updateData.matchStatus = 'UNMATCHED';
           updateData.status = 'PENDING_CUSTOMER_MATCH';
-          updateData.failureReason = payerMatch?.reason ?? 'PAYER_NOT_IDENTIFIED';
+          updateData.failureReason = payerMatch?.reason ?? 'CUSTOMER_NOT_MATCHED';
         }
       } else if (outcome === 'DUPLICATE') {
         updateData.status = 'DUPLICATE';
@@ -966,35 +1202,12 @@ export class ReceiptVerificationService {
         payerMatched: payerMatch?.matched ?? null,
         payerMatchReason: payerMatch?.reason ?? null,
         payerMatchedBy: payerMatch?.matchedBy ?? null,
-        autoProcessRequested: input.autoProcess === true,
       });
-
-      let autoProcessed = false;
-      let autoProcessError: string | null = null;
-      if (
-        finalVerification.outcome === 'VERIFIED' &&
-        payerMatch?.matched &&
-        payerMatch.customerId &&
-        input.autoProcess === true &&
-        actor.role === Role.OWNER &&
-        updatedRow.status === 'VERIFIED'
-      ) {
-        try {
-          await this.payments.process(actor, businessId, row.id);
-          autoProcessed = true;
-        } catch (error) {
-          autoProcessError = error instanceof Error ? error.message : String(error);
-          this.logger.warn(
-            `payment.receipt_auto_process_failed payment=${row.id} businessId=${businessId} ` +
-              `error=${autoProcessError}`,
-          );
-        }
-      }
       if (payerMatch) {
         this.logger.log(
           `payment.receipt_payer_match payment=${row.id} businessId=${businessId} ` +
             `matched=${payerMatch.matched} by=${payerMatch.matchedBy ?? 'none'} ` +
-            `reason=${payerMatch.reason ?? 'none'} autoProcess=${autoProcessed}`,
+            `reason=${payerMatch.reason ?? 'none'}`,
         );
       }
 

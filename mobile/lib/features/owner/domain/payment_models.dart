@@ -276,6 +276,11 @@ class PaymentItem {
     this.scanDateIssue,
     this.transactionDate,
     this.transactionTimeUnknown = false,
+    this.payerName,
+    this.payerPhone,
+    this.matchedCustomerId,
+    this.matchedCustomerName,
+    this.matchedCustomerPhone,
     this.receiptUrl,
     this.receiptVerification,
     this.similarPayments = const [],
@@ -332,6 +337,15 @@ class PaymentItem {
   /// Addis calendar date YYYY-MM-DD when the payment message only had a date.
   final String? transactionDate;
   final bool transactionTimeUnknown;
+
+  /// Detected payer identity from SMS/OCR — never proof of a matched customer.
+  final String? payerName;
+  final String? payerPhone;
+
+  /// Matched WAFA customer (separate from detected payer).
+  final String? matchedCustomerId;
+  final String? matchedCustomerName;
+  final String? matchedCustomerPhone;
 
   /// Receipt link captured from SMS/photo/QR. Untrusted display data: the
   /// detail screen only makes it tappable through the official host allowlist.
@@ -409,6 +423,12 @@ class PaymentItem {
         scanDateIssue: json['scanDateIssue'] as String?,
         transactionDate: json['transactionDate'] as String?,
         transactionTimeUnknown: json['transactionTimeUnknown'] as bool? ?? false,
+        payerName: json['payerName'] as String? ?? json['customerName'] as String?,
+        payerPhone: json['payerPhone'] as String? ?? json['customerPhone'] as String?,
+        matchedCustomerId:
+            json['matchedCustomerId'] as String? ?? json['customerId'] as String?,
+        matchedCustomerName: json['matchedCustomerName'] as String?,
+        matchedCustomerPhone: json['matchedCustomerPhone'] as String?,
         receiptUrl: json['receiptUrl'] as String?,
         receiptVerification: json['receiptVerification'] is Map
             ? ReceiptVerification.fromJson(
@@ -705,7 +725,7 @@ class PaymentScanRequest {
     this.customerPhone,
     this.customerCode,
     this.inputSource,
-    this.autoProcess = false,
+    this.classification,
   });
 
   /// QR | OCR | MANUAL
@@ -737,9 +757,9 @@ class PaymentScanRequest {
   /// Optional SHARE | PASTE | PHOTO | SCREENSHOT channel label.
   final String? inputSource;
 
-  /// Owner auto-process setting. Off by default; backend still requires the
-  /// payer to match the customer before rewarding automatically.
-  final bool autoProcess;
+  /// Client-side payment classification when available. Only
+  /// INCOMING_PAYMENT is eligible; outgoing evidence is rejected.
+  final String? classification;
   final String idempotencyKey;
 
   Map<String, dynamic> toJson() => {
@@ -755,7 +775,8 @@ class PaymentScanRequest {
           'receiptUrl': receiptUrl!.trim(),
         if (inputSource != null && inputSource!.isNotEmpty)
           'inputSource': inputSource,
-        if (autoProcess) 'autoProcess': true,
+        if (classification != null && classification!.isNotEmpty)
+          'classification': classification,
         'idempotencyKey': idempotencyKey,
         if (transactionRef != null && transactionRef!.trim().isNotEmpty)
           'transactionRef': transactionRef!.trim(),

@@ -151,15 +151,112 @@ String scanConflictLabel(AppLocalizations l10n, String code) =>
       _ => l10n.scanConflictGeneric,
     };
 
+/// New receipt-verification reason codes are localized through
+/// [receiptReasonLabel]; legacy SMS/scan codes use [scanConflictLabel].
+const _receiptReasonCodes = <String>{
+  'RECEIPT_REFERENCE_MISMATCH',
+  'RECEIPT_AMOUNT_MISMATCH',
+  'RECEIPT_TIME_MISMATCH',
+  'RECEIPT_DATE_MISMATCH',
+  'RECEIPT_PAYER_MISMATCH',
+  'RECEIPT_RECEIVER_MISMATCH',
+  'RECEIVER_ACCOUNT_MISMATCH',
+  'RECEIVER_NAME_MISMATCH',
+  'RECEIVER_MISMATCH',
+  'RECEIVER_ACCOUNT_NOT_CONFIGURED',
+  'RECEIVER_NOT_IDENTIFIED',
+  'RECEIVER_MATCH_UNVERIFIED',
+  'RECEIPT_LINK_MISSING',
+  'DUPLICATE_REFERENCE',
+  'RECEIPT_HOST_NOT_ALLOWED',
+  'RECEIPT_URL_INVALID',
+  'RECEIPT_URL_UNSUPPORTED_SCHEME',
+  'RECEIPT_URL_USERINFO_NOT_ALLOWED',
+  'RECEIPT_URL_IP_OR_LOCALHOST_NOT_ALLOWED',
+  'RECEIPT_URL_PATH_NOT_ALLOWED',
+  'RECEIPT_SOURCE_DISABLED',
+  'RECEIPT_PAGE_PARSER_NOT_CONFIGURED',
+  'RECEIPT_FETCH_FAILED',
+  'RECEIPT_FETCH_TIMEOUT',
+  'RECEIPT_DNS_FAILED',
+  'RECEIPT_ADDRESS_NOT_ALLOWED',
+  'RECEIPT_REDIRECT_BLOCKED',
+  'RECEIPT_RESPONSE_TOO_LARGE',
+  'RECEIPT_CONTENT_TYPE_NOT_ALLOWED',
+  'RECEIPT_UNREADABLE',
+  'RECEIPT_FETCH_RATE_LIMITED',
+  'OCR_FAILED',
+  'OCR_UNREADABLE',
+  'LOW_OCR_CONFIDENCE',
+  'OCR_PROVIDER_UNSUPPORTED',
+  'OCR_PROVIDER_UNKNOWN',
+  'PROVIDER_MISMATCH',
+  'PAYMENT_TOO_OLD',
+  'PAYMENT_DATE_IN_FUTURE',
+  'PAYMENT_NOT_SUCCESSFUL',
+  'PAYER_NOT_IDENTIFIED',
+  'PAYER_NOT_MATCHED',
+  'PAYER_AMBIGUOUS',
+  'TRUSTED_SMS_PENDING_REVIEW',
+  'CUSTOMER_NOT_MATCHED',
+  'PAYMENT_NOT_CREDIT',
+  'SMS_NOT_INCOMING_PAYMENT',
+  'DIRECTION_NOT_RECEIVED',
+};
+
+String paymentReasonLabel(AppLocalizations l10n, String code) =>
+    _receiptReasonCodes.contains(code.toUpperCase())
+        ? receiptReasonLabel(l10n, code)
+        : scanConflictLabel(l10n, code);
+
+String verificationStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status.toUpperCase()) {
+      'VERIFIED' => l10n.verificationVerified,
+      'REJECTED' => l10n.verificationRejected,
+      'UNVERIFIED' => l10n.verificationUnverified,
+      _ => l10n.verificationUnverified,
+    };
+
+String matchStatusLabel(AppLocalizations l10n, String status) =>
+    switch (status.toUpperCase()) {
+      'MATCHED' => l10n.matchMatched,
+      'MANUAL' => l10n.matchManual,
+      'LEARNED_NAME' => l10n.matchLearned,
+      'UNMATCHED' => l10n.matchUnmatched,
+      _ => l10n.matchUnmatched,
+    };
+
 String paymentStatusLabel(AppLocalizations l10n, String status) =>
     switch (status.toUpperCase()) {
+      'PENDING' => l10n.ownerPrimaryPendingReview,
+      'PENDING_CUSTOMER_MATCH' => l10n.ownerPrimaryVerifiedNeedsCustomer,
       'VERIFIED' => l10n.ownerPaymentVerified,
-      'REWARDED' => l10n.ownerPaymentVerified,
+      'REWARDED' => l10n.ownerPrimaryRewarded,
       'FAILED' => l10n.ownerTabFailed,
       'REVERSED' => l10n.ownerPaymentReversedStatus,
-      'IGNORED' => l10n.scanConflictIgnored,
-      'DUPLICATE' => l10n.scanConflictDuplicate,
+      'IGNORED' => l10n.ownerPrimaryIgnored,
+      'DUPLICATE' => l10n.ownerPrimaryDuplicate,
       _ => status,
+    };
+
+/// Semantic colors: never green for unverified/unmatched.
+Color verificationStatusColor(String status) => switch (status.toUpperCase()) {
+      'VERIFIED' => AppPalette.success,
+      'REJECTED' => AppPalette.danger,
+      _ => AppPalette.warning,
+    };
+
+Color matchStatusColor(String status) => switch (status.toUpperCase()) {
+      'MATCHED' || 'MANUAL' || 'LEARNED_NAME' => AppPalette.success,
+      _ => AppPalette.warning,
+    };
+
+Color ownerPrimaryOutcomeColor(String outcome) => switch (outcome.toUpperCase()) {
+      'VERIFIED' || 'REWARDED' => AppPalette.success,
+      'MISMATCH' || 'OUTGOING' || 'REJECTED' => AppPalette.danger,
+      'DUPLICATE' => AppPalette.info,
+      'UNVERIFIED' || 'UNMATCHED' => AppPalette.warning,
+      _ => AppPalette.warning,
     };
 
 String rewardStatusLabel(AppLocalizations l10n, String status) =>

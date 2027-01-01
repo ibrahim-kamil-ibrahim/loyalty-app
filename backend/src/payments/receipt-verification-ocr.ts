@@ -61,7 +61,7 @@ const EMPTY_EXTRACTION: ReceiptOcrExtraction = {
 };
 
 const PROVIDER_PATTERNS: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  { id: 'telebirr', pattern: /\btelebirr\b|\btelebir\b/i },
+  { id: 'telebirr', pattern: /\btelebirr\b|\btelebir\b|ethio\s*telecom/i },
   { id: 'ebirr', pattern: /\bebirr\b|\be-birr\b|\bkaafi\b/i },
   { id: 'coopay', pattern: /\bcoopay\b/i },
   { id: 'coop_oromia', pattern: /cooperative bank of oromia|oromia cooperative|\bcbo\b/i },
@@ -80,7 +80,13 @@ const PROVIDER_PATTERNS: ReadonlyArray<{ id: string; pattern: RegExp }> = [
   { id: 'zamzam', pattern: /\bzamzam\b|\bzam zam\b/i },
 ];
 
+const COOPAY_RAIL_PATTERN =
+  /coopayebirr|ebirr[\s\-–—]*coopay|coopay[\s\-–—]*ebirr|receipt\.ebirr\.com\/coopay|\/coopay\/|\bcoopay\b[^\n]{0,80}\b(?:ref|confirmed|received|sent|etb)/i;
+
 export function detectProviderFromOcrText(text: string): string | null {
+  // COOPay runs on the EBirr rail and messages often contain "EBIRR" first.
+  // Prefer COOPay when the message/URL clearly identifies COOPay.
+  if (COOPAY_RAIL_PATTERN.test(text)) return 'coopay';
   let bestId: string | null = null;
   let bestIndex = Number.POSITIVE_INFINITY;
   for (const { id, pattern } of PROVIDER_PATTERNS) {
@@ -98,10 +104,14 @@ function repairWrappedUrls(raw: string): string {
   let value = raw;
   const joinFragment = /(https?:\/\/[^\s"'<>]+)\s+(?=[./][A-Za-z0-9])/gi;
   const joinScheme = /(https?:\/\/)\s+(?=[A-Za-z0-9])/gi;
-  for (let pass = 0; pass < 8; pass++) {
+  const joinAfterSeparator = /(https?:\/\/[^\s"'<>]*[./_-])\s*\n\s*(?=[A-Za-z0-9])/gi;
+  const joinPathLine = /(https?:\/\/[^\s"'<>]+)\s*\n\s*(?=\/)/gi;
+  for (let pass = 0; pass < 10; pass++) {
     const next = value
       .replace(joinFragment, (_match, url: string) => url)
-      .replace(joinScheme, (_match, scheme: string) => scheme);
+      .replace(joinScheme, (_match, scheme: string) => scheme)
+      .replace(joinAfterSeparator, (_match, url: string) => url)
+      .replace(joinPathLine, (_match, url: string) => url);
     if (next === value) break;
     value = next;
   }
@@ -129,6 +139,11 @@ function cleanAmount(raw: string): string | null {
   const value = raw.trim().replace(/,/g, '');
   const normalized = normalizePaymentAmount(value);
   return normalized.ok ? normalized.amount : null;
+}
+
+function normalizedOcrAmount(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  return cleanAmount(raw);
 }
 
 const NAME_STOP_WORDS = new Set([
@@ -304,6 +319,7 @@ function extractReference(text: string): string | null {
     /\b(?:transaction|txn|trx)\b\.?\s*(?:id|no\.?|number|ref(?:erence)?)?\s*(?:no\.?|number|id|code)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\btrans(?:action)?\.\s*(?:id|no\.?|number|ref(?:erence)?)?\s*(?:no\.?|number|id|code)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\b(?:ref(?:erence)?|rrn)\.?\s*(?:code|no\.?|number|id)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
+    /\b(?:id|identifier)\b\s*[:#=-]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\b(FT[0-9][A-Z0-9]{5,30})\b/i,
     /[/\\]receipt[/\\]([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
     /\breceipt\s*(?:no\.?|number|id|#)?\s*(?:is|[:#=-])?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,39})/i,
@@ -318,6 +334,73 @@ function extractReference(text: string): string | null {
     }
   }
   return null;
+}
+
+const OUTGOING_DIRECTION_PATTERNS: readonly RegExp[] = [
+  /\byou\s+have\s+(?:successfully\s+)?(?:transferred|sent|paid|withdrawn)\b/i,
+  /\byou\s+sent\b/i,
+  /\byou\s+paid\b/i,
+  /\bsent\s+(?:etb|birr)?\s*[0-9][0-9,.]*/i,
+  /\btransferred\s+(?:etb|birr)?\s*[0-9][0-9,.]*/i,
+  /\btransfer\s+money\b/i,
+  /\btransaction\s+type\s*:\s*transfer\b/i,
+  /\btransaction\s+to\s*:/i,
+  /\bpayment\s+sent\b/i,
+  /\b(?:paid|sent|transferred)\s+to\s+/i,
+  /\bhas\s+been\s+debited\b/i,
+  /\bdebited\s+(?:with|from|by)\b/i,
+  /\bwithdrawn\b/i,
+  /\bservice\s+charge\b/i,
+  /\bairtime\b/i,
+  /\bbill\s+payment\b/i,
+  /[−-]\s*[0-9][0-9,.]*\s*\(?etb\b/i,
+];
+
+const INCOMING_DIRECTION_PATTERNS: readonly RegExp[] = [
+  /\byou\s+have\s+received\b/i,
+  /\byou\s+received\b/i,
+  /\bhas\s+been\s+credited\b/i,
+  /\bcredited\s+with\b/i,
+  /\breceived\s+from\b/i,
+  /\breceived\s+(?:etb|birr)?\s*[0-9][0-9,.]*/i,
+  /\bcredited\s+to\b/i,
+  /\bdeposited\s+(?:in|into|to)\b/i,
+];
+
+const FAILED_PATTERN = /\b(?:has\s+)?(?:failed|unsuccessful|declined|rejected|not\s+successful|not\s+completed)\b/i;
+const REVERSED_PATTERN = /\b(?:reversed|reversal|refunded|chargeback)\b/i;
+const OTP_PATTERN = /\b(?:verification\s+code|otp|one[- ]time\s+(?:password|code))\b/i;
+
+export function classifyDirectionText(text: string): ReceiptOcrClassification {
+  if (FAILED_PATTERN.test(text)) return 'PAYMENT_FAILED';
+  if (REVERSED_PATTERN.test(text)) return 'PAYMENT_REVERSAL';
+  if (OTP_PATTERN.test(text)) return 'OTP_ONLY';
+  const outgoing = OUTGOING_DIRECTION_PATTERNS.some((pattern) => pattern.test(text));
+  const incoming = INCOMING_DIRECTION_PATTERNS.some((pattern) => pattern.test(text));
+  // Explicit outgoing evidence always wins so payer-side copies are rejected.
+  if (outgoing) return 'OUTGOING_PAYMENT';
+  if (incoming) return 'INCOMING_PAYMENT';
+  return 'UNKNOWN';
+}
+
+function mergeClassification(
+  providerClassification: ReceiptOcrClassification,
+  text: string,
+): ReceiptOcrClassification {
+  if (
+    providerClassification === 'PAYMENT_FAILED' ||
+    providerClassification === 'PAYMENT_REVERSAL' ||
+    providerClassification === 'OTP_ONLY'
+  ) {
+    return providerClassification;
+  }
+  const generic = classifyDirectionText(text);
+  if (generic === 'PAYMENT_FAILED' || generic === 'PAYMENT_REVERSAL' || generic === 'OTP_ONLY') {
+    return generic;
+  }
+  if (generic === 'OUTGOING_PAYMENT') return 'OUTGOING_PAYMENT';
+  if (generic === 'INCOMING_PAYMENT') return 'INCOMING_PAYMENT';
+  return providerClassification;
 }
 
 function extractExtractionFields(
@@ -335,23 +418,7 @@ function extractExtractionFields(
     )
     .trim();
 
-  const failed = /\b(?:has\s+)?(?:failed|unsuccessful|declined|rejected|not\s+successful|not\s+completed)\b/i.test(text);
-  const reversed = /\b(?:reversed|reversal|refunded|chargeback)\b/i.test(text);
-  const otp = /\b(?:verification\s+code|otp|one[- ]time\s+(?:password|code))\b/i.test(text);
-  const outgoing =
-    /\b(?:you\s+have\s+(?:successfully\s+)?(?:transferred|sent|paid|withdrawn)|transferred\s+(?:ETB|Birr)?\s*[0-9]|has\s+been\s+debited|debited\s+(?:with|from|by)|withdrawn|you\s+have\s+sent|service\s+charge|airtime|bill\s+payment)\b/i.test(
-      text,
-    );
-  const incoming =
-    /\b(?:you\s+have\s+received|has\s+been\s+credited|credited\s+with|received\s+(?:ETB|Birr)?\s*[0-9]|credited\s+to|deposited\s+(?:in|into|to)|you\s+received)\b/i.test(
-      text,
-    );
-  let classification: ReceiptOcrClassification = 'UNKNOWN';
-  if (failed) classification = 'PAYMENT_FAILED';
-  else if (reversed) classification = 'PAYMENT_REVERSAL';
-  else if (otp) classification = 'OTP_ONLY';
-  else if (outgoing && !incoming) classification = 'OUTGOING_PAYMENT';
-  else if (incoming) classification = 'INCOMING_PAYMENT';
+  const classification = classifyDirectionText(text);
 
   const amountMatch =
     /\b(?:received|credited(?:\s+with)?|debited(?:\s+with)?|transferred|deposited)\s+(?:ETB|Birr)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(
@@ -406,10 +473,22 @@ function extractExtractionFields(
     /\bfrom\s+account\s+([0-9*Xx-]{4,40})\s*\(([^)]{2,120})\)/i.exec(text);
   const fromNameThenAccount =
     /\bfrom\s+([A-Za-z][A-Za-z .'-]{2,119}?)\s+(?:account|a\/c)\s+([0-9*Xx-]{4,40})/i.exec(text);
+  const receivedFromNamePhone =
+    /\b(?:received\s+from|from)\s+([A-Za-z][A-Za-z .'-]{2,100}?)\s*\(\s*(\+?251[79]\d{8}|0[79]\d{8}|[79]\d{8}|[0-9*Xx-]{4,40})\s*\)/i.exec(
+      text,
+    );
   const fromNameOnly = /\bfrom\s+([A-Za-z][A-Za-z .'-]{2,119}?)(?:\.|,|\s+on\s+|\s+with\s+|\s+ref\b)/i.exec(
     text,
   );
-  if (fromAccountThenName) {
+  let resolvedPayerPhone: string | null = null;
+  if (receivedFromNamePhone) {
+    payerName = titleName(receivedFromNamePhone[1]);
+    const token = receivedFromNamePhone[2];
+    resolvedPayerPhone = normalizeCustomerPhone(token);
+    if (!resolvedPayerPhone) {
+      payerAccountMasked = normalizePayerAccountMasked(token);
+    }
+  } else if (fromAccountThenName) {
     payerAccountMasked = normalizePayerAccountMasked(fromAccountThenName[1]);
     payerName = titleName(fromAccountThenName[2]);
   } else if (fromNameThenAccount) {
@@ -419,8 +498,11 @@ function extractExtractionFields(
     payerName = titleName(fromNameOnly[1]);
   }
   const phoneMatch =
-    /\bfrom\b[^.]{0,160}?\(?\b(\+?251[79]\d{8}|0[79]\d{8})\b\)?/i.exec(text);
-  const payerPhone = phoneMatch ? normalizeCustomerPhone(phoneMatch[1]) : null;
+    /\bfrom\b[^.]{0,160}?\(?\b(\+?251[79]\d{8}|0[79]\d{8}|(?<!\d)[79]\d{8}(?!\d))\b\)?/i.exec(
+      text,
+    );
+  const payerPhone =
+    resolvedPayerPhone ?? (phoneMatch ? normalizeCustomerPhone(phoneMatch[1]) : null);
 
   const date = extractDateInfo(text);
   return {
@@ -443,9 +525,9 @@ function extractTelebirrFields(text: string): ReceiptOcrExtraction {
   const parsed = parseTelebirrSms('Telebirr', text, new Date().toISOString());
   return {
     providerId: 'telebirr',
-    classification: parsed.classification,
+    classification: mergeClassification(parsed.classification, text),
     transactionRef: parsed.transactionRef,
-    amountEtb: parsed.amountEtb,
+    amountEtb: normalizedOcrAmount(parsed.amountEtb),
     transactionAt: parsed.transactionAt,
     transactionDate: parsed.transactionDate,
     transactionTimeUnknown: parsed.transactionTimeUnknown,
@@ -465,9 +547,9 @@ function extractEbirrFields(text: string): ReceiptOcrExtraction {
   const parsed = parseEbirrSms('EBIRR', text, new Date().toISOString());
   return {
     providerId: 'ebirr',
-    classification: parsed.classification,
+    classification: mergeClassification(parsed.classification, text),
     transactionRef: parsed.transactionRef,
-    amountEtb: parsed.amountEtb,
+    amountEtb: normalizedOcrAmount(parsed.amountEtb),
     transactionAt: parsed.transactionAt,
     transactionDate: parsed.transactionDate,
     transactionTimeUnknown: parsed.transactionTimeUnknown,
@@ -490,7 +572,9 @@ export function extractReceiptFieldsFromOcr(
   const text = cleanText(rawText ?? '');
   if (!text) return { ...EMPTY_EXTRACTION };
   const hint = providerHint?.trim().toLowerCase() || null;
-  const providerId = hint ?? detectProviderFromOcrText(text);
+  // Server-side detection wins over an app hint (e.g. COOPay text must not be
+  // forced into generic EBirr).
+  const providerId = detectProviderFromOcrText(text) ?? hint;
   if (providerId === 'telebirr') return extractTelebirrFields(text);
   if (providerId === 'ebirr') return extractEbirrFields(text);
   if (providerId) {

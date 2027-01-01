@@ -19,14 +19,22 @@ export interface PaymentEvidenceOcr {
  * tesseract-ocr and tesseract-ocr-eng packages. Tests inject a fake provider.
  */
 export class TesseractPaymentEvidenceOcr implements PaymentEvidenceOcr {
-  async recognize(imagePath: string): Promise<OcrRecognitionResult> {
+  /**
+   * Multi-pass Tesseract layout modes improve OCR for phone-screen photos and
+   * wrapped SMS screenshots without extra native image dependencies. The best
+   * confidence pass is returned; passes stop early once a strong result is read.
+   */
+  private async recognizePass(
+    imagePath: string,
+    psm: '6' | '11' | '3',
+  ): Promise<OcrRecognitionResult> {
     let stdout: string;
     try {
       const result = await execFileAsync(
         'tesseract',
-        [imagePath, 'stdout', '--psm', '6', '-l', 'eng', 'tsv'],
+        [imagePath, 'stdout', '--psm', psm, '-l', 'eng', 'tsv'],
         {
-          timeout: 30_000,
+          timeout: 20_000,
           maxBuffer: 5 * 1024 * 1024,
           windowsHide: true,
           env: { ...process.env, OMP_THREAD_LIMIT: '1' },
@@ -67,6 +75,24 @@ export class TesseractPaymentEvidenceOcr implements PaymentEvidenceOcr {
       text: [...lineWords.values()].map((words) => words.join(' ')).join('\n'),
       confidence: Math.max(0, Math.min(1, confidenceTotal / confidenceCount / 100)),
     };
+  }
+
+  async recognize(imagePath: string): Promise<OcrRecognitionResult> {
+    let best: OcrRecognitionResult | null = null;
+    let lastError: Error | null = null;
+    for (const psm of ['6', '11', '3'] as const) {
+      try {
+        const result = await this.recognizePass(imagePath, psm);
+        if (!best || result.confidence > best.confidence) best = result;
+        if (best.confidence >= 0.85) break;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message === 'OCR_ENGINE_UNAVAILABLE') throw error;
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    if (best) return best;
+    throw lastError ?? new Error('OCR_EMPTY_TEXT');
   }
 }
 

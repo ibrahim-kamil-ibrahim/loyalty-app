@@ -55,6 +55,86 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     }
   }
 
+  bool _isOutgoingItem(PaymentItem item) =>
+      item.classification == 'OUTGOING_PAYMENT' ||
+      item.failureReason == 'PAYMENT_NOT_CREDIT' ||
+      item.failureReason == 'SMS_NOT_INCOMING_PAYMENT' ||
+      item.failureReason == 'DIRECTION_NOT_RECEIVED';
+
+  bool _isDuplicateItem(PaymentItem item) =>
+      item.isDuplicate || item.receiptVerification?.outcome == 'DUPLICATE';
+
+  String _primaryStatusLabel(AppLocalizations l10n, PaymentItem item) {
+    if (_isOutgoingItem(item)) return l10n.ownerPrimaryOutgoing;
+    if (item.isIgnored) return l10n.ownerPrimaryIgnored;
+    if (_isDuplicateItem(item)) return l10n.ownerPrimaryDuplicate;
+    if (item.isReversed) return l10n.ownerPrimaryReversed;
+    if (item.isRewarded) return l10n.ownerPrimaryRewarded;
+    if (item.receiptVerification?.outcome == 'MISMATCH') return l10n.ownerPrimaryMismatch;
+    if (item.isVerified && item.isMatched) {
+      if (item.isNoReward || item.isRewardFailed) return l10n.ownerPaymentVerified;
+      return l10n.ownerPrimaryVerifiedReady;
+    }
+    if (item.isVerified && !item.isMatched) return l10n.ownerPrimaryVerifiedNeedsCustomer;
+    return l10n.ownerPrimaryPendingReview;
+  }
+
+  Color _primaryStatusColor(PaymentItem item) {
+    if (_isOutgoingItem(item)) return AppPalette.danger;
+    if (item.isIgnored) return AppPalette.warning;
+    if (_isDuplicateItem(item)) return AppPalette.info;
+    if (item.isReversed) return AppPalette.danger;
+    if (item.isRewarded) return AppPalette.success;
+    if (item.receiptVerification?.outcome == 'MISMATCH') return AppPalette.danger;
+    if (item.isVerified) return AppPalette.success;
+    return AppPalette.warning;
+  }
+
+  String? _primaryReasonLabel(AppLocalizations l10n, PaymentItem item) {
+    if (_isOutgoingItem(item)) return l10n.scanDebitBlocked;
+    if (item.isIgnored) return item.resolutionNote;
+    if (_isDuplicateItem(item)) return l10n.ownerDuplicateExplanation;
+    final code = item.receiptVerification?.reasonCode ?? item.failureReason;
+    if (code != null && code.isNotEmpty) return paymentReasonLabel(l10n, code);
+    if (item.isVerified && item.isMatched) {
+      if (item.isNoReward) return l10n.ownerRewardNoReward;
+      if (item.isRewardFailed) return l10n.ownerRewardFailed;
+      return l10n.ownerPrimaryVerifiedReady;
+    }
+    if (item.isRewarded) return null;
+    return null;
+  }
+
+  List<PaymentReceivingAccount> _accountsForProvider(
+    List<PaymentReceivingAccount> all,
+    String providerId,
+  ) {
+    bool sameFamily(String a) =>
+        a == providerId ||
+        ((a == 'ebirr' || a == 'coopay') && (providerId == 'ebirr' || providerId == 'coopay'));
+    return all.where((account) => account.active && sameFamily(account.providerId)).toList();
+  }
+
+  bool _needsReceivingAccountFix(PaymentItem item) {
+    final codes = <String>{
+      if (item.failureReason != null) item.failureReason!,
+      if (item.receiptVerification?.reasonCode != null)
+        item.receiptVerification!.reasonCode!,
+      ...?item.receiptVerification?.reasons,
+    };
+    return item.receiverMatchStatus == 'MISMATCH' ||
+        item.receiverMatchStatus == 'NOT_CONFIGURED' ||
+        item.receiverMatchStatus == 'MISSING_ACCOUNT' ||
+        codes.any(
+          (code) =>
+              code.startsWith('RECEIVER_') ||
+              code == 'RECEIPT_RECEIVER_MISMATCH' ||
+              code == 'TELEBIRR_RECEIVER_ACCOUNT_MISMATCH' ||
+              code == 'TELEBIRR_RECEIVER_ACCOUNT_MISSING' ||
+              code == 'TELEBIRR_RECEIVER_ACCOUNT_AMBIGUOUS',
+        );
+  }
+
   String _paymentErrorText(AppLocalizations l10n, ApiException error) {
     if (error.isNetworkError) return l10n.commonOffline;
     return switch (error.code) {
@@ -1016,6 +1096,9 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
     final payment = ref.watch(
       ownerPaymentDetailProvider((businessId: businessId, paymentId: widget.paymentId)),
     );
+    final receivingAccounts =
+        ref.watch(ownerReceivingAccountsProvider(businessId)).value ??
+            const <PaymentReceivingAccount>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -1060,44 +1143,163 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                       runSpacing: 6,
                       children: [
                         OwnerBadge(
-                          '${l10n.ownerPaymentStatus}: ${paymentStatusLabel(l10n, item.status)}',
+                          '${l10n.ownerRewardStatus}: ${rewardStatusLabel(l10n, item.rewardStatus)}',
                           color: item.isRewarded
                               ? AppPalette.success
-                              : OwnerBadge.colorFor(item.status),
+                              : item.isRewardFailed
+                                  ? AppPalette.danger
+                                  : AppPalette.info,
                         ),
                         OwnerBadge(
-                          '${l10n.ownerVerificationStatus}: ${item.verificationStatus}',
-                        ),
-                        OwnerBadge(
-                          '${l10n.ownerMatchStatus}: ${item.matchStatus}',
-                        ),
-                        OwnerBadge(
-                          '${l10n.ownerRewardStatus}: ${rewardStatusLabel(l10n, item.rewardStatus)}',
-                          color: OwnerBadge.colorFor(item.rewardStatus),
+                          paymentSourceLabel(l10n, item.source),
+                          color: AppPalette.info,
                         ),
                         if (item.autoMatchedByName)
                           OwnerBadge(l10n.ownerAutoMatchedByName, color: AppPalette.info),
-                        if (item.source != 'SMS' || item.scannedAt != null) ...[
-                          OwnerBadge(
-                            paymentSourceLabel(l10n, item.source),
-                            color: AppPalette.info,
-                          ),
-                          OwnerBadge(
-                            scanStatusLabel(l10n, item.scanStatus),
-                            color: scanStatusColor(item.scanStatus),
-                          ),
-                        ],
                       ],
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
+              Builder(
+                builder: (context) {
+                  final outgoing = _isOutgoingItem(item);
+                  final duplicate = _isDuplicateItem(item);
+                  final reason = _primaryReasonLabel(l10n, item);
+                  final canConfigureReceiver =
+                      _needsReceivingAccountFix(item) &&
+                      !outgoing &&
+                      !duplicate &&
+                      !item.isRewarded &&
+                      !item.isIgnored;
+                  final canProcess = !outgoing &&
+                      !duplicate &&
+                      item.isVerified &&
+                      item.isMatched &&
+                      !item.isRewarded &&
+                      !item.isNoReward &&
+                      !item.isRewardFailed &&
+                      !item.isReversed &&
+                      !item.isIgnored;
+                  final canReviewManual = !outgoing &&
+                      !duplicate &&
+                      !item.isRewarded &&
+                      !item.isIgnored &&
+                      !(item.isVerified && item.isMatched) &&
+                      !item.isReversed;
+                  final canIgnore = !outgoing &&
+                      !duplicate &&
+                      !item.isIgnored &&
+                      !item.isRewarded &&
+                      !item.isReversed;
+                  final actions = <Widget>[
+                    if (canConfigureReceiver)
+                      FilledButton.icon(
+                        onPressed: () => context.push(
+                          '/owner/receiving-accounts?provider=${item.providerId}',
+                        ),
+                        icon: const Icon(Icons.account_balance_outlined, size: 18),
+                        label: Text(l10n.ownerActionConfigureReceiving),
+                      ),
+                    if (item.needsCustomer && !outgoing && !duplicate) ...[
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : () => _match(item),
+                        icon: const Icon(Icons.link_rounded, size: 18),
+                        label: Text(l10n.ownerMatchCustomer),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : () => _register(item),
+                        icon: const Icon(Icons.person_add_alt_rounded, size: 18),
+                        label: Text(l10n.ownerRegisterCustomer),
+                      ),
+                    ],
+                    if (canProcess)
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => _process(item),
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                        label: Text(
+                          item.isRewardFailed
+                              ? l10n.ownerRetryProcessing
+                              : l10n.ownerProcessReward,
+                        ),
+                      ),
+                    if (canReviewManual)
+                      OutlinedButton.icon(
+                        onPressed: () => context.push('/owner/scan-payment'),
+                        icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                        label: Text(l10n.ownerActionRescan),
+                      ),
+                    if (canReviewManual && item.source != 'SMS')
+                      OutlinedButton.icon(
+                        onPressed: _evidenceBusy
+                            ? null
+                            : () => _pickEvidence(item, ImageSource.gallery),
+                        icon: const Icon(Icons.upload_file_rounded, size: 18),
+                        label: Text(l10n.ownerActionUploadEvidence),
+                      ),
+                    if (canIgnore)
+                      TextButton.icon(
+                        onPressed: _busy ? null : () => _ignore(item),
+                        icon: const Icon(Icons.block_rounded, size: 18),
+                        label: Text(l10n.ownerIgnorePayment),
+                      ),
+                  ];
+                  return OwnerCard(
+                    color: _primaryStatusColor(item).withValues(alpha: 0.05),
+                    borderColor: _primaryStatusColor(item).withValues(alpha: 0.4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              outgoing || duplicate
+                                  ? Icons.error_outline_rounded
+                                  : item.isVerified
+                                      ? Icons.verified_outlined
+                                      : Icons.fact_check_outlined,
+                              color: _primaryStatusColor(item),
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _primaryStatusLabel(l10n, item),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: _primaryStatusColor(item),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (reason != null && reason.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(reason, style: theme.textTheme.bodySmall),
+                        ],
+                        if (actions.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            l10n.ownerNextAction,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(spacing: 8, runSpacing: 8, children: actions),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 14),
               OwnerCard(
                 child: Column(
                   children: [
                     _Row(label: l10n.ownerPaymentProvider, value: item.providerName),
-                    if (item.senderId.trim().isNotEmpty)
+                    if (item.source == 'SMS' && item.senderId.trim().isNotEmpty)
                       _Row(label: l10n.ownerEvidenceSender, value: item.senderId),
                     _Row(
                       label: l10n.scanSourceLabel,
@@ -1115,7 +1317,12 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                               ? l10n.scanTimeNotSet
                               : OwnerFormat.dateTime(item.transactionAt),
                     ),
-                    _Row(label: l10n.ownerReceivedDate, value: OwnerFormat.dateTime(item.receivedAt)),
+                    _Row(
+                      label: item.source == 'SMS'
+                          ? l10n.ownerReceivedDate
+                          : l10n.scanUploadedAt,
+                      value: OwnerFormat.dateTime(item.receivedAt),
+                    ),
                     if (item.scannedByName != null)
                       _Row(label: l10n.scanScannedBy, value: item.scannedByName!),
                     if (item.scannedAt != null)
@@ -1123,18 +1330,46 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                         label: l10n.scanScannedAt,
                         value: OwnerFormat.dateTime(item.scannedAt),
                       ),
-                    if (item.receiverName != null)
-                      _Row(label: l10n.scanReceiverName, value: item.receiverName!),
-                    if (item.receiverAccountMasked != null)
+                    if (item.receiverName != null ||
+                        item.receiverAccountMasked != null ||
+                        item.receiverMatchStatus != null) ...[
                       _Row(
-                        label: l10n.scanReceiverAccount,
-                        value: item.receiverAccountMasked!,
+                        label: l10n.ownerDetectedReceiver,
+                        value: [
+                          if (item.receiverName != null) item.receiverName!,
+                          if (item.receiverAccountMasked != null)
+                            item.receiverAccountMasked!,
+                        ].join('\n').trim().isEmpty
+                            ? l10n.ownerNotMatched
+                            : [
+                                if (item.receiverName != null) item.receiverName!,
+                                if (item.receiverAccountMasked != null)
+                                  item.receiverAccountMasked!,
+                              ].join('\n'),
                       ),
-                    if (item.receiverMatchStatus != null)
-                      _Row(
-                        label: l10n.scanReceiverCheck,
-                        value: receiverMatchLabel(l10n, item.receiverMatchStatus),
-                      ),
+                      if (item.receiverMatchStatus != null)
+                        _Row(
+                          label: l10n.scanReceiverCheck,
+                          value: receiverMatchLabel(l10n, item.receiverMatchStatus),
+                        ),
+                    ],
+                    _Row(
+                      label: l10n.ownerConfiguredAccount,
+                      value: () {
+                        final accounts = _accountsForProvider(
+                          receivingAccounts,
+                          item.providerId,
+                        );
+                        return accounts.isEmpty
+                            ? l10n.ownerConfiguredAccountNone
+                            : accounts
+                                .map(
+                                  (account) =>
+                                      '${account.receiverName}\n${account.accountMasked}',
+                                )
+                                .join('\n\n');
+                      }(),
+                    ),
                     if (item.source != 'SMS' || item.scannedAt != null)
                       _Row(
                         label: l10n.scanSmsMatched,
@@ -1143,16 +1378,28 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                             : l10n.scanNotMatchedNo,
                       ),
                     _Row(
-                      label: l10n.ownerCustomerInfo,
+                      label: l10n.ownerPayerDetected,
                       value: [
-                        if (item.customerName != null) item.customerName!,
-                        if (item.customerPhone != null) OwnerFormat.phone(item.customerPhone),
-                        if (item.customerCode != null) item.customerCode!,
+                        if (item.payerName != null) item.payerName!,
+                        if (item.payerPhone != null) item.payerPhone!,
                       ].join('\n').trim().isEmpty
                           ? l10n.ownerUnknownCustomer
                           : [
-                              if (item.customerName != null) item.customerName!,
-                              if (item.customerPhone != null) OwnerFormat.phone(item.customerPhone),
+                              if (item.payerName != null) item.payerName!,
+                              if (item.payerPhone != null) item.payerPhone!,
+                            ].join('\n'),
+                    ),
+                    _Row(
+                      label: l10n.ownerMatchedCustomer,
+                      value: item.matchedCustomerId == null
+                          ? l10n.ownerNotMatched
+                          : [
+                              if (item.matchedCustomerName != null)
+                                item.matchedCustomerName!
+                              else
+                                l10n.ownerUnknownCustomer,
+                              if (item.matchedCustomerPhone != null)
+                                OwnerFormat.phone(item.matchedCustomerPhone!),
                               if (item.customerCode != null) item.customerCode!,
                             ].join('\n'),
                     ),
@@ -1187,7 +1434,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                     if (item.failureReason != null)
                       _Row(
                         label: l10n.ownerReason,
-                        value: scanConflictLabel(l10n, item.failureReason!),
+                        value: paymentReasonLabel(l10n, item.failureReason!),
                       ),
                     if (item.transactionRef == null)
                       Padding(
@@ -1206,7 +1453,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                 const SizedBox(height: 14),
                 OwnerReceiptLinkCard(receiptUrl: item.receiptUrl!),
               ],
-              if (item.providerId == 'ebirr' || item.providerId == 'telebirr') ...[
+              ...[
                 const SizedBox(height: 14),
                 _PaymentEvidenceSection(
                   item: item,
@@ -1387,7 +1634,7 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                     if (item.failureReason != null)
                       _HistoryLine(
                         time: item.updatedAt,
-                        text: scanConflictLabel(l10n, item.failureReason!),
+                        text: paymentReasonLabel(l10n, item.failureReason!),
                         color: AppPalette.danger,
                       ),
                     if (item.rewardReason != null &&
@@ -1420,7 +1667,9 @@ class _OwnerPaymentDetailScreenState extends ConsumerState<OwnerPaymentDetailScr
                   padding: EdgeInsets.only(bottom: 12),
                   child: LinearProgressIndicator(),
                 ),
-              if (!item.isIgnored && !item.isDuplicate) ...[
+              if (!item.isIgnored &&
+                  !_isDuplicateItem(item) &&
+                  !_isOutgoingItem(item)) ...[
                 if (!item.isReversed) ...[
                   if (!item.isRewarded && !item.isVerified)
                     FilledButton.icon(

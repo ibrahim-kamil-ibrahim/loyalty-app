@@ -231,6 +231,16 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         active: true,
       },
     });
+    await prisma.paymentReceivingAccount.create({
+      data: {
+        businessId,
+        providerId: 'coopay',
+        receiverName: RECEIVER_NAME,
+        accountNormalized: RECEIVER_ACCOUNT,
+        accountLast4: '6789',
+        active: true,
+      },
+    });
 
     const otherBusiness = await prisma.business.create({
       data: { ownerId: otherOwner.id, name: 'Other Hotel', status: 'ACTIVE' },
@@ -313,6 +323,16 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .send({})
       .expect(201);
     expect(processed.body.coinsAwarded).toBe(5);
+    expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
+
+    // Repeated owner Process Reward is idempotent and never awards twice.
+    const processedAgain = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
+      .set(as(ownerToken))
+      .send({})
+      .expect(201);
+    expect(processedAgain.body.alreadyRewarded).toBe(true);
+    expect(processedAgain.body.coinsAwarded).toBe(5);
     expect(await prisma.transaction.count({ where: { businessId, type: 'EARN' } })).toBe(1);
 
     const audit = await prisma.auditLog.findFirst({
@@ -536,7 +556,6 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         jsonPayload({
           transactionRef: ref,
           receiptUrl: receiptUrl(ref),
-          autoProcess: true,
         }),
       )
       .expect(201);
@@ -573,7 +592,7 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .expect(403);
   }, 30_000);
 
-  it('auto-verifies and auto-rewards a photo without owner SMS when payer matches, then links a late owner SMS once', async () => {
+  it('verifies a photo without owner SMS when exact payer phone matches, never auto-rewards, and links a late owner SMS once', async () => {
     const ref = 'TSTAUTOPHOTO1';
     const time = recentTime(5);
     const link = receiptUrl(ref, { time: time.iso });
@@ -596,21 +615,37 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('providerId', 'telebirr')
       .field('amountEtb', '500.00')
       .field('inputSource', 'PHOTO')
-      .field('autoProcess', 'true')
       .field('idempotencyKey', 'verify-photo-auto-0001')
       .attach('file', png(5), { filename: 'auto.png', contentType: 'image/png' })
       .expect(201);
 
     expect(response.body.receiptVerification.outcome).toBe('VERIFIED');
     expect(response.body.payment.verificationStatus).toBe('VERIFIED');
-    expect(response.body.payment.status).toBe('REWARDED');
-    expect(response.body.payment.rewardStatus).toBe('REWARDED');
+    // Verified does NOT award coins automatically; owner must Process Reward.
+    expect(response.body.payment.status).toBe('VERIFIED');
+    expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
     expect(response.body.payment.customerId).toBe(customerId);
     expect(response.body.payment.matchStatus).toBe('MATCHED');
     expect(response.body.payment.smsMatched).toBe(false);
-    expect(response.body.payment.coinsAwarded).toBe(5);
+    expect(response.body.payment.coinsAwarded).toBe(0);
 
     const paymentId = response.body.payment.id as string;
+    expect(
+      await prisma.transaction.count({
+        where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
+      }),
+    ).toBe(0);
+    const walletBeforeProcess = await prisma.coinWallet.findUniqueOrThrow({
+      where: { customerId_businessId: { customerId, businessId } },
+    });
+    expect(walletBeforeProcess.balance).toBe(walletBefore.balance);
+
+    const processed = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/process`)
+      .set(as(ownerToken))
+      .send({})
+      .expect(201);
+    expect(processed.body.coinsAwarded).toBe(5);
     expect(
       await prisma.transaction.count({
         where: { businessId, referenceId: `payment:${paymentId}`, type: 'EARN' },
@@ -642,7 +677,6 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         parserTemplate: 'telebirr-merchant-received-v1',
         parserConfidence: 0.99,
         currency: 'ETB',
-        autoProcess: true,
       })
       .expect(201);
 
@@ -690,7 +724,6 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('providerId', 'telebirr')
       .field('amountEtb', '500.00')
       .field('inputSource', 'PHOTO')
-      .field('autoProcess', 'true')
       .field('idempotencyKey', 'verify-photo-payer-mismatch-0001')
       .attach('file', png(6), { filename: 'payer-mismatch.png', contentType: 'image/png' })
       .expect(201);
@@ -707,6 +740,11 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
         where: { businessId, referenceId: `payment:${response.body.payment.id}` },
       }),
     ).toBe(0);
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${response.body.payment.id}/process`)
+      .set(as(ownerToken))
+      .send({})
+      .expect(422);
   }, 30_000);
 
   it('keeps a photo older than 24 hours in owner manual review and never auto-rewards', async () => {
@@ -729,7 +767,6 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('providerId', 'telebirr')
       .field('amountEtb', '500.00')
       .field('inputSource', 'PHOTO')
-      .field('autoProcess', 'true')
       .field('idempotencyKey', 'verify-photo-old-0001')
       .attach('file', png(7), { filename: 'old.png', contentType: 'image/png' })
       .expect(201);
@@ -760,7 +797,6 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
       .field('providerId', 'telebirr')
       .field('amountEtb', '500.00')
       .field('inputSource', 'PHOTO')
-      .field('autoProcess', 'true')
       .field('idempotencyKey', 'verify-photo-no-link-0001')
       .attach('file', png(8), { filename: 'no-link.png', contentType: 'image/png' })
       .expect(201);
@@ -771,5 +807,306 @@ describeWithDb('Verify payment from photo / SMS receipt (e2e)', () => {
     expect(response.body.payment.status).toBe('PENDING');
     expect(response.body.payment.rewardStatus).toBe('NOT_PROCESSED');
     expect(response.body.payment.coinsAwarded).toBe(0);
+  }, 30_000);
+
+  it('links a COOPay trusted SMS and an EBirr receipt scan of the same rail, never duplicating the payment', async () => {
+    const ref = '3074678811';
+    const time = recentTime(5);
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send({
+        providerId: 'coopay',
+        senderId: 'COOPayEBIRR',
+        transactionRef: ref,
+        amountEtb: '100.00',
+        transactionAt: time.iso,
+        customerPhone: CUSTOMER_PHONE,
+        customerName: CUSTOMER_NAME,
+        receiverName: RECEIVER_NAME,
+        receiverAccount: RECEIVER_ACCOUNT,
+        direction: 'CREDIT',
+        statusHint: 'SUCCESS',
+        classification: 'INCOMING_PAYMENT',
+        parserTemplate: 'ebirr-credited-account-v1',
+        parserConfidence: 0.95,
+        currency: 'ETB',
+      })
+      .expect(201);
+    const trustedId = created.body.payment.id as string;
+    expect(created.body.payment.source).toBe('SMS');
+    expect(created.body.payment.verificationStatus).toBe('VERIFIED');
+
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        '[–EBIRR–COOPay–] Ref:3074678811 Confirmed. ETB100 Received from Firomsa ' +
+        `Abdi Kasim (0911000301), Date: ${time.display}, your new A/C balance is ` +
+        'ETB4,960.73 https://receipt.ebirr.com/coopay/4HldjicrHuLFflodT4crAg',
+    };
+    ocr.error = null;
+    // Deliberately pass the wrong app hint (ebirr): server OCR must pick COOPay
+    // and reconcile within the EBirr/COOPay family without creating a new row.
+    const linked = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'ebirr')
+      .field('amountEtb', '100.00')
+      .field('idempotencyKey', 'verify-coopay-link-0001')
+      .attach('file', png(9), { filename: 'coopay.png', contentType: 'image/png' })
+      .expect(201);
+    expect(linked.body.payment.id).toBe(trustedId);
+    expect(linked.body.payment.providerId).toBe('coopay');
+    expect(linked.body.receiptVerification.outcome).toBe('VERIFIED');
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId, transactionRef: ref },
+      }),
+    ).toBe(1);
+
+    // Same receipt scanned twice: idempotent attachment, no duplicate payment.
+    const linkedAgain = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'ebirr')
+      .field('amountEtb', '100.00')
+      .field('idempotencyKey', 'verify-coopay-link-0002')
+      .attach('file', png(9), { filename: 'coopay.png', contentType: 'image/png' })
+      .expect(201);
+    expect(linkedAgain.body.payment.id).toBe(trustedId);
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId, transactionRef: ref },
+      }),
+    ).toBe(1);
+    const trustedRow = await prisma.paymentTransaction.findUniqueOrThrow({
+      where: { id: trustedId },
+    });
+    const meta = trustedRow.metadata as {
+      receiptAttachments?: unknown[];
+    };
+    expect(meta.receiptAttachments).toHaveLength(1);
+
+    // Same reference but different amount: MISMATCH, no merge, no new row.
+    const wrongAmount = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          providerId: 'coopay',
+          transactionRef: ref,
+          amountEtb: '999.00',
+          transactionAt: time.iso,
+          customerPhone: CUSTOMER_PHONE,
+          receiptUrl: 'https://receipt.ebirr.com/coopay/4HldjicrHuLFflodT4crAg',
+        }),
+      )
+      .expect(201);
+    expect(wrongAmount.body.receiptVerification.outcome).toBe('MISMATCH');
+    expect(wrongAmount.body.receiptVerification.reasonCode).toBe('RECEIPT_AMOUNT_MISMATCH');
+    expect(wrongAmount.body.payment.id).toBe(trustedId);
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId, transactionRef: ref },
+      }),
+    ).toBe(1);
+
+    // Payer-side (outgoing) COOPay screenshot is rejected immediately: no record.
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        '[–EBIRR–COOPay–] Ref: 3074678811 Sent ETB100 to adem omer yusuf(251928078282), ' +
+        `date: ${time.display}`,
+    };
+    ocr.error = null;
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'coopay')
+      .field('amountEtb', '100.00')
+      .field('idempotencyKey', 'verify-coopay-outgoing-0001')
+      .attach('file', png(10), { filename: 'outgoing.png', contentType: 'image/png' })
+      .expect(422);
+    expect(
+      await prisma.paymentTransaction.count({
+        where: { businessId, transactionRef: ref },
+      }),
+    ).toBe(1);
+  }, 30_000);
+
+  it('rejects exact payer-side Telebirr/Ebirr app confirmations without creating a payment', async () => {
+    const before = await prisma.paymentTransaction.count({ where: { businessId } });
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        'Telebirr Successful -101.00 (ETB) Transaction Time: 2027/01/01 10:47:39 ' +
+        'Transaction Type: Transfer Money Transaction To: Adam ' +
+        'Transaction Number: EA15GGT9FP Service Fee: -1.00 ETB ethio telecom',
+    };
+    ocr.error = null;
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'telebirr')
+      .field('amountEtb', '101.00')
+      .field('idempotencyKey', 'verify-outgoing-app-receipt-0001')
+      .attach('file', png(11), { filename: 'telebirr-app.png', contentType: 'image/png' })
+      .expect(422);
+
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        'EBIRR-KAAFI-> Id: 803064047508, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 ' +
+        'to adam omar yusuf(928078282) at 01/01/27 10:43:48, Your Balance is ETB8,370.24. ' +
+        'https://receipt.ebirr.com/kaafimf/wHU3vzBEOAJ1DVCfpTk6Wg',
+    };
+    ocr.error = null;
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'ebirr')
+      .field('amountEtb', '100.00')
+      .field('idempotencyKey', 'verify-outgoing-ebirr-0001')
+      .attach('file', png(12), { filename: 'ebirr-outgoing.png', contentType: 'image/png' })
+      .expect(422);
+
+    // Low-confidence outgoing OCR is still rejected explicitly, never saved as
+    // a pending "low OCR confidence" manual-review payment.
+    ocr.result = {
+      confidence: 0.22,
+      text:
+        '[–EBIRR–COOPay–] Ref: 3074678811 Sent ETB100 to adem omer yusuf(251928078282), ' +
+        'date: 01/01/27 10:44:33',
+    };
+    ocr.error = null;
+    await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+      .set(as(ownerToken))
+      .field('captureType', 'OCR')
+      .field('providerId', 'coopay')
+      .field('amountEtb', '100.00')
+      .field('idempotencyKey', 'verify-low-confidence-outgoing-0001')
+      .attach('file', png(15), { filename: 'low-outgoing.png', contentType: 'image/png' })
+      .expect(422);
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before);
+
+    // Different reference with the same amount never merges with another payment.
+    const beforeDifferent = await prisma.paymentTransaction.count({ where: { businessId } });
+    const differentRef = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/receipt-verify`)
+      .set(as(ownerToken))
+      .send(
+        jsonPayload({
+          providerId: 'coopay',
+          transactionRef: '999888777',
+          amountEtb: '100.00',
+          receiptUrl: 'https://receipt.ebirr.com/coopay/anotherToken',
+        }),
+      )
+      .expect(201);
+    expect(differentRef.body.payment.transactionRef).toBe('999888777');
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(
+      beforeDifferent + 1,
+    );
+    expect(await prisma.paymentTransaction.count({ where: { businessId } })).toBe(before + 1);
+  }, 30_000);
+
+  it('rejects outgoing customer evidence with an explicit direction mismatch, not low-confidence review', async () => {
+    const time = recentTime(3);
+    const ref = 'TSTEVIDENCE01';
+    const created = await api()
+      .post(`/api/v1/businesses/${businessId}/payments`)
+      .set(as(ownerToken))
+      .send({
+        providerId: 'telebirr',
+        senderId: '127',
+        transactionRef: ref,
+        amountEtb: '100.00',
+        transactionAt: time.iso,
+        customerPhone: CUSTOMER_PHONE,
+        customerName: CUSTOMER_NAME,
+        receiverName: RECEIVER_NAME,
+        receiverAccount: RECEIVER_ACCOUNT,
+        direction: 'CREDIT',
+        statusHint: 'SUCCESS',
+        classification: 'INCOMING_PAYMENT',
+        parserTemplate: 'telebirr-merchant-received-v1',
+        parserConfidence: 0.99,
+        currency: 'ETB',
+      })
+      .expect(201);
+    const paymentId = created.body.payment.id as string;
+
+    ocr.result = {
+      confidence: 0.95,
+      text:
+        'EBIRR-KAAFI-> Id: 803064047508, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 ' +
+        'to adam omar yusuf(928078282) at 01/01/27 10:43:48, Your Balance is ETB8,370.24. ' +
+        'https://receipt.ebirr.com/kaafimf/wHU3vzBEOAJ1DVCfpTk6Wg',
+    };
+    ocr.error = null;
+    const uploaded = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/evidence`)
+      .set(as(ownerToken))
+      .attach('file', png(13), { filename: 'wrong-side.png', contentType: 'image/png' })
+      .expect(201);
+    const evidenceId = uploaded.body.evidence.id as string;
+    const processed = await api()
+      .post(`/api/v1/businesses/${businessId}/payments/${paymentId}/evidence/process`)
+      .set(as(ownerToken))
+      .send({ evidenceId })
+      .expect(200);
+    expect(processed.body.evidenceMatchStatus).toBe('MISMATCHED');
+    expect(processed.body.mismatchReasons).toContain('DIRECTION_NOT_RECEIVED');
+    const audit = await prisma.auditLog.findFirst({
+      where: {
+        action: 'payment.evidence_outgoing_rejected',
+        entityId: paymentId,
+      },
+    });
+    expect(audit).toBeTruthy();
+  }, 30_000);
+
+  it('requires receiving-account configuration and never auto-verifies a missing account', async () => {
+    await prisma.paymentReceivingAccount.updateMany({
+      where: { businessId, providerId: 'telebirr' },
+      data: { active: false },
+    });
+    try {
+      const ref = 'TSTNORECEIVER1';
+      const time = recentTime(5);
+      const link = receiptUrl(ref, { time: time.iso });
+      ocr.result = {
+        confidence: 0.95,
+        text:
+          `Telebirr: You have received ETB 500.00 from ${CUSTOMER_NAME} (0911000301) ` +
+          `on ${time.display}. Credited to ${RECEIVER_NAME}. ` +
+          `Receiver Account: ${RECEIVER_ACCOUNT}. Ref: ${ref}. Receipt: ${link}`,
+      };
+      ocr.error = null;
+      const response = await api()
+        .post(`/api/v1/businesses/${businessId}/payments/receipt-verify/photo`)
+        .set(as(ownerToken))
+        .field('captureType', 'OCR')
+        .field('providerId', 'telebirr')
+        .field('amountEtb', '500.00')
+        .field('idempotencyKey', 'verify-no-receiver-0001')
+        .attach('file', png(14), { filename: 'no-receiver.png', contentType: 'image/png' })
+        .expect(201);
+      expect(response.body.receiptVerification.outcome).toBe('MANUAL_REVIEW');
+      expect(response.body.receiptVerification.reasonCode).toBe('RECEIVER_ACCOUNT_NOT_CONFIGURED');
+      expect(response.body.payment.verificationStatus).toBe('UNVERIFIED');
+      expect(response.body.payment.coinsAwarded).toBe(0);
+    } finally {
+      await prisma.paymentReceivingAccount.updateMany({
+        where: { businessId, providerId: 'telebirr' },
+        data: { active: true },
+      });
+    }
   }, 30_000);
 });

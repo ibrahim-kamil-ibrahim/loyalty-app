@@ -13,7 +13,9 @@ import 'widgets/owner_widgets.dart';
 
 /// Dedicated owner receiving-account configuration, including Telebirr.
 class OwnerReceivingAccountsScreen extends ConsumerStatefulWidget {
-  const OwnerReceivingAccountsScreen({super.key});
+  const OwnerReceivingAccountsScreen({super.key, this.initialProviderId});
+
+  final String? initialProviderId;
 
   @override
   ConsumerState<OwnerReceivingAccountsScreen> createState() =>
@@ -21,14 +23,27 @@ class OwnerReceivingAccountsScreen extends ConsumerStatefulWidget {
 }
 
 class _OwnerReceivingAccountsScreenState extends ConsumerState<OwnerReceivingAccountsScreen> {
-  String? _providerFilter = 'telebirr';
+  late String? _providerFilter;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialProviderId?.trim().toLowerCase();
+    _providerFilter = (initial == 'telebirr' ||
+            initial == 'ebirr' ||
+            initial == 'coopay')
+        ? initial
+        : 'telebirr';
+  }
 
   Future<void> _add() async {
     final l10n = AppLocalizations.of(context);
     final businessId = ref.read(activeOwnerBusinessIdProvider);
     if (businessId == null) return;
     final registry = ref.read(paymentProviderRegistryProvider);
-    final providers = registry.providers.where((p) => p.id == 'ebirr' || p.id == 'telebirr').toList();
+    final providers = registry.providers
+        .where((p) => p.id == 'ebirr' || p.id == 'telebirr' || p.id == 'coopay')
+        .toList();
     if (providers.isEmpty) return;
     final nameCtrl = TextEditingController();
     final accountCtrl = TextEditingController();
@@ -194,6 +209,7 @@ class _OwnerReceivingAccountsScreenState extends ConsumerState<OwnerReceivingAcc
                 for (final entry in <(String?, String)>[
                   ('telebirr', 'Telebirr'),
                   ('ebirr', 'EBirr'),
+                  ('coopay', 'COOPay'),
                   (null, l10n.ownerAll),
                 ])
                   Padding(

@@ -80,15 +80,6 @@ export class VerifyPaymentReceiptInput {
     | 'OTP_ONLY'
     | 'UNKNOWN';
 
-  @ApiPropertyOptional({
-    default: false,
-    description:
-      'Owner auto-process setting. Off by default; automatic reward also requires the payer to match the customer.',
-  })
-  @IsOptional()
-  @Transform(({ value }) => value === true || value === 'true')
-  autoProcess?: boolean;
-
   @ApiPropertyOptional({ example: 'Abebe Kebede' })
   @IsOptional()
   @IsString()

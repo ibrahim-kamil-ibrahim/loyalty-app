@@ -28,6 +28,7 @@ import {
   findPaymentProvider,
   isTrustedSender,
   PAYMENT_PROVIDERS,
+  providerFamilyIds,
   type PaymentProviderDef,
 } from './payment-providers.js';
 import {
@@ -175,6 +176,7 @@ const REWARD_PRECONDITION_CODES = new Set([
   'PAYMENT_REVERSED',
   'PAYMENT_AWARDED_BY_STAFF',
   'PAYMENT_NOT_VERIFIED',
+  'PAYMENT_NOT_CREDIT',
   'CUSTOMER_NOT_MATCHED',
   'SEPARATE_PAYMENT_CONFIRMATION_REQUIRED',
   'REWARD_NOT_ELIGIBLE',
@@ -1046,7 +1048,7 @@ export class PaymentsService {
           const existing = await this.prisma.paymentTransaction.findFirst({
             where: {
               businessId,
-              providerId: provider.id,
+              providerId: { in: providerFamilyIds(provider.id) },
               ...(ref
                 ? { transactionRef: ref, status: { not: 'DUPLICATE' as const } }
                 : { idempotencyKey }),
@@ -1933,7 +1935,11 @@ export class PaymentsService {
 
     if (ref) {
       const sameRef = await this.prisma.paymentTransaction.findFirst({
-        where: { businessId, providerId: provider.id, transactionRef: ref },
+        where: {
+          businessId,
+          providerId: { in: providerFamilyIds(provider.id) },
+          transactionRef: ref,
+        },
         include: { customer: { select: { id: true, fullName: true, phone: true } } },
       });
       if (sameRef) {
@@ -2411,6 +2417,7 @@ export class PaymentsService {
   ): Promise<PaymentResponse> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     const payment = await this.findPayment(businessId, paymentId);
+    this.assertNotOutgoingEvidence(payment);
     if (payment.status === 'REWARDED') {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_ALREADY_REWARDED', 'This payment was already rewarded.');
     }
@@ -2543,6 +2550,7 @@ export class PaymentsService {
   ): Promise<PaymentResponse> {
     await this.tenancy.assertBusinessAccess(actor, businessId);
     const payment = await this.findPayment(businessId, paymentId);
+    this.assertNotOutgoingEvidence(payment);
     if (payment.status === 'REWARDED') {
       throw apiError(HttpStatus.CONFLICT, 'PAYMENT_ALREADY_REWARDED', 'This payment was already rewarded.');
     }
@@ -3219,6 +3227,7 @@ export class PaymentsService {
         if (!payment) {
           throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'Payment not found.');
         }
+        this.assertNotOutgoingEvidence(payment);
         if (payment.status === 'DUPLICATE') {
           throw apiError(HttpStatus.CONFLICT, 'PAYMENT_DUPLICATE', 'This payment is a duplicate.');
         }
@@ -4043,6 +4052,47 @@ export class PaymentsService {
     return 'NEEDS_OWNER_REVIEW';
   }
 
+  /** Outgoing/debit evidence must never be verified, matched, or rewarded. */
+  private isOutgoingEvidence(payment: { metadata: unknown; failureReason?: string | null }): boolean {
+    const meta = this.metadataObject(payment.metadata);
+    const scan = this.objectValue(meta.scan);
+    const receiptVerification = this.objectValue(meta.receiptVerification);
+    const classification =
+      typeof meta.classification === 'string' ? meta.classification : null;
+    const scanDirection =
+      typeof scan.direction === 'string'
+        ? scan.direction
+        : typeof scan.classification === 'string'
+          ? scan.classification
+          : null;
+    const reason =
+      typeof receiptVerification.reasonCode === 'string'
+        ? receiptVerification.reasonCode
+        : payment.failureReason;
+    if (
+      classification === 'OUTGOING_PAYMENT' ||
+      scanDirection === 'OUTGOING_PAYMENT' ||
+      scanDirection === 'DEBIT' ||
+      reason === 'OUTGOING_PAYMENT' ||
+      reason === 'SMS_NOT_INCOMING_PAYMENT' ||
+      reason === 'PAYMENT_NOT_CREDIT' ||
+      reason === 'DIRECTION_NOT_RECEIVED'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private assertNotOutgoingEvidence(payment: { metadata: unknown; failureReason?: string | null }): void {
+    if (this.isOutgoingEvidence(payment)) {
+      throw apiError(
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        'PAYMENT_NOT_CREDIT',
+        'This is a debit/outgoing payment, not a customer payment. Please upload the incoming payment confirmation.',
+      );
+    }
+  }
+
   private async assertPaymentAccess(
     actor: AuthUser,
     businessId: string,
@@ -4419,7 +4469,7 @@ export class PaymentsService {
     const scans = await db.paymentTransaction.findMany({
       where: {
         businessId,
-        providerId,
+        providerId: { in: providerFamilyIds(providerId) },
         amountEtb: new Prisma.Decimal(amountEtb),
         source: { in: ['SCAN', 'MANUAL'] },
         smsMatchedAt: null,
@@ -4469,7 +4519,7 @@ export class PaymentsService {
     const rows = await tx.paymentTransaction.findMany({
       where: {
         businessId: ctx.businessId,
-        providerId: ctx.providerId,
+        providerId: { in: providerFamilyIds(ctx.providerId) },
         amountEtb: new Prisma.Decimal(ctx.amountEtb),
         source: 'SMS',
         transactionRef: null,
@@ -4664,7 +4714,7 @@ export class PaymentsService {
       ? await tx.paymentTransaction.findFirst({
           where: {
             businessId: ctx.businessId,
-            providerId: ctx.providerId,
+            providerId: { in: providerFamilyIds(ctx.providerId) },
             transactionRef: ctx.ref,
             status: { not: 'DUPLICATE' },
           },
@@ -5872,6 +5922,11 @@ export class PaymentsService {
       rewardReason: row.rewardReason,
       evidenceStatus: row.evidenceStatus,
       customerId: row.customerId,
+      payerName: row.customerName,
+      payerPhone: row.customerPhone,
+      matchedCustomerId: row.customerId,
+      matchedCustomerName: row.customer?.fullName ?? null,
+      matchedCustomerPhone: row.customer?.phone ?? null,
       customerCode: extras?.customerCode ?? null,
       walletBalance: extras?.walletBalance ?? null,
       transactionId: row.transactionId,

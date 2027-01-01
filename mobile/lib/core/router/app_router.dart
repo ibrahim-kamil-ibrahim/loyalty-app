@@ -309,7 +309,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/owner/receiving-accounts',
-        builder: (context, state) => const OwnerReceivingAccountsScreen(),
+        builder: (context, state) => OwnerReceivingAccountsScreen(
+          initialProviderId: state.uri.queryParameters['provider'],
+        ),
       ),
       GoRoute(
         path: '/owner/payment-settings',

@@ -95,13 +95,6 @@ export class PaymentEvidenceService {
     if (!payment) {
       throw apiError(HttpStatus.NOT_FOUND, 'PAYMENT_NOT_FOUND', 'Payment not found.');
     }
-    if (payment.providerId !== 'ebirr' && payment.providerId !== 'telebirr') {
-      throw apiError(
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        'EVIDENCE_UNSUPPORTED_PROVIDER',
-        'Customer screenshot evidence is supported for EBirr and Telebirr payments only.',
-      );
-    }
     return payment;
   }
 
@@ -397,6 +390,25 @@ export class PaymentEvidenceService {
             },
           }),
         });
+        if (extracted.direction === 'OUTGOING') {
+          await tx.auditLog.create({
+            data: auditData({
+              actorId: actor.sub,
+              action: 'payment.evidence_outgoing_rejected',
+              entity: 'payment',
+              entityId: paymentId,
+              metadata: {
+                businessId,
+                paymentId,
+                evidenceId: evidence.id,
+                direction: 'OUTGOING',
+                mismatchReasons: match.mismatchReasons,
+                paymentStatusPreserved: payment.status,
+                rewardStatusPreserved: payment.rewardStatus,
+              },
+            }),
+          });
+        }
         if (match.status === 'MISMATCHED') {
           await tx.auditLog.create({
             data: auditData({

@@ -456,24 +456,87 @@ From: Abebe Kebede
       expect(json.containsKey('autoProcess'), isFalse);
     });
 
-    test('serializes owner autoProcess opt-in only when enabled', () {
-      final optIn = PaymentScanRequest(
+    test('never serializes autoProcess from scan/receipt verification and keeps classification', () {
+      final request = PaymentScanRequest(
         captureType: 'OCR',
         providerId: 'telebirr',
         amountEtb: '500.00',
-        idempotencyKey: 'verify-auto-12345678',
-        autoProcess: true,
+        idempotencyKey: 'verify-no-auto-12345678',
+        classification: 'INCOMING_PAYMENT',
       );
-      expect(optIn.toJson()['autoProcess'], isTrue);
+      final json = request.toJson();
+      expect(json.containsKey('autoProcess'), isFalse);
+      expect(json['classification'], 'INCOMING_PAYMENT');
+    });
 
-      final optOut = PaymentScanRequest(
-        captureType: 'OCR',
-        providerId: 'telebirr',
-        amountEtb: '500.00',
-        idempotencyKey: 'verify-auto-off-12345678',
+    test('classifies exact payer-side screenshots as outgoing and incoming SMS as incoming', () {
+      expect(
+        classifyPaymentTextDirection(
+          'EBIRR-KAAFI-> Id: 803064047508, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 '
+          'to adam omar yusuf(928078282) at 01/01/27 10:43:48',
+        ),
+        'OUTGOING_PAYMENT',
       );
-      expect(optOut.autoProcess, isFalse);
-      expect(optOut.toJson().containsKey('autoProcess'), isFalse);
+      expect(
+        classifyPaymentTextDirection(
+          '[–EBIRR–COOPay–] Ref: 3074678811 Sent ETB100 to adem omer yusuf(251928078282), '
+          'date: 01/01/27 10:44:33',
+        ),
+        'OUTGOING_PAYMENT',
+      );
+      expect(
+        classifyPaymentTextDirection(
+          'Successful -101.00 (ETB) Transaction Time: 2027/01/01 10:47:39 '
+          'Transaction Type: Transfer Money Transaction To: Adam Transaction Number: EA15GGT9FP',
+        ),
+        'OUTGOING_PAYMENT',
+      );
+      expect(
+        classifyPaymentTextDirection(
+          '[–EBIRR–COOPay–] Ref:3074678811 Confirmed. ETB100 Received from Firomsa Abdi Kasim '
+          '(903213990), Date: 01/01/27 10:44:33',
+        ),
+        'INCOMING_PAYMENT',
+      );
+      expect(
+        classifyPaymentTextDirection(
+          'Dear Adam You have received ETB 100.00 from Firomsa abdi(2519****3990) on '
+          '01/01/2027 10:47:39. Your transaction number is EA15GGT9FP.',
+        ),
+        'INCOMING_PAYMENT',
+      );
+    });
+
+    test('OCR detects COOPay before EBirr and extracts exact real-device fixtures', () {
+      final incoming = PaymentReceiptOcrParser.parse(
+        '[–EBIRR–COOPay–] Ref:3074678811 Confirmed. ETB100 Received from Firomsa Abdi Kasim '
+        '(903213990), Date: 01/01/27 10:44:33, your new A/C balance is ETB4,960.73 '
+        'https://receipt.ebirr.com/coopay/4HldjicrHuLFflodT4crAg',
+      );
+      expect(incoming.providerId, 'coopay');
+      expect(incoming.classification, 'INCOMING_PAYMENT');
+      expect(incoming.transactionRef, '3074678811');
+      expect(incoming.payerName, 'Firomsa Abdi Kasim');
+      expect(incoming.receiverName, isNull);
+      expect(incoming.receiptUrl, 'https://receipt.ebirr.com/coopay/4HldjicrHuLFflodT4crAg');
+
+      final ebirrOutgoing = PaymentReceiptOcrParser.parse(
+        'EBIRR-KAAFI-> Id: 803064047508, You sent ETB100, Charges:ETB1 with VAT:ETB0.20 '
+        'to adam omar yusuf(928078282) at 01/01/27 10:43:48, Your Balance is ETB8,370.24. '
+        'https://receipt.ebirr.com/kaafimf/wHU3vzBEOAJ1DVCfpTk6Wg',
+      );
+      expect(ebirrOutgoing.providerId, 'ebirr');
+      expect(ebirrOutgoing.classification, 'OUTGOING_PAYMENT');
+      expect(ebirrOutgoing.transactionRef, '803064047508');
+      expect(ebirrOutgoing.isOutgoingOrDebit, isTrue);
+
+      final coopayOutgoing = PaymentReceiptOcrParser.parse(
+        '[–EBIRR–COOPay–] Ref: 3074678811 Sent ETB100 to adem omer yusuf(251928078282), '
+        'date: 01/01/27 10:44:33',
+      );
+      expect(coopayOutgoing.providerId, 'coopay');
+      expect(coopayOutgoing.classification, 'OUTGOING_PAYMENT');
+      expect(coopayOutgoing.transactionRef, '3074678811');
     });
 
     test('parses a receipt verification outcome with reasons and receipt metadata', () {

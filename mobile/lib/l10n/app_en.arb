@@ -1259,7 +1259,7 @@
   "scanConflictTelebirrAmbiguousAccount": "Multiple Telebirr receiving accounts are active. Configure one account or match the receiver explicitly.",
   "scanConflictTelebirrAccountMissing": "No Telebirr receiving account is configured.",
   "scanQrLinkFound": "Receipt link found. WAFA will verify it on the server.",
-  "scanDebitBlocked": "This is a debit or outgoing payment. Only incoming payments can earn coins.",
+  "scanDebitBlocked": "This is a debit/outgoing payment, not a customer payment. Please upload the incoming payment confirmation.",
   "receiptOutcomeVerified": "Verified",
   "receiptOutcomeMismatch": "Mismatch",
   "receiptOutcomeDuplicate": "Duplicate",
@@ -1295,8 +1295,12 @@
   "scanRefAmbiguousBody": "We read \"{ref}\". OCR can confuse letter O and digit 0. Suggested reference: \"{suggestion}\". Confirm before submitting.",
   "@scanRefAmbiguousBody": {
     "placeholders": {
-      "ref": {"type": "String"},
-      "suggestion": {"type": "String"}
+      "ref": {
+        "type": "String"
+      },
+      "suggestion": {
+        "type": "String"
+      }
     }
   },
   "scanRefConfirmTitle": "Confirm transaction reference",
@@ -1305,7 +1309,39 @@
   "scanDateOnly": "{date} (time not provided)",
   "@scanDateOnly": {
     "placeholders": {
-      "date": {"type": "String"}
+      "date": {
+        "type": "String"
+      }
     }
-  }
+  },
+  "scanIncomingOnly": "Only incoming successful payments can be used. Please upload the incoming payment confirmation.",
+  "scanUploadedAt": "Uploaded at",
+  "ownerPayerDetected": "Payer detected",
+  "ownerMatchedCustomer": "Matched customer",
+  "ownerNotMatched": "Not matched",
+  "ownerConfiguredAccount": "Configured business account",
+  "ownerConfiguredAccountNone": "Not configured",
+  "ownerDetectedReceiver": "Detected receiver",
+  "ownerActionConfigureReceiving": "Configure Receiving Account",
+  "ownerActionRescan": "Re-scan incoming SMS",
+  "ownerActionUploadEvidence": "Upload correct evidence",
+  "ownerReceiptVerification": "Receipt verification",
+  "ownerNextAction": "Next action",
+  "ownerPrimaryPendingReview": "Pending review",
+  "ownerPrimaryDuplicate": "Duplicate",
+  "ownerPrimaryMismatch": "Mismatch",
+  "ownerDuplicateExplanation": "This reference has already been used at your business. No new reward will be created.",
+  "ownerPrimaryOutgoing": "Rejected outgoing payment",
+  "ownerPrimaryVerifiedReady": "Verified — ready to process reward",
+  "ownerPrimaryVerifiedNeedsCustomer": "Verified — match customer to process reward",
+  "ownerPrimaryRewarded": "Rewarded",
+  "ownerPrimaryIgnored": "Ignored",
+  "ownerPrimaryReversed": "Reversed",
+  "verificationUnverified": "Unverified",
+  "verificationVerified": "Verified",
+  "verificationRejected": "Rejected",
+  "matchUnmatched": "Not matched",
+  "matchMatched": "Matched",
+  "matchManual": "Manually matched",
+  "matchLearned": "Matched by name"
 }

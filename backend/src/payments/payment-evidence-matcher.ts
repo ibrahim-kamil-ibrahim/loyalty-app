@@ -1,7 +1,6 @@
 import { formatAddisDate } from '../coin-engine/addis-time.js';
 import { decimalToScaled } from '../coin-engine/coin-math.js';
-import { parseEbirrSms } from './ebirr-sms-parser.js';
-import { parseTelebirrSms } from './telebirr-sms-parser.js';
+import { extractReceiptFieldsFromOcr } from './receipt-verification-ocr.js';
 import {
   evaluateReceiverMatch,
   normalizeCustomerPhone,
@@ -75,10 +74,7 @@ export function extractEvidenceFromOcr(
   text: string,
   providerId: string = 'ebirr',
 ): EvidenceExtractedData {
-  const parsed =
-    providerId === 'telebirr'
-      ? parseTelebirrSms('TELEBIRR', text, new Date().toISOString())
-      : parseEbirrSms('EBIRR', text, new Date().toISOString());
+  const parsed = extractReceiptFieldsFromOcr(text, providerId);
   let transactionStatus: EvidenceExtractedData['transactionStatus'] = 'UNKNOWN';
   let direction: EvidenceExtractedData['direction'] = 'UNKNOWN';
   if (parsed.classification === 'INCOMING_PAYMENT') {
@@ -95,8 +91,8 @@ export function extractEvidenceFromOcr(
   return {
     transactionRef: parsed.transactionRef ? normalizeTransactionRef(parsed.transactionRef) : null,
     amountEtb: parsed.amountEtb,
-    senderName: parsed.customerName?.trim() || null,
-    senderPhone: parsed.customerPhone ? normalizeCustomerPhone(parsed.customerPhone) : null,
+    senderName: parsed.payerName?.trim() || null,
+    senderPhone: parsed.payerPhone ? normalizeCustomerPhone(parsed.payerPhone) : null,
     receiverName: parsed.receiverName?.trim() || null,
     receiverAccount: parsed.receiverAccount?.trim() || null,
     receiverPhone: extractReceiverPhone(text),
@@ -109,7 +105,7 @@ export function extractEvidenceFromOcr(
     parserTemplate: parsed.parserTemplate,
     parserConfidence: parsed.parserConfidence,
     parserReason: parsed.reason,
-    currency: parsed.currency,
+    currency: parsed.amountEtb ? 'ETB' : null,
   };
 }
 

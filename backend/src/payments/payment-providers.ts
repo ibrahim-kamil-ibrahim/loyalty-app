@@ -41,6 +41,26 @@ export function findPaymentProvider(id: string): PaymentProviderDef | undefined 
   return BY_ID.get(id.trim().toLowerCase());
 }
 
+/**
+ * Rail families that share transaction references/receipts but retain their
+ * actual provider id as the source of truth. EBirr and COOPay are the same
+ * underlying EBirr rail family with distinct provider ids/aliases.
+ */
+export function providerFamily(providerId: string): string {
+  const normalized = providerId.trim().toLowerCase();
+  return normalized === 'coopay' ? 'ebirr' : normalized;
+}
+
+/** All provider ids belonging to the same reference/reconciliation family. */
+export function providerFamilyIds(providerId: string): string[] {
+  const family = providerFamily(providerId);
+  return family === 'ebirr' ? ['ebirr', 'coopay'] : [family];
+}
+
+export function isSameProviderFamily(a: string, b: string): boolean {
+  return providerFamily(a) === providerFamily(b);
+}
+
 /** A sender id is trusted for a provider when it contains one of its aliases. */
 export function isTrustedSender(provider: PaymentProviderDef, senderId: string): boolean {
   const normalized = senderId.trim().toLowerCase();

@@ -21,6 +21,10 @@ class _FakeOwnerApi extends OwnerApi {
   Future<PaymentItem> payment(String businessId, String paymentId) async => item;
 
   @override
+  Future<List<PaymentReceivingAccount>> receivingAccounts(String businessId) async =>
+      const [];
+
+  @override
   Future<PaymentEvidenceSummary> paymentEvidence(String businessId, String paymentId) async =>
       evidence ??
       PaymentEvidenceSummary(
@@ -102,7 +106,7 @@ void main() {
       _payment(rewardStatus: 'NO_REWARD', rewardReason: 'AMOUNT_TOO_SMALL'),
     );
 
-    expect(find.text('Payment: Verified'), findsOneWidget);
+    expect(find.text('Verified'), findsOneWidget);
     expect(find.text('Reward: No reward'), findsOneWidget);
     expect(find.text('NO_REWARD'), findsOneWidget);
     expect(find.text('0 coins'), findsOneWidget);
@@ -123,7 +127,7 @@ void main() {
       ),
     );
 
-    expect(find.text('Payment: Verified'), findsOneWidget);
+    expect(find.text('Verified'), findsOneWidget);
     expect(find.text('Reward: Reward failed'), findsOneWidget);
     expect(find.text('REWARD_FAILED'), findsOneWidget);
     expect(
@@ -198,6 +202,98 @@ void main() {
     expect(find.text('Upload Customer SMS Screenshot'), findsOneWidget);
     expect(find.text('Take Photo'), findsOneWidget);
     expect(find.text('Review Evidence'), findsOneWidget);
+  });
+
+  testWidgets('shows one primary status, localized labels, payer vs matched customer, and receiving-account action',
+      (tester) async {
+    final item = PaymentItem.fromJson({
+      'id': 'p1',
+      'businessId': 'biz-1',
+      'providerId': 'telebirr',
+      'providerName': 'Telebirr',
+      'senderId': 'SCAN',
+      'source': 'SCAN',
+      'amountEtb': '100.00',
+      'transactionAt': '2027-01-01T07:47:39.000Z',
+      'receivedAt': '2027-01-01T07:50:00.000Z',
+      'status': 'PENDING',
+      'verificationStatus': 'UNVERIFIED',
+      'matchStatus': 'UNMATCHED',
+      'rewardStatus': 'NOT_PROCESSED',
+      'customerName': 'Firomsa Abdi',
+      'customerPhone': '+251903213990',
+      'payerName': 'Firomsa Abdi',
+      'payerPhone': '+251903213990',
+      'matchedCustomerId': null,
+      'receiverName': 'Adam',
+      'receiverMatchStatus': 'MISMATCH',
+      'failureReason': 'RECEIVER_ACCOUNT_MISMATCH',
+      'classification': 'INCOMING_PAYMENT',
+      'receiptVerification': {
+        'outcome': 'MANUAL_REVIEW',
+        'reasonCode': 'RECEIVER_ACCOUNT_MISMATCH',
+        'reasons': ['RECEIVER_ACCOUNT_MISMATCH'],
+        'receipt': {'status': 'PARSED', 'host': 'transactioninfo.ethiotelecom.et'},
+        'verifiedAt': '2027-01-01T07:50:01.000Z',
+      },
+      'createdAt': '2027-01-01T07:50:00.000Z',
+      'updatedAt': '2027-01-01T07:50:01.000Z',
+    });
+    await _pump(tester, item);
+
+    expect(find.text('Pending review'), findsOneWidget);
+    expect(find.text('Reward: Not processed'), findsOneWidget);
+    expect(find.textContaining('The receiver does not match'), findsWidgets);
+    expect(find.text('Configure Receiving Account'), findsOneWidget);
+    expect(find.text('Match customer'), findsWidgets);
+    expect(find.text('Sender'), findsNothing); // never "Sender: SCAN"
+    expect(find.text('Payer detected'), findsOneWidget);
+    expect(find.text('Matched customer'), findsOneWidget);
+    expect(find.text('Not matched'), findsWidgets);
+    expect(find.textContaining('UNVERIFIED'), findsNothing);
+    expect(find.textContaining('UNMATCHED'), findsNothing);
+    expect(find.text('SMS received'), findsNothing);
+    expect(find.text('Uploaded at'), findsOneWidget);
+  });
+
+  testWidgets('shows duplicate outcome without manual-review text or Process Reward',
+      (tester) async {
+    final item = PaymentItem.fromJson({
+      'id': 'p2',
+      'businessId': 'biz-1',
+      'providerId': 'telebirr',
+      'providerName': 'Telebirr',
+      'senderId': 'SCAN',
+      'source': 'SCAN',
+      'amountEtb': '100.00',
+      'transactionAt': '2027-01-01T07:47:39.000Z',
+      'receivedAt': '2027-01-01T07:50:00.000Z',
+      'status': 'DUPLICATE',
+      'verificationStatus': 'UNVERIFIED',
+      'matchStatus': 'UNMATCHED',
+      'rewardStatus': 'NOT_PROCESSED',
+      'failureReason': 'DUPLICATE_REFERENCE',
+      'receiptVerification': {
+        'outcome': 'DUPLICATE',
+        'reasonCode': 'DUPLICATE_REFERENCE',
+        'reasons': ['DUPLICATE_REFERENCE'],
+        'receipt': {'status': 'NOT_CHECKED'},
+        'verifiedAt': '2027-01-01T07:50:01.000Z',
+      },
+      'createdAt': '2027-01-01T07:50:00.000Z',
+      'updatedAt': '2027-01-01T07:50:01.000Z',
+    });
+    await _pump(tester, item);
+
+    expect(find.text('Duplicate'), findsOneWidget);
+    expect(
+      find.text(
+        'This reference has already been used at your business. No new reward will be created.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Review this payment manually'), findsNothing);
+    expect(find.text('Process reward'), findsNothing);
   });
 
   testWidgets('shows the payment receipt link with safe Open receipt action', (tester) async {
